@@ -269,6 +269,24 @@ pub fn classify_io_error(error: &io::Error) -> FailureKind {
     }
 }
 
+/// Classifies the end of FFmpeg's error output by the operating system's wording.
+pub fn classify_ffmpeg_stderr(stderr_tail: &str) -> FailureKind {
+    let text = stderr_tail.to_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
+    if has(&["no space left on device", "not enough space on the disk"]) {
+        FailureKind::DiskFull
+    } else if has(&[
+        "permission denied",
+        "access is denied",
+        "read-only file system",
+        "operation not permitted",
+    ]) {
+        FailureKind::NoPermission
+    } else {
+        FailureKind::Unknown
+    }
+}
+
 /// `Ok` when the folder is ready or was just created again, otherwise the failure to report.
 fn folder_failure(check: FolderCheck, dir: &Path) -> Result<(), RunFailure> {
     let (kind, reason) = match check {
@@ -299,12 +317,13 @@ fn probe_failure(source: &Path, detail: &str) -> RunFailure {
     }
 }
 
-fn execution_failure(error: ffmpeg::ExecError) -> RunFailure {
+pub fn execution_failure(error: ffmpeg::ExecError) -> RunFailure {
     let kind = match &error {
         ffmpeg::ExecError::Io { source, .. } => match source.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => FailureKind::FolderMissing,
             _ => classify_io_error(source),
         },
+        ffmpeg::ExecError::StepFailed { stderr_tail, .. } => classify_ffmpeg_stderr(stderr_tail),
         _ => FailureKind::Unknown,
     };
     RunFailure::new(kind, error.to_string())
