@@ -69,7 +69,13 @@ impl WorkspaceView {
         let preview =
             cx.new(|cx| preview::PreviewView::new(runtime, audio, settings.clone(), window, cx));
         let editor = cx.new(|cx| {
-            segment_editor::SegmentEditor::new(state.clone(), settings.clone(), window, cx)
+            segment_editor::SegmentEditor::new(
+                state.clone(),
+                settings.clone(),
+                preview.clone(),
+                window,
+                cx,
+            )
         });
         let export = cx.new(|cx| {
             export_panel::ExportPanel::new(

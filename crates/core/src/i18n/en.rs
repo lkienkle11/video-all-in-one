@@ -150,5 +150,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ToastExportsDoneTitle => "{0} exports finished",
         Text::ToastExportDoneBody => "The files are in the output folder.",
         Text::ToastSourceFailedTitle => "Cannot open “{0}”",
+        Text::SegmentSetFromPreview => "Set from preview",
+        Text::SegmentSetFromPreviewHint => "Fast cut may differ slightly because it snaps to the nearest keyframe.",
     }
 }

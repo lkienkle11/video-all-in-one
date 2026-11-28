@@ -140,5 +140,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ToastExportsDoneTitle => "Đã xuất xong {0} video",
         Text::ToastExportDoneBody => "Các tệp nằm trong thư mục đầu ra.",
         Text::ToastSourceFailedTitle => "Không thể mở “{0}”",
+        Text::SegmentSetFromPreview => "Lấy từ bản xem trước",
+        Text::SegmentSetFromPreviewHint => "Điểm cắt nhanh có thể hơi khác vì được căn theo khung hình chính gần nhất.",
     }
 }
