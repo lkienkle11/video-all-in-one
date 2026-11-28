@@ -199,7 +199,16 @@ async fn add_source(cx: &mut TestAppContext, harness: &Harness, name: &str) -> P
             })
         })
         .unwrap();
-    assert_eq!(task.await.unwrap().duration.0, 8_000);
+    // A bounded wait: a stuck analysis fails this test in 30 seconds instead of hanging CI.
+    let analysis = {
+        let _guard = runtime().enter();
+        tokio::time::timeout(Duration::from_secs(30), task)
+    };
+    let info = analysis
+        .await
+        .expect("timed out analysing the fixture")
+        .unwrap();
+    assert_eq!(info.duration.0, 8_000);
     cx.run_until_parked();
     path
 }
@@ -455,27 +464,34 @@ async fn invalid_time_text_marks_the_row_and_blocks_export(cx: &mut TestAppConte
     assert!(harness.store.list().unwrap().is_empty());
 }
 
-#[gpui_kit::test]
-async fn reversed_segment_shows_localized_error(cx: &mut TestAppContext) {
+async fn reversed_segment_case(cx: &mut TestAppContext, language: Language) {
     cx.executor().allow_parking();
-    for language in [Language::English, Language::Vietnamese] {
-        let harness = open(cx, language, no_run());
-        add_source(cx, &harness, "clip.mp4").await;
-        add_row(cx, &harness, 1, "5", "2");
-        let expected = tr(language, Text::SegmentErrorReversed);
-        assert_eq!(
-            label_of(cx, &harness, "segment-1-error".into()).unwrap(),
-            expected
-        );
-        assert!(button_disabled(cx, &harness, "export-button"));
-        type_into(cx, &harness, "segment-1-end".into(), "5");
-        assert_eq!(
-            label_of(cx, &harness, "segment-1-error".into()).unwrap(),
-            expected,
-            "equal start and end"
-        );
-        assert!(button_disabled(cx, &harness, "export-button"));
-    }
+    let harness = open(cx, language, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "5", "2");
+    let expected = tr(language, Text::SegmentErrorReversed);
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        expected
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+    type_into(cx, &harness, "segment-1-end".into(), "5");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        expected,
+        "equal start and end"
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+}
+
+#[gpui_kit::test]
+async fn reversed_segment_shows_the_english_error(cx: &mut TestAppContext) {
+    reversed_segment_case(cx, Language::English).await;
+}
+
+#[gpui_kit::test]
+async fn reversed_segment_shows_the_vietnamese_error(cx: &mut TestAppContext) {
+    reversed_segment_case(cx, Language::Vietnamese).await;
 }
 
 #[gpui_kit::test]
