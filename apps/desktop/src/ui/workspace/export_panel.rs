@@ -4,7 +4,7 @@ mod view;
 use super::segment_editor::{text_node, SegmentEditor};
 use crate::{
     commands::{
-        batch::{failure_message, outcome_message, process_all, BatchError, BatchOutcome},
+        batch::{outcome_message, process_all, BatchError, BatchOutcome},
         export::{
             default_output_dir, default_stem, error_key, submit_export, ExportCommandError,
             ExportOptions,
@@ -14,6 +14,8 @@ use crate::{
     ui::{
         missing_tools::ensure_tools,
         settings::{label, SettingsView},
+        toast::{notify_titled, ToastLevel},
+        workspace::file_name,
     },
 };
 use gpui_kit::TestSupportExt;
@@ -26,15 +28,15 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
+    AppContext, Context, Entity, IntoElement, Render, Subscription, Window,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
         job::JobId,
     },
-    i18n::{tr, tr_fmt, Text},
+    i18n::{tr, tr_fmt, Language, Text},
 };
 use vaio_platform::file_dialog::pick_folder;
 
@@ -42,9 +44,7 @@ enum Status {
     Idle,
     Submitting,
     Queued(JobId),
-    Failed(ExportCommandError),
     Batch(BatchOutcome),
-    BatchFailed(BatchError),
 }
 
 pub(super) struct ExportPanel {
@@ -186,8 +186,7 @@ impl ExportPanel {
         }
         let state = self.state.read(cx);
         let Some(scheduler) = state.scheduler().cloned() else {
-            self.status = Status::Failed(ExportCommandError::SchedulerUnavailable);
-            cx.notify();
+            self.report_failure(None, &ExportCommandError::SchedulerUnavailable, window, cx);
             return;
         };
         let inputs = state.batch_inputs();
@@ -195,7 +194,7 @@ impl ExportPanel {
         self.status = Status::Submitting;
         cx.notify();
         let job = runtime.spawn_blocking(move || process_all(&scheduler, &inputs));
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = job
                 .await
                 .map_err(|error| BatchError {
@@ -203,15 +202,42 @@ impl ExportPanel {
                     error: ExportCommandError::Submit(error.to_string()),
                 })
                 .and_then(|result| result);
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.status = match result {
                     Ok(outcome) => Status::Batch(outcome),
-                    Err(error) => Status::BatchFailed(error),
+                    Err(error) => {
+                        this.report_failure(error.source.as_deref(), &error.error, window, cx);
+                        Status::Idle
+                    }
                 };
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Tells the user what failed as an error toast; the panel shows no inline error.
+    fn report_failure(
+        &mut self,
+        source: Option<&Path>,
+        error: &ExportCommandError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language: Language = self.settings.read(cx).language();
+        let title = match source {
+            Some(path) => tr_fmt(language, Text::ToastExportFailedTitle, &[&file_name(path)]),
+            None => tr(language, Text::ToastBatchFailedTitle).to_owned(),
+        };
+        notify_titled(
+            window,
+            cx,
+            ToastLevel::Error,
+            title,
+            tr(language, error_key(error)),
+        );
+        self.status = Status::Idle;
+        cx.notify();
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,16 +249,15 @@ impl ExportPanel {
         };
         let state = self.state.read(cx);
         let Some(source) = state.selected() else {
-            self.status = Status::Failed(ExportCommandError::NoSource);
-            cx.notify();
+            self.report_failure(None, &ExportCommandError::NoSource, window, cx);
             return;
         };
         let Some(scheduler) = state.scheduler().cloned() else {
-            self.status = Status::Failed(ExportCommandError::SchedulerUnavailable);
-            cx.notify();
+            self.report_failure(None, &ExportCommandError::SchedulerUnavailable, window, cx);
             return;
         };
         let (path, info) = (source.path().to_owned(), source.info().clone());
+        let path_for_toast = path.clone();
         let runtime = state.runtime().clone();
         let options = ExportOptions::new(
             self.cut,
@@ -244,15 +269,19 @@ impl ExportPanel {
         cx.notify();
         let job = runtime
             .spawn_blocking(move || submit_export(&scheduler, &path, &info, &rows, &options));
-        cx.spawn(async move |this, cx| {
+        let name = file_name(&path_for_toast);
+        cx.spawn_in(window, async move |this, cx| {
             let result = job
                 .await
                 .map_err(|error| ExportCommandError::Submit(error.to_string()))
                 .and_then(|result| result);
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.status = match result {
                     Ok(id) => Status::Queued(id),
-                    Err(error) => Status::Failed(error),
+                    Err(error) => {
+                        this.report_failure(Some(Path::new(&name)), &error, window, cx);
+                        Status::Idle
+                    }
                 };
                 cx.notify();
             });

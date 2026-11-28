@@ -141,5 +141,14 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportFailureDiskFull => "There isn’t enough free disk space to export.",
         Text::ExportFailureSourceMissing => "The source video could not be found.",
         Text::ExportFailureFolderMissing => "The output folder could not be found.",
+        Text::ToastExportFailedTitle => "Cannot export “{0}”",
+        Text::ToastBatchFailedTitle => "Cannot queue the exports",
+        Text::ToastJobFailedTitle => "An export failed",
+        Text::ToastJobsFailedTitle => "{0} videos could not be exported",
+        Text::ToastSeeQueue => "Open the job queue for details.",
+        Text::ToastExportDoneTitle => "Export finished",
+        Text::ToastExportsDoneTitle => "{0} exports finished",
+        Text::ToastExportDoneBody => "The files are in the output folder.",
+        Text::ToastSourceFailedTitle => "Cannot open “{0}”",
     }
 }

@@ -138,18 +138,6 @@ impl Render for ExportPanel {
                 Status::Batch(outcome) => {
                     text_node("batch-status", outcome_message(language, outcome)).into_any_element()
                 }
-                Status::BatchFailed(error) => text_node(
-                    SharedString::from("batch-error"),
-                    failure_message(language, error),
-                )
-                .text_color(cx.theme().danger)
-                .into_any_element(),
-                Status::Failed(error) => text_node(
-                    SharedString::from("export-error"),
-                    tr(language, error_key(error)),
-                )
-                .text_color(cx.theme().danger)
-                .into_any_element(),
             })
     }
 }

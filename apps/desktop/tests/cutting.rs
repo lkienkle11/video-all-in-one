@@ -409,7 +409,8 @@ async fn invalid_name_is_reported_in_the_selected_language(cx: &mut TestAppConte
     add_row(cx, &harness, 1, "0", "1");
     type_into(cx, &harness, "export-stem".into(), "a/b");
     click(cx, &harness, "export-button");
-    let message = wait_label(cx, &harness, "export-error").await;
+    let message = wait_label(cx, &harness, "toast-message").await;
+    assert_eq!(label_of(cx, &harness, "export-error".into()), None);
     assert_eq!(message, tr(Language::Vietnamese, Text::ExportErrorStem));
     assert!(harness.store.list().unwrap().is_empty());
 }
@@ -509,7 +510,8 @@ async fn export_fails_with_a_source_error_when_the_file_was_deleted(cx: &mut Tes
     add_row(cx, &harness, 1, "0", "1");
     std::fs::remove_file(&source).unwrap();
     click(cx, &harness, "export-button");
-    let message = wait_label(cx, &harness, "export-error").await;
+    let message = wait_label(cx, &harness, "toast-message").await;
+    assert_eq!(label_of(cx, &harness, "export-error".into()), None);
     assert_eq!(message, tr(Language::English, Text::SourceErrorNotFound));
     assert!(harness.store.list().unwrap().is_empty());
     assert!(!harness.dir.join("clip-export").exists());

@@ -131,5 +131,14 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportFailureDiskFull => "Không đủ dung lượng đĩa để xuất.",
         Text::ExportFailureSourceMissing => "Không tìm thấy video nguồn.",
         Text::ExportFailureFolderMissing => "Không tìm thấy thư mục xuất.",
+        Text::ToastExportFailedTitle => "Không thể xuất “{0}”",
+        Text::ToastBatchFailedTitle => "Không thể xếp các lượt xuất vào hàng đợi",
+        Text::ToastJobFailedTitle => "Một lượt xuất không thành công",
+        Text::ToastJobsFailedTitle => "Không thể xuất {0} video",
+        Text::ToastSeeQueue => "Mở hàng đợi để xem chi tiết.",
+        Text::ToastExportDoneTitle => "Đã xuất xong",
+        Text::ToastExportsDoneTitle => "Đã xuất xong {0} video",
+        Text::ToastExportDoneBody => "Các tệp nằm trong thư mục đầu ra.",
+        Text::ToastSourceFailedTitle => "Không thể mở “{0}”",
     }
 }

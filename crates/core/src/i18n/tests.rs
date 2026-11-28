@@ -306,6 +306,15 @@ fn index(t: Text) -> usize {
         Text::ExportFailureDiskFull => 119,
         Text::ExportFailureSourceMissing => 120,
         Text::ExportFailureFolderMissing => 121,
+        Text::ToastExportFailedTitle => 122,
+        Text::ToastBatchFailedTitle => 123,
+        Text::ToastJobFailedTitle => 124,
+        Text::ToastJobsFailedTitle => 125,
+        Text::ToastSeeQueue => 126,
+        Text::ToastExportDoneTitle => 127,
+        Text::ToastExportsDoneTitle => 128,
+        Text::ToastExportDoneBody => 129,
+        Text::ToastSourceFailedTitle => 130,
     }
 }
 
@@ -319,7 +328,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::ExportFailureFolderMissing);
+    let highest = index(Text::ToastSourceFailedTitle);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

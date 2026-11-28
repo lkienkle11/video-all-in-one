@@ -240,18 +240,18 @@ async fn adding_a_local_file_lists_it_with_duration(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn adding_a_non_media_file_shows_a_localized_error_modal(cx: &mut TestAppContext) {
+async fn adding_a_non_media_file_shows_a_localized_error_toast(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     for (language, title, body) in [
         (
             Language::English,
-            "Couldn’t open file",
-            "Choose a readable video or audio file.",
+            "Cannot open “invalid.txt”",
+            "This file type is not a supported video format.",
         ),
         (
             Language::Vietnamese,
-            "Không thể mở tệp",
-            "Chọn tệp video hoặc âm thanh có thể đọc được.",
+            "Không thể mở “invalid.txt”",
+            "Loại tệp này không phải định dạng video được hỗ trợ.",
         ),
     ] {
         let (handle, view, _) = open(cx, language);
@@ -266,9 +266,8 @@ async fn adding_a_non_media_file_shows_a_localized_error_modal(cx: &mut TestAppC
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("modal-title").label(), Some(title));
-            assert_eq!(window.find("source-error-body").label(), Some(body));
-            window.press("escape", cx);
+            assert_eq!(window.find("toast-title").label(), Some(title));
+            assert_eq!(window.find("toast-message").label(), Some(body));
         })
         .unwrap();
     }
@@ -406,15 +405,19 @@ async fn adding_a_text_file_is_rejected_before_probing(cx: &mut TestAppContext) 
         .await
         .unwrap_err();
     assert_eq!(err, tr(Language::English, Text::SourceErrorNotVideo));
+    let file_title = "Cannot open “notes.txt”".to_owned();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("modal-title").label(),
-            Some(tr(Language::English, Text::SourceErrorTitle))
+            window.find("toast-title").label(),
+            Some(file_title.as_str())
+        );
+        assert_eq!(
+            window.find("toast-message").label(),
+            Some(tr(Language::English, Text::SourceErrorNotVideo))
         );
         assert!(window.find("sources-empty").visible());
-        window.press("escape", cx);
     })
     .unwrap();
 }
@@ -456,15 +459,19 @@ async fn adding_a_renamed_audio_file_is_rejected(cx: &mut TestAppContext) {
         .await
         .unwrap_err();
     assert_eq!(err, tr(Language::English, Text::SourceErrorNoVideoStream));
+    let file_title = "Cannot open “audio-only.mp4”".to_owned();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("modal-title").label(),
-            Some(tr(Language::English, Text::SourceErrorTitle))
+            window.find("toast-title").label(),
+            Some(file_title.as_str())
+        );
+        assert_eq!(
+            window.find("toast-message").label(),
+            Some(tr(Language::English, Text::SourceErrorNoVideoStream))
         );
         assert!(window.find("sources-empty").visible());
-        window.press("escape", cx);
     })
     .unwrap();
 }
