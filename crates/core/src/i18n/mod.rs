@@ -165,11 +165,12 @@ pub enum Text {
     ToastExportsDoneTitle,
     ToastExportDoneBody,
     ToastSourceFailedTitle,
+    QueueCopyDetails,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 131] = [
+    pub const ALL: [Text; 132] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -301,6 +302,7 @@ impl Text {
         Text::ToastExportsDoneTitle,
         Text::ToastExportDoneBody,
         Text::ToastSourceFailedTitle,
+        Text::QueueCopyDetails,
     ];
 }
 
