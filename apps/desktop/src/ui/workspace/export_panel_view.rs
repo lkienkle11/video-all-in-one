@@ -1,8 +1,9 @@
 use super::*;
 
 impl Render for ExportPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
+        let compact = window.viewport_size().height <= px(640.);
         let submitting = matches!(self.status, Status::Submitting);
         let can_export = self.editor.read(cx).segments(cx).is_some() && !submitting;
         let can_process_all = !submitting && {
@@ -16,120 +17,159 @@ impl Render for ExportPanel {
         let field = |text: Text, input: &Entity<InputState>, id: &'static str| {
             div()
                 .v_flex()
+                .flex_1()
+                .min_w_0()
                 .gap_1()
                 .child(div().text_sm().child(tr(language, text)))
-                .child(Input::new(input).id(id))
+                .child(Input::new(input).id(id).small())
         };
         div()
             .id("export-panel")
             .test_support()
             .v_flex()
+            .min_w_0()
             .gap_2()
             .child(label("export-title", tr(language, Text::ExportTitle)).font_semibold())
             .child(
                 div()
-                    .v_flex()
-                    .gap_1()
-                    .child(
-                        Radio::new("export-cut-fast")
-                            .label(tr(language, Text::ExportCutFast))
-                            .checked(self.cut == CutMode::Fast)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.cut = CutMode::Fast;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Radio::new("export-cut-precise")
-                            .label(tr(language, Text::ExportCutPrecise))
-                            .checked(self.cut == CutMode::Precise)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.cut = CutMode::Precise;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        text_node("export-cut-hint", tr(language, hint))
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .child(
-                        Radio::new("export-mode-separate")
-                            .label(tr(language, Text::ExportModeSeparate))
-                            .checked(self.mode == ExportMode::Separate)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.mode = ExportMode::Separate;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Radio::new("export-mode-merged")
-                            .label(tr(language, Text::ExportModeMerged))
-                            .checked(self.mode == ExportMode::Merged)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.mode = ExportMode::Merged;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap_1()
+                    .h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .items_start()
                     .child(
                         div()
-                            .text_sm()
-                            .child(tr(language, Text::ExportOutputFolder)),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
                             .gap_1()
-                            .items_center()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .child(Input::new(&self.folder).id("export-folder")),
+                                Radio::new("export-cut-fast")
+                                    .label(tr(language, Text::ExportCutFast))
+                                    .checked(self.cut == CutMode::Fast)
+                                    .on_change(cx.listener(|this, _, _, cx| {
+                                        this.cut = CutMode::Fast;
+                                        this.save_options(cx);
+                                        cx.notify();
+                                    })),
                             )
                             .child(
-                                Button::new("export-folder-pick")
-                                    .icon(IconName::Folder)
-                                    .tooltip(tr(language, Text::ExportOutputFolder))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pick_output_folder(window, cx);
+                                Radio::new("export-cut-precise")
+                                    .label(tr(language, Text::ExportCutPrecise))
+                                    .checked(self.cut == CutMode::Precise)
+                                    .on_change(cx.listener(|this, _, _, cx| {
+                                        this.cut = CutMode::Precise;
+                                        this.save_options(cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .when(!compact, |this| {
+                                this.child(
+                                    text_node("export-cut-hint", tr(language, hint))
+                                        .text_sm()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                Radio::new("export-mode-separate")
+                                    .label(tr(language, Text::ExportModeSeparate))
+                                    .checked(self.mode == ExportMode::Separate)
+                                    .on_change(cx.listener(|this, _, _, cx| {
+                                        this.mode = ExportMode::Separate;
+                                        this.save_options(cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Radio::new("export-mode-merged")
+                                    .label(tr(language, Text::ExportModeMerged))
+                                    .checked(self.mode == ExportMode::Merged)
+                                    .on_change(cx.listener(|this, _, _, cx| {
+                                        this.mode = ExportMode::Merged;
+                                        this.save_options(cx);
+                                        cx.notify();
                                     })),
                             ),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child(tr(language, Text::ExportOutputFolder)),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(div().flex_1().min_w_0().child(
+                                        Input::new(&self.folder).id("export-folder").small(),
+                                    ))
+                                    .child(
+                                        Button::new("export-folder-pick")
+                                            .small()
+                                            .icon(IconName::Folder)
+                                            .tooltip(tr(language, Text::ExportOutputFolder))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.pick_output_folder(window, cx);
+                                            })),
+                                    ),
+                            )
+                            .when_some(self.folder_note, |this, note| {
+                                this.child(
+                                    text_node("export-folder-note", tr(language, note))
+                                        .text_sm()
+                                        .text_color(cx.theme().danger),
+                                )
+                            }),
                     )
-                    .when_some(self.folder_note, |this, note| {
-                        this.child(
-                            text_node("export-folder-note", tr(language, note))
-                                .text_sm()
-                                .text_color(cx.theme().danger),
-                        )
-                    }),
-            )
-            .child(field(Text::ExportNameStem, &self.stem, "export-stem"))
-            .child(
-                Button::new("export-button")
-                    .primary()
-                    .label(tr(language, Text::ExportButton))
-                    .disabled(!can_export)
-                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                    .child(field(Text::ExportNameStem, &self.stem, "export-stem")),
             )
             .child(
-                Button::new("process-all-button")
-                    .label(tr(language, Text::ProcessAllButton))
-                    .disabled(!can_process_all)
-                    .on_click(cx.listener(|this, _, window, cx| this.process_all(window, cx))),
+                div()
+                    .h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        Button::new("export-button")
+                            .primary()
+                            .small()
+                            .flex_1()
+                            .min_w_0()
+                            .label(tr(language, Text::ExportButton))
+                            .disabled(!can_export)
+                            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                    )
+                    .child(
+                        Button::new("process-all-button")
+                            .small()
+                            .flex_1()
+                            .min_w_0()
+                            .label(tr(language, Text::ProcessAllButton))
+                            .disabled(!can_process_all)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.process_all(window, cx)),
+                            ),
+                    ),
             )
             .child(match &self.status {
                 Status::Idle => div().into_any_element(),

@@ -26,11 +26,11 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, IconName, StyledExt,
+        ActiveTheme, Disableable, IconName, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, Render, Subscription, Window,
+    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Window,
 };
 use std::path::{Path, PathBuf};
 use vaio_core::{

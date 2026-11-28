@@ -10,11 +10,11 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
-        ActiveTheme, Disableable, StyledExt,
+        ActiveTheme, Disableable, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    App, AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
+    px, App, AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
 };
 use std::path::PathBuf;
 use vaio_core::{
@@ -223,10 +223,11 @@ pub(super) fn text_node(
 }
 
 impl Render for SegmentEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
         let duration = self.duration(cx);
         let loaded = self.preview.read(cx).loaded();
+        let compact = window.viewport_size().height <= px(640.);
         let rows = self.rows.iter().map(|row| {
             let id = row.id;
             let error = duration.and_then(|duration| {
@@ -245,23 +246,33 @@ impl Render for SegmentEditor {
                     .min_w_0()
                     .gap_1()
                     .child(div().text_sm().child(tr(language, text)))
-                    .child(Input::new(input).id(SharedString::from(format!("segment-{id}-{key}"))))
                     .child(
-                        Button::new(SharedString::from(format!("segment-{id}-{key}-preview")))
-                            .label(tr(language, Text::SegmentSetFromPreview))
-                            .disabled(!loaded)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set_from_preview(id, text == Text::SegmentStart, window, cx)
-                            })),
+                        Input::new(input)
+                            .id(SharedString::from(format!("segment-{id}-{key}")))
+                            .small(),
                     )
+            };
+            let preview_button = |key: &str, start: bool| {
+                Button::new(SharedString::from(format!("segment-{id}-{key}-preview")))
+                    .ghost()
+                    .xsmall()
+                    .flex_1()
+                    .min_w_0()
+                    .label(tr(language, Text::SegmentSetFromPreview))
+                    .disabled(!loaded)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_from_preview(id, start, window, cx)
+                    }))
             };
             div()
                 .id(SharedString::from(format!("segment-{id}")))
                 .v_flex()
+                .min_w_0()
                 .gap_1()
                 .child(
                     div()
                         .h_flex()
+                        .min_w_0()
                         .items_end()
                         .gap_2()
                         .child(field("start", Text::SegmentStart, &row.start))
@@ -269,11 +280,20 @@ impl Render for SegmentEditor {
                         .child(
                             Button::new(SharedString::from(format!("segment-{id}-remove")))
                                 .ghost()
+                                .small()
                                 .label(tr(language, Text::SegmentRemove))
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.remove_row(id, cx)),
                                 ),
                         ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .min_w_0()
+                        .gap_1()
+                        .child(preview_button("start", true))
+                        .child(preview_button("end", false)),
                 )
                 .when_some(error, |this, text| {
                     this.child(
@@ -287,7 +307,8 @@ impl Render for SegmentEditor {
             .id("segment-editor")
             .test_support()
             .v_flex()
-            .gap_2()
+            .min_w_0()
+            .gap_1()
             .child(
                 div()
                     .id("segments-title")
@@ -304,16 +325,19 @@ impl Render for SegmentEditor {
                 )
             })
             .children(rows)
-            .child(
-                text_node(
-                    "segment-preview-hint",
-                    tr(language, Text::SegmentSetFromPreviewHint),
+            .when(!compact, |this| {
+                this.child(
+                    text_node(
+                        "segment-preview-hint",
+                        tr(language, Text::SegmentSetFromPreviewHint),
+                    )
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground),
                 )
-                .text_sm()
-                .text_color(cx.theme().muted_foreground),
-            )
+            })
             .child(
                 Button::new("segment-add")
+                    .small()
                     .label(tr(language, Text::SegmentAdd))
                     .disabled(duration.is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx))),

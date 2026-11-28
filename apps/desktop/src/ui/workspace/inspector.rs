@@ -42,7 +42,8 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
         .min_w_0()
         .child(
             label("inspector-title", tr(language, Text::InspectorTitle))
-                .p_3()
+                .px_3()
+                .py_2()
                 .font_semibold(),
         )
         .child(
@@ -50,12 +51,16 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                 .id("inspector-content")
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .overflow_y_scroll()
-                .p_3()
+                .px_3()
+                .py_2()
                 .v_flex()
-                .gap_3()
+                .gap_2()
                 .child(match details {
-                    Some(text) => label("inspector-streams", text).into_any_element(),
+                    Some(text) => label("inspector-streams", text)
+                        .text_sm()
+                        .into_any_element(),
                     None => label("inspector-empty", tr(language, Text::InspectorEmpty))
                         .into_any_element(),
                 })
