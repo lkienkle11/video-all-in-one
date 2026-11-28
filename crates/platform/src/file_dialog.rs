@@ -1,8 +1,14 @@
 use std::path::{Path, PathBuf};
 use vaio_core::domain::source_check::VIDEO_EXTENSIONS;
 
-fn video_filter() -> (&'static str, &'static [&'static str]) {
-    ("Video files", VIDEO_EXTENSIONS)
+/// The dialog filter: every core extension in lower case and in upper case, because portal
+/// based dialogs (Ubuntu) match extensions case-sensitively.
+fn video_filter() -> (&'static str, Vec<String>) {
+    let extensions = VIDEO_EXTENSIONS
+        .iter()
+        .flat_map(|extension| [extension.to_string(), extension.to_ascii_uppercase()])
+        .collect();
+    ("Video files", extensions)
 }
 
 /// Selects the first existing directory from the saved path and fallback.
@@ -16,7 +22,7 @@ pub fn existing_start_dir(candidate: Option<&Path>, fallback: Option<&Path>) -> 
 /// Opens a native dialog to select video files.
 pub async fn pick_video_files(start_dir: Option<&Path>) -> Option<Vec<PathBuf>> {
     let (name, extensions) = video_filter();
-    let mut dialog = rfd::AsyncFileDialog::new().add_filter(name, extensions);
+    let mut dialog = rfd::AsyncFileDialog::new().add_filter(name, &extensions);
     if let Some(directory) = existing_start_dir(start_dir, None) {
         dialog = dialog.set_directory(directory);
     }
@@ -65,6 +71,19 @@ mod tests {
 
     #[test]
     fn filter_name_and_extensions_match_the_core_list() {
-        assert_eq!(video_filter(), ("Video files", VIDEO_EXTENSIONS));
+        let (name, extensions) = video_filter();
+        assert_eq!(name, "Video files");
+        for extension in VIDEO_EXTENSIONS {
+            assert!(extensions.iter().any(|candidate| candidate == extension));
+        }
+    }
+
+    #[test]
+    fn filter_includes_upper_case_variants() {
+        let (_, extensions) = video_filter();
+        for extension in VIDEO_EXTENSIONS {
+            assert!(extensions.contains(&extension.to_string()));
+            assert!(extensions.contains(&extension.to_ascii_uppercase()));
+        }
     }
 }
