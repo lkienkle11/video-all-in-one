@@ -3,6 +3,40 @@
 All notable changes to Video All-in-One are written here, newest first. Every version has an
 English part and a Vietnamese part; the update dialog and the GitHub Release show them.
 
+## 0.3.0
+
+### English
+
+Video All-in-One now behaves like a normal desktop app: you pick files with the system dialogs, wrong files are refused with a clear reason, and a failed export tells you why.
+
+- Adding videos and choosing the save folder open the system file and folder dialogs, which start in the folder you used last. The video filter accepts more types (for example 3gp, mts, m2ts, ogv, vob) in lower and upper case.
+- A file that is not a video, for example a renamed audio file, is refused with a message that names the file and the reason.
+- Messages appear as notices at the top right. Success notices close by themselves; errors stay until you close them.
+- A failed export names the video and gives a plain reason (no permission, disk full, source file missing, save folder missing). "Copy details" copies the technical text, including FFmpeg's own message. Old failed jobs show a generic reason.
+- The export queue panel can be shown or hidden, and the app checks the save folder in the background. An unwritable or deleted folder is reported before anything is queued, and a deleted folder is created again when a queued export starts.
+- The preview has buttons to set the start and the end of a segment from the current position.
+- The layout still fits at the minimum window size of 960 by 600.
+- Closing the last window or pressing Cmd+Q (Ctrl+Q on Windows and Ubuntu) quits the app. If an export is running, the app asks first: "Keep exporting" or "Quit anyway".
+- The job database is upgraded to schema 2 on first start. Version 0.2.0 cannot open it, so going back to 0.2.0 needs the data folder to be removed.
+
+Known limits: the Windows, Ubuntu and macOS Intel quit paths are covered by the tester checklist and have not been run on those systems by the developer. The first run of an installer still shows a Gatekeeper or SmartScreen warning.
+
+### Tiếng Việt
+
+Video All-in-One nay hoạt động như một ứng dụng máy tính bình thường: bạn chọn tệp bằng hộp thoại của hệ thống, tệp sai bị từ chối kèm lý do rõ ràng, và việc xuất lỗi cho bạn biết vì sao.
+
+- Thêm video và chọn thư mục lưu mở hộp thoại tệp và thư mục của hệ thống, bắt đầu ở thư mục bạn dùng lần trước. Bộ lọc video nhận thêm nhiều loại (ví dụ 3gp, mts, m2ts, ogv, vob), cả chữ thường lẫn chữ hoa.
+- Tệp không phải video, ví dụ một tệp âm thanh bị đổi đuôi, bị từ chối bằng thông báo nêu tên tệp và lý do.
+- Thông báo hiện ở góc trên bên phải. Thông báo thành công tự đóng; thông báo lỗi ở lại cho tới khi bạn đóng.
+- Việc xuất lỗi nêu tên video và đưa lý do dễ hiểu (không có quyền, ổ đầy, mất tệp nguồn, mất thư mục lưu). "Sao chép chi tiết" chép phần kỹ thuật, gồm cả thông báo của FFmpeg. Các việc lỗi cũ hiện lý do chung.
+- Bảng hàng đợi xuất có thể ẩn hoặc hiện, và ứng dụng kiểm tra thư mục lưu ở nền. Thư mục không ghi được hoặc đã bị xóa được báo trước khi đưa việc vào hàng đợi, và thư mục đã xóa được tạo lại khi một việc xuất trong hàng đợi bắt đầu.
+- Phần xem trước có nút đặt điểm đầu và điểm cuối của đoạn từ vị trí hiện tại.
+- Bố cục vẫn vừa ở kích thước cửa sổ tối thiểu 960 × 600.
+- Đóng cửa sổ cuối cùng hoặc nhấn Cmd+Q (Ctrl+Q trên Windows và Ubuntu) sẽ thoát ứng dụng. Nếu đang có việc xuất chạy, ứng dụng hỏi trước: "Tiếp tục xuất" hoặc "Vẫn thoát".
+- Cơ sở dữ liệu việc làm được nâng lên schema 2 ở lần mở đầu tiên. Bản 0.2.0 không mở được nó, nên quay lại 0.2.0 cần xóa thư mục dữ liệu.
+
+Hạn chế đã biết: đường thoát trên Windows, Ubuntu và macOS Intel nằm trong danh sách kiểm tra của người thử và nhà phát triển chưa chạy trên các hệ đó. Lần chạy đầu tiên của bộ cài vẫn hiện cảnh báo Gatekeeper hoặc SmartScreen.
+
 ## 0.2.0
 
 ### English
