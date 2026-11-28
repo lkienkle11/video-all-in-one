@@ -11,7 +11,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
@@ -281,6 +281,8 @@ impl Drop for WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
+        let compact_height = window.viewport_size().height <= px(640.);
+        let queue_collapsed = self.queue_collapsed || compact_height;
         div()
             .size_full()
             .flex()
@@ -296,7 +298,7 @@ impl Render for WorkspaceView {
                                 h_resizable("workspace-horizontal")
                                     .child(
                                         resizable_panel()
-                                            .size(rem * 16.)
+                                            .size(rem * 14.)
                                             .size_range(rem * 10. ..rem * 28.)
                                             .child(source_list::render(self, cx)),
                                     )
@@ -307,19 +309,19 @@ impl Render for WorkspaceView {
                                     )
                                     .child(
                                         resizable_panel()
-                                            .size(rem * 18.)
-                                            .size_range(rem * 12. ..rem * 28.)
+                                            .size(rem * 19.)
+                                            .size_range(rem * 14. ..rem * 28.)
                                             .child(inspector::render(self, cx)),
                                     ),
                             ),
                         )
                         .child(
                             resizable_panel()
-                                .size(rem * 7.)
-                                .size_range(rem * 5. ..rem * 14.)
+                                .size(if compact_height { rem * 4. } else { rem * 7. })
+                                .size_range(rem * 3. ..rem * 14.)
                                 .child(timeline_placeholder::render(self.language(cx), cx)),
                         )
-                        .when(!self.queue_collapsed, |this| {
+                        .when(!queue_collapsed, |this| {
                             this.child(
                                 resizable_panel()
                                     .size(rem * 10.)
@@ -329,7 +331,7 @@ impl Render for WorkspaceView {
                         }),
                 ),
             )
-            .when(self.queue_collapsed, |this| {
+            .when(queue_collapsed, |this| {
                 this.child(div().h_12().child(job_queue_panel::render(self, cx)))
             })
     }

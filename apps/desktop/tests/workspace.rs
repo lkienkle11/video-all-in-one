@@ -15,6 +15,7 @@ use vaio_core::{
 use vaio_desktop::{
     state::AppState,
     ui::{settings::SettingsView, workspace::WorkspaceView},
+    window_options::{MIN_WINDOW_HEIGHT_PX, MIN_WINDOW_WIDTH_PX},
 };
 use vaio_media::{export_runner::ExportJobPayload, ffmpeg::FfmpegPaths};
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
@@ -57,6 +58,20 @@ fn open_with_tools(
     Entity<WorkspaceView>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    open_with_tools_and_size(cx, language, tools, 1200., 800.)
+}
+
+fn open_with_tools_and_size(
+    cx: &mut TestAppContext,
+    language: Language,
+    tools: Option<FfmpegPaths>,
+    width: f32,
+    height: f32,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
     cx.update(gpui_kit::init);
     let (tx, rx) = mpsc::unbounded_channel();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -85,7 +100,7 @@ fn open_with_tools(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Default::default(),
-                    size(px(1200.), px(800.)),
+                    size(px(width), px(height)),
                 ))),
                 ..Default::default()
             },
@@ -783,6 +798,129 @@ fn completed_row_says_completed(cx: &mut TestAppContext) {
         assert!(label.contains("Completed"), "{label}");
         assert!(!label.contains("Succeeded"), "{label}");
         assert!(label.contains("100%"), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn panel_minimums_fit_the_window_minimum(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            "workspace-toolbar",
+            "workspace-sources",
+            "workspace-preview",
+            "workspace-inspector",
+            "workspace-timeline",
+            "workspace-queue",
+        ] {
+            let elem = window.find(id);
+            assert!(elem.visible(), "{id} should be visible");
+            let bounds = elem.bounds();
+            assert!(
+                bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                "{id} has non-positive size: {bounds:?}"
+            );
+            assert!(
+                bounds.origin.x >= px(0.)
+                    && bounds.origin.y >= px(0.)
+                    && bounds.right() <= px(MIN_WINDOW_WIDTH_PX)
+                    && bounds.bottom() <= px(MIN_WINDOW_HEIGHT_PX),
+                "{id} overflows minimum window: {bounds:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    let path = directory("min-size").join("clip.mp4");
+    let fixture = path.clone();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=64x48:rate=10",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "libx264"
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("segment-add", cx);
+        window.render_frame(cx);
+        for id in [
+            "export-button",
+            "segment-1-start",
+            "segment-1-end",
+            "segment-1-start-preview",
+            "segment-1-end-preview",
+        ] {
+            let elem = window.find(id);
+            assert!(elem.visible(), "{id} should be visible");
+            let bounds = elem.bounds();
+            assert!(
+                bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                "{id} has non-positive size: {bounds:?}"
+            );
+            assert!(
+                bounds.origin.x >= px(0.)
+                    && bounds.origin.y >= px(0.)
+                    && bounds.right() <= px(MIN_WINDOW_WIDTH_PX)
+                    && bounds.bottom() <= px(MIN_WINDOW_HEIGHT_PX),
+                "{id} is outside minimum window bounds: {bounds:?}"
+            );
+        }
+        let start_preview = window.find("segment-1-start-preview").bounds();
+        let end_preview = window.find("segment-1-end-preview").bounds();
+        assert!(
+            start_preview.right() <= end_preview.origin.x
+                || start_preview.bottom() <= end_preview.origin.y,
+            "set-from-preview buttons overlap: start={start_preview:?}, end={end_preview:?}"
+        );
     })
     .unwrap();
 }

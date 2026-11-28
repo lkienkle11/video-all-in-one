@@ -28,6 +28,7 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                 .id("source-rows")
                 .flex_1()
                 .min_h_0()
+                .min_w_0()
                 .overflow_y_scroll()
                 .p_3()
                 .when(state.sources().is_empty(), |this| {
