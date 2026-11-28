@@ -258,6 +258,12 @@ fn index(t: Text) -> usize {
         Text::UpdateAfterJobs => 109,
         Text::UpdateNowStop => 110,
         Text::UpdateWaitingForJobs => 111,
+        Text::SourceErrorNotFound => 112,
+        Text::SourceErrorNotAFile => 113,
+        Text::SourceErrorUnreadable => 114,
+        Text::SourceErrorNotVideo => 115,
+        Text::SourceErrorNoVideoStream => 116,
+        Text::SourceErrorProbeFailed => 117,
     }
 }
 
@@ -271,7 +277,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::UpdateWaitingForJobs);
+    let highest = index(Text::SourceErrorProbeFailed);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

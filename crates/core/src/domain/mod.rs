@@ -4,5 +4,6 @@ pub mod export;
 pub mod job;
 pub mod media;
 pub mod segment;
+pub mod source_check;
 pub mod time;
 pub mod tool;
