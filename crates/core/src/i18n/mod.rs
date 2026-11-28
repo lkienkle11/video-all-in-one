@@ -354,4 +354,6 @@ pub fn tr_fmt(lang: Language, text: Text, args: &[&str]) -> String {
 }
 
 #[cfg(test)]
+mod index_table;
+#[cfg(test)]
 mod tests;
