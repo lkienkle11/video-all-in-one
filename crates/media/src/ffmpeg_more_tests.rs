@@ -1,6 +1,7 @@
 //! Rules that the first test file left unpinned: the duration check of `verify`
 //! and the rollback of files owned by an execution that is dropped.
 use super::files::Created;
+use super::parse_h264_encoders;
 use super::tests::Fixture;
 use crate::verification::{verify, VerifyFailure};
 use std::{fs, time::Duration};
@@ -45,4 +46,21 @@ fn disarmed_created_keeps_the_published_files() {
         created.disarm();
     }
     assert!(published.exists());
+}
+
+#[test]
+fn parse_h264_encoders_reads_the_encoders_listing() {
+    let listing = "Encoders:\n V..... = Video\n A..... = Audio\n ------\n \
+ V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (codec h264)\n \
+ V....D libx264rgb           libx264 H.264 / AVC RGB (codec h264)\n \
+ V....D libopenh264          OpenH264 H.264 / AVC (codec h264)\n \
+ V....D h264_videotoolbox    VideoToolbox H.264 Encoder (codec h264)\n \
+ V....D h264_mf              H264 via MediaFoundation (codec h264)\n \
+ V....D mpeg4                MPEG-4 part 2\n \
+ A....D aac                  AAC (Advanced Audio Coding)\n";
+    assert_eq!(
+        parse_h264_encoders(listing),
+        ["libopenh264", "libx264", "h264_mf", "h264_videotoolbox"]
+    );
+    assert!(parse_h264_encoders("Encoders:\n ------\n A....D aac  AAC\n").is_empty());
 }
