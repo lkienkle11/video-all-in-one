@@ -498,6 +498,86 @@ fn export_payload_json(source: &str) -> String {
     .unwrap()
 }
 
+#[test]
+fn a_newly_submitted_job_row_shows_the_video_name() {
+    use std::sync::Arc;
+    use vaio_core::{
+        ports::events::EventSender,
+        services::job_scheduler::{JobScheduler, Limits, NewJob},
+    };
+    use vaio_media::export_runner::FfmpegExportRunner;
+    use vaio_storage::{Database, SqliteJobStore};
+    let path = directory("new-job").join("jobs.db");
+    let store = Arc::new(SqliteJobStore::new(Database::open(&path).unwrap()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let tools = FfmpegPaths {
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+    };
+    let _guard = runtime().enter();
+    let scheduler = Arc::new(JobScheduler::new(
+        store.clone(),
+        Arc::new(FfmpegExportRunner::new(
+            store.clone(),
+            FfmpegPaths {
+                ffmpeg: "ffmpeg".into(),
+                ffprobe: "ffprobe".into(),
+            },
+        )),
+        EventSender(tx),
+        Limits {
+            downloads: 0,
+            encodes: 0,
+        },
+    ));
+    let id = scheduler
+        .submit(NewJob {
+            kind: JobKind::Cut,
+            payload: export_payload_json("/tmp/holiday.mp4"),
+        })
+        .unwrap();
+    let (_, state_rx) = mpsc::unbounded_channel();
+    let mut state = AppState::new(runtime().handle().clone(), Some(tools), state_rx)
+        .with_scheduler(scheduler)
+        .with_job_store(store);
+    state.apply_event(rx.try_recv().unwrap());
+    assert_eq!(
+        state
+            .jobs()
+            .iter()
+            .find(|row| row.id() == id)
+            .unwrap()
+            .video_name(),
+        Some("holiday.mp4")
+    );
+}
+
+#[test]
+fn a_failed_event_loads_the_failure_kind() {
+    use std::sync::Arc;
+    use vaio_core::{domain::job::FailureKind, ports::JobStore};
+    use vaio_storage::{Database, SqliteJobStore};
+    let path = directory("failed-event").join("jobs.db");
+    let store = Arc::new(SqliteJobStore::new(Database::open(&path).unwrap()));
+    let id = store
+        .insert(JobKind::Cut, &export_payload_json("/tmp/holiday.mp4"))
+        .unwrap();
+    store.transition(id, JobState::Running, None).unwrap();
+    store
+        .transition_with_failure_kind(
+            id,
+            JobState::Failed,
+            Some("disk full"),
+            Some(FailureKind::DiskFull),
+        )
+        .unwrap();
+    let (_, rx) = mpsc::unbounded_channel();
+    let mut state = AppState::new(runtime().handle().clone(), None, rx).with_job_store(store);
+    state.apply_event(JobEvent::Failed(id, "disk full".into()));
+    let row = state.jobs().iter().find(|row| row.id() == id).unwrap();
+    assert_eq!(row.failure_kind(), Some(FailureKind::DiskFull));
+}
+
 fn stored_job(
     id: i64,
     state: JobState,

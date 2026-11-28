@@ -141,5 +141,6 @@ pub(super) fn index(t: Text) -> usize {
         Text::ToastFolderRecreatedBody => 134,
         Text::SegmentSetFromPreview => 135,
         Text::SegmentSetFromPreviewHint => 136,
+        Text::ToastNamedJobFailedTitle => 137,
     }
 }

@@ -194,10 +194,19 @@ impl WorkspaceView {
         let language = self.language(cx);
         if failed > self.reported_failed {
             let (title, body) = if failed == 1 {
+                let state = self.state.read(cx);
+                let row = state
+                    .jobs()
+                    .iter()
+                    .find(|row| row.state() == Some(JobState::Failed));
                 (
-                    tr(language, Text::ToastJobFailedTitle).to_owned(),
-                    // The job events carry no failure kind, so the reason is the generic one.
-                    tr(language, failure_text(None)),
+                    row.and_then(|row| row.video_name())
+                        .map(|name| tr_fmt(language, Text::ToastNamedJobFailedTitle, &[name]))
+                        .unwrap_or_else(|| tr(language, Text::ToastJobFailedTitle).to_owned()),
+                    tr(
+                        language,
+                        failure_text(row.and_then(|row| row.failure_kind())),
+                    ),
                 )
             } else {
                 (

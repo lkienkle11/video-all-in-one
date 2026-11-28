@@ -14,7 +14,7 @@ use vaio_core::{
         job::{FailureKind, JobId, JobState},
         media::MediaInfo,
     },
-    ports::{events::JobEvent, storage::StoredJob},
+    ports::{events::JobEvent, storage::StoredJob, JobStore},
     services::job_scheduler::JobScheduler,
 };
 use vaio_media::{
@@ -119,6 +119,7 @@ pub struct AppState {
     receiver: Option<UnboundedReceiver<JobEvent>>,
     event_task: Option<Task<()>>,
     scheduler: Option<Arc<JobScheduler>>,
+    job_store: Option<Arc<dyn JobStore>>,
     drafts: HashMap<PathBuf, SourceDraft>,
 }
 impl AppState {
@@ -141,6 +142,7 @@ impl AppState {
             receiver: Some(receiver),
             event_task: None,
             scheduler: None,
+            job_store: None,
             drafts: HashMap::new(),
         }
     }
@@ -186,6 +188,10 @@ impl AppState {
     }
     pub fn with_scheduler(mut self, scheduler: Arc<JobScheduler>) -> Self {
         self.scheduler = Some(scheduler);
+        self
+    }
+    pub fn with_job_store(mut self, store: Arc<dyn JobStore>) -> Self {
+        self.job_store = Some(store);
         self
     }
     pub fn draft(&self, path: &Path) -> Option<&SourceDraft> {
@@ -293,6 +299,15 @@ impl AppState {
                 *id
             }
         };
+        let lookup = match &event {
+            JobEvent::StateChanged(_, _) => self
+                .jobs
+                .iter()
+                .find(|row| row.id == id)
+                .is_none_or(|row| row.video_name.is_none()),
+            JobEvent::Failed(_, _) => true,
+            JobEvent::Progress(_, _) => false,
+        };
         let row = self.ensure_job_row(id);
         match event {
             JobEvent::StateChanged(_, state) => {
@@ -314,6 +329,11 @@ impl AppState {
                 }
             }
             JobEvent::Failed(_, message) => row.error = Some(message),
+        }
+        if lookup {
+            if let Some(stored) = self.job_store.as_ref().and_then(|store| store.get(id).ok()) {
+                self.apply_stored_job(&stored);
+            }
         }
     }
 
