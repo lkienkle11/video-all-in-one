@@ -169,11 +169,13 @@ pub enum Text {
     ExportErrorFolderNotWritable,
     ToastFolderRecreatedTitle,
     ToastFolderRecreatedBody,
+    SegmentSetFromPreview,
+    SegmentSetFromPreviewHint,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 135] = [
+    pub const ALL: [Text; 137] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -309,6 +311,8 @@ impl Text {
         Text::ExportErrorFolderNotWritable,
         Text::ToastFolderRecreatedTitle,
         Text::ToastFolderRecreatedBody,
+        Text::SegmentSetFromPreview,
+        Text::SegmentSetFromPreviewHint,
     ];
 }
 

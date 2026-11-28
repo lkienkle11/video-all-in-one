@@ -139,5 +139,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::ExportErrorFolderNotWritable => 132,
         Text::ToastFolderRecreatedTitle => 133,
         Text::ToastFolderRecreatedBody => 134,
+        Text::SegmentSetFromPreview => 135,
+        Text::SegmentSetFromPreviewHint => 136,
     }
 }

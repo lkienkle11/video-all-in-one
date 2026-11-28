@@ -144,5 +144,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportErrorFolderNotWritable => "Bạn không thể lưu vào thư mục này. Hãy chọn thư mục khác.",
         Text::ToastFolderRecreatedTitle => "Đã tạo lại thư mục đầu ra",
         Text::ToastFolderRecreatedBody => "Không tìm thấy “{0}” nên đã tạo lại thư mục này.",
+        Text::SegmentSetFromPreview => "Lấy từ bản xem trước",
+        Text::SegmentSetFromPreviewHint => "Điểm cắt nhanh có thể hơi khác vì được căn theo khung hình chính gần nhất.",
     }
 }

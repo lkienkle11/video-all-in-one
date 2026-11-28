@@ -1,4 +1,5 @@
 //! Typed start and end rows for the segments to export, validated as the user types.
+use super::preview::PreviewView;
 use crate::{
     commands::segment_rows::{check_row, RowError},
     state::AppState,
@@ -41,6 +42,7 @@ struct Row {
 pub(super) struct SegmentEditor {
     state: Entity<AppState>,
     settings: Entity<SettingsView>,
+    preview: Entity<PreviewView>,
     rows: Vec<Row>,
     next_id: u64,
     source: Option<PathBuf>,
@@ -50,6 +52,7 @@ impl SegmentEditor {
     pub(super) fn new(
         state: Entity<AppState>,
         settings: Entity<SettingsView>,
+        preview: Entity<PreviewView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -73,10 +76,12 @@ impl SegmentEditor {
                 cx.notify();
             }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe(&preview, |_, _, cx| cx.notify()),
         ];
         Self {
             state,
             settings,
+            preview,
             rows: vec![],
             next_id: 1,
             source,
@@ -178,6 +183,26 @@ impl SegmentEditor {
         self.save_rows(cx);
         cx.notify();
     }
+
+    fn set_from_preview(
+        &mut self,
+        id: u64,
+        start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let preview = self.preview.read(cx);
+        if !preview.loaded() {
+            return;
+        }
+        let value = preview.position().to_string();
+        if let Some(row) = self.rows.iter().find(|row| row.id == id) {
+            let input = if start { &row.start } else { &row.end };
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+            self.save_rows(cx);
+            cx.notify();
+        }
+    }
 }
 
 fn selected_path(state: &Entity<AppState>, cx: &App) -> Option<PathBuf> {
@@ -201,6 +226,7 @@ impl Render for SegmentEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
         let duration = self.duration(cx);
+        let loaded = self.preview.read(cx).loaded();
         let rows = self.rows.iter().map(|row| {
             let id = row.id;
             let error = duration.and_then(|duration| {
@@ -220,6 +246,14 @@ impl Render for SegmentEditor {
                     .gap_1()
                     .child(div().text_sm().child(tr(language, text)))
                     .child(Input::new(input).id(SharedString::from(format!("segment-{id}-{key}"))))
+                    .child(
+                        Button::new(SharedString::from(format!("segment-{id}-{key}-preview")))
+                            .label(tr(language, Text::SegmentSetFromPreview))
+                            .disabled(!loaded)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_from_preview(id, text == Text::SegmentStart, window, cx)
+                            })),
+                    )
             };
             div()
                 .id(SharedString::from(format!("segment-{id}")))
@@ -270,6 +304,14 @@ impl Render for SegmentEditor {
                 )
             })
             .children(rows)
+            .child(
+                text_node(
+                    "segment-preview-hint",
+                    tr(language, Text::SegmentSetFromPreviewHint),
+                )
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+            )
             .child(
                 Button::new("segment-add")
                     .label(tr(language, Text::SegmentAdd))

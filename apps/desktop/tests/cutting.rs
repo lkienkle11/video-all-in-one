@@ -288,6 +288,99 @@ fn no_run() -> Limits {
     }
 }
 
+async fn preview_ready(cx: &mut TestAppContext, harness: &Harness) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if !button_disabled(cx, harness, "preview-play") {
+            return;
+        }
+        assert!(Instant::now() < deadline, "preview did not load");
+        sleep(20).await;
+    }
+}
+
+fn field_value(cx: &mut TestAppContext, harness: &Harness, id: &str) -> String {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(id.to_owned()).value().unwrap().to_owned()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+async fn set_start_from_preview_fills_the_start_field(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    let position = label_of(cx, &harness, "preview-position".into()).unwrap();
+    click(cx, &harness, "segment-1-start-preview");
+    assert_eq!(
+        field_value(cx, &harness, "segment-1-start"),
+        position.split(" / ").next().unwrap()
+    );
+}
+
+#[gpui_kit::test]
+async fn set_end_from_preview_fills_the_end_field(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    let position = label_of(cx, &harness, "preview-position".into()).unwrap();
+    click(cx, &harness, "segment-1-end-preview");
+    assert_eq!(
+        field_value(cx, &harness, "segment-1-end"),
+        position.split(" / ").next().unwrap()
+    );
+}
+
+#[gpui_kit::test]
+async fn buttons_are_disabled_until_a_video_is_loaded(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    assert!(button_disabled(cx, &harness, "segment-add"));
+    add_source(cx, &harness, "clip.mp4").await;
+    click(cx, &harness, "segment-add");
+    if button_disabled(cx, &harness, "preview-play") {
+        assert!(button_disabled(cx, &harness, "segment-1-start-preview"));
+        assert!(button_disabled(cx, &harness, "segment-1-end-preview"));
+    }
+    preview_ready(cx, &harness).await;
+    assert!(!button_disabled(cx, &harness, "segment-1-start-preview"));
+    assert!(!button_disabled(cx, &harness, "segment-1-end-preview"));
+}
+
+#[gpui_kit::test]
+async fn end_before_start_still_shows_the_existing_row_error(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    click(cx, &harness, "segment-1-end-preview");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        tr(Language::English, Text::SegmentErrorReversed)
+    );
+}
+
+#[gpui_kit::test]
+async fn position_is_written_in_a_format_the_field_accepts(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    click(cx, &harness, "segment-1-start-preview");
+    let value = field_value(cx, &harness, "segment-1-start");
+    assert!(vaio_core::domain::time::TimeMs::parse(&value).is_ok());
+    assert!(label_of(cx, &harness, "segment-1-error".into()).is_none());
+}
+
 #[gpui_kit::test]
 async fn valid_segments_create_a_queued_job(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

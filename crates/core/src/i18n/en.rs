@@ -154,5 +154,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportErrorFolderNotWritable => "You can’t save to this folder. Choose another folder.",
         Text::ToastFolderRecreatedTitle => "Output folder created again",
         Text::ToastFolderRecreatedBody => "“{0}” was missing, so it was created again.",
+        Text::SegmentSetFromPreview => "Set from preview",
+        Text::SegmentSetFromPreviewHint => "Fast cut may differ slightly because it snaps to the nearest keyframe.",
     }
 }
