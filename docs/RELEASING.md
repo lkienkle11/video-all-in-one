@@ -67,6 +67,8 @@ Do these once, on your own machine. The agent that wrote the pipeline did not do
 
 Run the upgrade checks in `docs/testing/clean-machine-checklist.md` as part of every release on each supported system. The first Windows build is also the first time the installer script is compiled, so the release manager watches that step. During an update, macOS keeps its backup in a hidden `.vaio-update-*` folder next to the app, Windows uses `.previous`, and Ubuntu has no backup folder because `dpkg` manages the files.
 
+Run the Phase 2 checks on all four systems: macOS Apple silicon, macOS Intel, Windows 11, and Ubuntu 22.04.
+
 ## How to release
 
 1. Decide the version number from the size of the work (the project's release tag rule: propose it, wait for the user's answer).
