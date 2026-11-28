@@ -35,6 +35,25 @@ fn open(
     Entity<WorkspaceView>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    open_with_tools(
+        cx,
+        language,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+    )
+}
+
+fn open_with_tools(
+    cx: &mut TestAppContext,
+    language: Language,
+    tools: Option<FfmpegPaths>,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
     cx.update(gpui_kit::init);
     let (tx, rx) = mpsc::unbounded_channel();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -49,16 +68,7 @@ fn open(
         })
         .unwrap();
     let (window, view) = cx.update(|cx| {
-        let state = cx.new(|_| {
-            AppState::new(
-                runtime().handle().clone(),
-                Some(FfmpegPaths {
-                    ffmpeg: "ffmpeg".into(),
-                    ffprobe: "ffprobe".into(),
-                }),
-                rx,
-            )
-        });
+        let state = cx.new(|_| AppState::new(runtime().handle().clone(), tools, rx));
         let settings = cx.new(|cx| {
             SettingsView::new(
                 store,
@@ -370,6 +380,91 @@ fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
             assert_eq!(window.find(id).label(), Some(text), "{id}");
         }
         assert!(window.find("job-9").label().unwrap().contains("Đang chờ"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn adding_a_text_file_is_rejected_before_probing(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    // Nonexistent FFprobe proves check_extension rejects before analyze_source is reached.
+    let (handle, view, _) = open_with_tools(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "/nonexistent/ffmpeg".into(),
+            ffprobe: "/nonexistent/ffprobe".into(),
+        }),
+    );
+    let path = directory("text-rejected").join("notes.txt");
+    std::fs::write(&path, "not a video").unwrap();
+    let err = cx
+        .update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+        })
+        .unwrap()
+        .await
+        .unwrap_err();
+    assert_eq!(err, tr(Language::English, Text::SourceErrorNotVideo));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("modal-title").label(),
+            Some(tr(Language::English, Text::SourceErrorTitle))
+        );
+        assert!(window.find("sources-empty").visible());
+        window.press("escape", cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn adding_a_renamed_audio_file_is_rejected(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open(cx, Language::English);
+    let path = directory("audio-renamed").join("audio-only.mp4");
+    let fixture = path.clone();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=mono",
+                    "-t",
+                    "1",
+                    "-c:a",
+                    "aac",
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    let err = cx
+        .update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+        })
+        .unwrap()
+        .await
+        .unwrap_err();
+    assert_eq!(err, tr(Language::English, Text::SourceErrorNoVideoStream));
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("modal-title").label(),
+            Some(tr(Language::English, Text::SourceErrorTitle))
+        );
+        assert!(window.find("sources-empty").visible());
+        window.press("escape", cx);
     })
     .unwrap();
 }

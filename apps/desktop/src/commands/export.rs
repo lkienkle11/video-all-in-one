@@ -1,6 +1,7 @@
 //! Validates an export request and hands it to the durable job scheduler.
 use std::{
     fmt,
+    fs::File,
     path::{Path, PathBuf},
 };
 use vaio_core::{
@@ -9,6 +10,7 @@ use vaio_core::{
         job::{JobId, JobKind},
         media::MediaInfo,
         segment::{normalize, Segment, SegmentError},
+        source_check::{check_extension, source_error_text, SourceError},
     },
     i18n::Text,
     services::{
@@ -42,6 +44,8 @@ impl ExportOptions {
 pub enum ExportCommandError {
     /// No video is selected.
     NoSource,
+    /// The selected source is missing, unreadable, a folder, or not a video.
+    SourceInvalid(SourceError),
     /// The application has no job scheduler.
     SchedulerUnavailable,
     /// The segments are empty, reversed or outside the source.
@@ -61,6 +65,7 @@ impl fmt::Display for ExportCommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoSource => f.write_str("no video is selected"),
+            Self::SourceInvalid(error) => write!(f, "source is invalid: {error:?}"),
             Self::SchedulerUnavailable => f.write_str("the job scheduler is unavailable"),
             Self::Segments(error) => write!(f, "{error}"),
             Self::Plan(error) => write!(f, "{error}"),
@@ -142,6 +147,21 @@ pub fn plan_export_job(
     })
 }
 
+/// Re-checks that `path` is an existing, readable video file without probing.
+pub(crate) fn check_source_file(path: &Path) -> Result<(), SourceError> {
+    let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => SourceError::NotFound,
+        _ => SourceError::Unreadable,
+    })?;
+    if !metadata.is_file() {
+        return Err(SourceError::NotAFile);
+    }
+    File::open(path)
+        .map(|_| ())
+        .map_err(|_| SourceError::Unreadable)?;
+    check_extension(path)
+}
+
 /// Queues one export job. This does file-system and database work: call it from a
 /// blocking worker, never from a UI handler.
 pub fn submit_export(
@@ -151,6 +171,7 @@ pub fn submit_export(
     rows: &[Segment],
     options: &ExportOptions,
 ) -> Result<JobId, ExportCommandError> {
+    check_source_file(source).map_err(ExportCommandError::SourceInvalid)?;
     let planned = plan_export_job(source, info, rows, options)?;
     planned.create_out_dir()?;
     scheduler
@@ -162,6 +183,7 @@ pub fn submit_export(
 pub fn error_key(error: &ExportCommandError) -> Text {
     match error {
         ExportCommandError::NoSource => Text::ExportErrorNoSource,
+        ExportCommandError::SourceInvalid(error) => source_error_text(error),
         ExportCommandError::SchedulerUnavailable => Text::ExportErrorUnavailable,
         ExportCommandError::Segments(_) => Text::ExportErrorSegments,
         ExportCommandError::Plan(PlanError::InvalidStem) => Text::ExportErrorStem,

@@ -11,16 +11,19 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, PathPromptOptions, Render, Subscription, Task,
-    Window,
+    AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
-    domain::media::MediaInfo,
+    domain::{
+        media::MediaInfo,
+        source_check::{check_extension, check_media, source_error_text},
+    },
     i18n::{tr, Language, Text},
 };
 use vaio_media::analysis::analyze_source;
+use vaio_platform::file_dialog::pick_video_files;
 
 mod export_panel;
 mod inspector;
@@ -93,6 +96,10 @@ impl WorkspaceView {
         self.settings.read(cx).language()
     }
 
+    pub fn export_folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        self.export.read(cx).folder_start_dir(cx)
+    }
+
     /// Starts analysis on Tokio and returns after the source or error modal has reached the UI.
     pub fn add_source_path(
         &mut self,
@@ -100,15 +107,23 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<MediaInfo, String>> {
+        let language = self.language(cx);
+        if let Err(error) = check_extension(&path) {
+            self.show_source_error(window, cx);
+            return Task::ready(Err(tr(language, source_error_text(&error)).to_owned()));
+        }
         let state = self.state.read(cx);
         let tools = state.tools();
         let cancel = self.cancel.child_token();
         let source = path.clone();
         let analysis = state.runtime().spawn(async move {
             let tools = tools.ok_or_else(|| "FFprobe is unavailable".to_owned())?;
-            analyze_source(&source, &tools, cancel)
+            let info = analyze_source(&source, &tools, cancel)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+            check_media(&info)
+                .map_err(|error| tr(language, source_error_text(&error)).to_owned())?;
+            Ok(info)
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = analysis
@@ -164,14 +179,14 @@ impl WorkspaceView {
         });
     }
     fn prompt_for_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(tr(self.language(cx), Text::WorkspaceAddFile).into()),
-        });
-        cx.spawn_in(window, async move |view, cx| match prompt.await {
-            Ok(Ok(Some(paths))) => {
+        let start_dir = self
+            .state
+            .read(cx)
+            .selected()
+            .and_then(|source| source.path().parent())
+            .map(Path::to_path_buf);
+        cx.spawn_in(window, async move |view, cx| {
+            if let Some(paths) = pick_video_files(start_dir.as_deref()).await {
                 if let Some(path) = paths.into_iter().next() {
                     let task = view.update_in(cx, |view, window, cx| {
                         view.add_source_path(path, window, cx)
@@ -180,10 +195,6 @@ impl WorkspaceView {
                         let _ = task.await;
                     }
                 }
-            }
-            Ok(Ok(None)) => {}
-            _ => {
-                let _ = view.update_in(cx, |view, window, cx| view.show_source_error(window, cx));
             }
         })
         .detach();

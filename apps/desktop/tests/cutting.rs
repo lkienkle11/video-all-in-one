@@ -500,3 +500,36 @@ async fn output_folder_defaults_next_to_the_source_in_a_new_subfolder_never_over
         None
     );
 }
+
+#[gpui_kit::test]
+async fn export_fails_with_a_source_error_when_the_file_was_deleted(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "0", "1");
+    std::fs::remove_file(&source).unwrap();
+    click(cx, &harness, "export-button");
+    let message = wait_label(cx, &harness, "export-error").await;
+    assert_eq!(message, tr(Language::English, Text::SourceErrorNotFound));
+    assert!(harness.store.list().unwrap().is_empty());
+    assert!(!harness.dir.join("clip-export").exists());
+}
+
+#[gpui_kit::test]
+async fn folder_button_starts_at_the_saved_folder(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let saved = harness.dir.join("saved-out");
+    let saved_text = saved.to_string_lossy().into_owned();
+    type_into(cx, &harness, "export-folder".into(), &saved_text);
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("export-folder-pick").visible());
+        assert_eq!(
+            harness.view.read(cx).export_folder_start_dir(cx),
+            Some(saved)
+        );
+    })
+    .unwrap();
+}

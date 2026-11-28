@@ -82,8 +82,10 @@ fn info() -> MediaInfo {
 }
 
 fn input(fixture: &Fixture, name: &str, draft: Option<SourceDraft>) -> BatchInput {
+    let path = fixture.dir.join(name);
+    std::fs::write(&path, b"video").unwrap();
     BatchInput {
-        path: fixture.dir.join(name),
+        path,
         info: info(),
         draft,
     }
@@ -207,4 +209,26 @@ fn sources_sharing_a_default_folder_get_different_folders() {
     let (_, _, second) = payload(&f, 1);
     assert_eq!(first.out_dir, f.dir.join("a-export"));
     assert_eq!(second.out_dir, f.dir.join("a-export (2)"));
+}
+
+#[test]
+fn batch_skips_a_missing_source_and_reports_it() {
+    let f = fixture("missing-source");
+    let inputs = [
+        input(&f, "a.mp4", Some(rows(&[("0", "3")]))),
+        BatchInput {
+            path: f.dir.join("missing.mp4"),
+            info: info(),
+            draft: Some(rows(&[("0", "3")])),
+        },
+    ];
+
+    let outcome = process_all(&f.scheduler, &inputs).unwrap();
+
+    assert_eq!(outcome.jobs.len(), 1);
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(f.store.list().unwrap().len(), 1);
+    let message = outcome_message(Language::English, &outcome);
+    assert!(message.contains(&tr_fmt(Language::English, Text::ProcessAllQueued, &["1"])));
+    assert!(message.contains(&tr_fmt(Language::English, Text::ProcessAllSkipped, &["1"])));
 }

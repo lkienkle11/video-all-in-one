@@ -20,7 +20,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, StyledExt,
+        ActiveTheme, Disableable, IconName, StyledExt,
     },
     div,
     prelude::*,
@@ -34,6 +34,7 @@ use vaio_core::{
     },
     i18n::{tr, tr_fmt, Text},
 };
+use vaio_platform::file_dialog::pick_folder;
 
 enum Status {
     Idle,
@@ -133,6 +134,29 @@ impl ExportPanel {
         self.stem
             .update(cx, |input, cx| input.set_value(stem, window, cx));
         cx.notify();
+    }
+
+    /// Returns the trimmed folder input text as the file dialog's starting directory.
+    pub(super) fn folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        let text = self.folder.read(cx).value();
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    }
+
+    fn pick_output_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start_dir = self.folder_start_dir(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(folder) = pick_folder(start_dir.as_deref()).await {
+                let value = folder.to_string_lossy().into_owned();
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.folder
+                        .update(cx, |input, cx| input.set_value(value, window, cx));
+                    this.save_options(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Keeps the chosen options as the draft of the selected source, for Process All.
@@ -316,11 +340,35 @@ impl Render for ExportPanel {
                             })),
                     ),
             )
-            .child(field(
-                Text::ExportOutputFolder,
-                &self.folder,
-                "export-folder",
-            ))
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(tr(language, Text::ExportOutputFolder)),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .child(Input::new(&self.folder).id("export-folder")),
+                            )
+                            .child(
+                                Button::new("export-folder-pick")
+                                    .icon(IconName::Folder)
+                                    .tooltip(tr(language, Text::ExportOutputFolder))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.pick_output_folder(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
             .child(field(Text::ExportNameStem, &self.stem, "export-stem"))
             .child(
                 Button::new("export-button")
