@@ -6,7 +6,8 @@ use std::path::Path;
 
 /// File extensions accepted as video sources, in lower case.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mov", "mkv", "avi", "webm", "m4v", "mpg", "mpeg", "flv", "wmv", "ts",
+    "mp4", "mov", "mkv", "avi", "webm", "m4v", "mpg", "mpeg", "flv", "wmv", "ts", "3gp", "mts",
+    "m2ts", "ogv", "vob",
 ];
 
 /// Why a chosen source cannot be used.
@@ -84,6 +85,13 @@ mod tests {
     fn extension_check_ignores_case() {
         assert_eq!(check_extension(Path::new("/videos/CLIP.MP4")), Ok(()));
         assert_eq!(check_extension(Path::new("/videos/Clip.Mov")), Ok(()));
+    }
+
+    #[test]
+    fn common_phone_and_camera_formats_are_accepted_by_extension() {
+        for filename in ["clip.3gp", "clip.MTS", "clip.m2ts", "clip.ogv", "clip.vob"] {
+            assert_eq!(check_extension(Path::new(filename)), Ok(()), "{filename}");
+        }
     }
 
     #[test]
