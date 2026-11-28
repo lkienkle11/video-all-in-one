@@ -146,5 +146,6 @@ pub fn text(text: Text) -> &'static str {
         Text::ToastFolderRecreatedBody => "Không tìm thấy “{0}” nên đã tạo lại thư mục này.",
         Text::SegmentSetFromPreview => "Lấy từ bản xem trước",
         Text::SegmentSetFromPreviewHint => "Điểm cắt nhanh có thể hơi khác vì được căn theo khung hình chính gần nhất.",
+        Text::ToastNamedJobFailedTitle => "Không thể xuất “{0}”",
     }
 }

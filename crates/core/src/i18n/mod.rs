@@ -171,11 +171,12 @@ pub enum Text {
     ToastFolderRecreatedBody,
     SegmentSetFromPreview,
     SegmentSetFromPreviewHint,
+    ToastNamedJobFailedTitle,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 137] = [
+    pub const ALL: [Text; 138] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -313,6 +314,7 @@ impl Text {
         Text::ToastFolderRecreatedBody,
         Text::SegmentSetFromPreview,
         Text::SegmentSetFromPreviewHint,
+        Text::ToastNamedJobFailedTitle,
     ];
 }
 

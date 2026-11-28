@@ -394,6 +394,56 @@ fn fifty_failed_jobs_are_summarized_in_one_toast(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_failed_job_toast_names_the_video_and_gives_the_kind_specific_reason(cx: &mut TestAppContext) {
+    use vaio_core::domain::{
+        export::{CutMode, ExportMode},
+        job::{FailureKind, Job, JobKind},
+    };
+    use vaio_core::ports::storage::StoredJob;
+    use vaio_media::export_runner::ExportJobPayload;
+    let harness = open(cx, Language::English);
+    let stored = StoredJob {
+        job: Job::from_parts(
+            JobId(77),
+            JobKind::Cut,
+            JobState::Failed,
+            Some("disk full".into()),
+            Some(FailureKind::DiskFull),
+        ),
+        payload: ExportJobPayload {
+            source: "/tmp/clip.mp4".into(),
+            segments: vec![(0, 1000)],
+            cut: CutMode::Fast,
+            export: ExportMode::Separate,
+            out_dir: "/tmp".into(),
+            stem: "clip".into(),
+        }
+        .to_json()
+        .unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    };
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.apply_stored_job(&stored);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        label(cx, &harness, "toast-title").as_deref(),
+        Some("Cannot export “clip.mp4”")
+    );
+    assert_eq!(
+        label(cx, &harness, "toast-message").as_deref(),
+        Some(tr(
+            Language::English,
+            vaio_core::i18n::failure_text(Some(FailureKind::DiskFull))
+        ))
+    );
+}
+
+#[gpui_kit::test]
 fn old_failed_and_finished_jobs_do_not_toast_when_the_window_opens(cx: &mut TestAppContext) {
     let harness = open_with(cx, Language::English, |state| {
         for event in [

@@ -5,11 +5,8 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::i18n::{tr, Language, Text};
 use vaio_core::{
-    domain::{job::JobState, tool::Tool},
-    ports::{
-        events::{EventSender, JobEvent},
-        JobStore,
-    },
+    domain::tool::Tool,
+    ports::{events::EventSender, JobStore},
     services::job_scheduler::{JobScheduler, Limits},
 };
 use vaio_desktop::app::AppView;
@@ -130,21 +127,17 @@ fn initialize(runtime: &Runtime, channel: Channel) -> Result<AppState, StartupFa
             eprintln!("Could not recover all jobs: {error}");
         }
         let list_folder = data_dir(channel, &base);
-        let jobs = tokio::task::spawn_blocking(move || store.list())
+        let list_store = store.clone();
+        let jobs = tokio::task::spawn_blocking(move || list_store.list())
             .await
             .map_err(|error| StartupFailure::other(None, error.to_string()))?
             .map_err(|error| StartupFailure::other(Some(list_folder), error.to_string()))?;
         let mut state = AppState::new(runtime.handle().clone(), None, receiver)
             .with_scheduler(scheduler)
+            .with_job_store(store)
             .with_tool_search(tools, ToolSearch::from_env());
         for stored in jobs {
-            let job = stored.job;
-            state.apply_event(JobEvent::StateChanged(job.id(), job.state()));
-            if job.state() == JobState::Failed {
-                if let Some(error) = job.error() {
-                    state.apply_event(JobEvent::Failed(job.id(), error.to_owned()));
-                }
-            }
+            state.apply_stored_job(&stored);
         }
         Ok(state)
     })
