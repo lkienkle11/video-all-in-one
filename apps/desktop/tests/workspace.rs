@@ -3,9 +3,12 @@ use gpui_kit::{px, size, AppContext, Bounds, Entity, TestAppContext, WindowBound
 use std::{path::PathBuf, sync::OnceLock};
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
-    domain::job::{JobId, JobState},
-    i18n::{tr, Language, Text},
-    ports::events::JobEvent,
+    domain::{
+        export::{CutMode, ExportMode},
+        job::{FailureKind, Job, JobId, JobKind, JobState},
+    },
+    i18n::{failure_text, tr, Language, Text},
+    ports::{events::JobEvent, storage::StoredJob},
     settings::Settings,
     update::UpdateState,
 };
@@ -13,7 +16,7 @@ use vaio_desktop::{
     state::AppState,
     ui::{settings::SettingsView, workspace::WorkspaceView},
 };
-use vaio_media::ffmpeg::FfmpegPaths;
+use vaio_media::{export_runner::ExportJobPayload, ffmpeg::FfmpegPaths};
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
 
 fn runtime() -> &'static Runtime {
@@ -289,10 +292,15 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let row = window.find("job-7");
         let label = row.label().unwrap();
+        let reason = tr(Language::English, failure_text(None));
         assert!(
-            label.contains("Failed") && label.contains("50%") && label.contains("disk full"),
+            label.contains("Failed")
+                && label.contains("50%")
+                && label.contains(reason)
+                && !label.contains("disk full"),
             "{label}"
         );
+        assert!(window.find("job-7-copy-details").visible());
     })
     .unwrap();
     tx.send(JobEvent::StateChanged(JobId(7), JobState::Queued))
@@ -306,6 +314,7 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
             label.contains("Queued") && label.contains("0%") && !label.contains("disk full"),
             "{label}"
         );
+        assert!(window.try_find("job-7-copy-details").is_none());
     })
     .unwrap();
 }
@@ -472,6 +481,228 @@ async fn adding_a_renamed_audio_file_is_rejected(cx: &mut TestAppContext) {
             Some(tr(Language::English, Text::SourceErrorNoVideoStream))
         );
         assert!(window.find("sources-empty").visible());
+    })
+    .unwrap();
+}
+
+fn export_payload_json(source: &str) -> String {
+    ExportJobPayload {
+        source: PathBuf::from(source),
+        segments: vec![(0, 1_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Separate,
+        out_dir: PathBuf::from("/tmp/out"),
+        stem: "out".into(),
+    }
+    .to_json()
+    .unwrap()
+}
+
+fn stored_job(
+    id: i64,
+    state: JobState,
+    source: &str,
+    error: Option<&str>,
+    failure_kind: Option<FailureKind>,
+) -> StoredJob {
+    StoredJob {
+        job: Job::from_parts(
+            JobId(id),
+            JobKind::Cut,
+            state,
+            error.map(str::to_owned),
+            failure_kind,
+        ),
+        payload: export_payload_json(source),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }
+}
+
+fn open_with_stored_jobs(
+    cx: &mut TestAppContext,
+    language: Language,
+    jobs: Vec<StoredJob>,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
+    cx.update(gpui_kit::init);
+    let (tx, rx) = mpsc::unbounded_channel();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let store = SettingsStore::new(directory(&format!(
+        "queue-settings-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )));
+    store
+        .save(&Settings {
+            language: Some(language),
+            ..Default::default()
+        })
+        .unwrap();
+    let (window, view) = cx.update(|cx| {
+        let state = cx.new(|_| {
+            let mut state = AppState::new(
+                runtime().handle().clone(),
+                Some(FfmpegPaths {
+                    ffmpeg: "ffmpeg".into(),
+                    ffprobe: "ffprobe".into(),
+                }),
+                rx,
+            );
+            for job in &jobs {
+                state.apply_stored_job(job);
+            }
+            state
+        });
+        let settings = cx.new(|cx| {
+            SettingsView::new(
+                store,
+                Channel::Development,
+                UpdateState::Idle,
+                |_, _, _| {},
+                cx,
+            )
+        });
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| WorkspaceView::with_audio(state, settings, false, window, cx)),
+        )
+        .unwrap()
+    });
+    cx.run_until_parked();
+    (window, view, tx)
+}
+
+#[gpui_kit::test]
+fn row_shows_the_video_name_not_only_a_number(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            11,
+            JobState::Queued,
+            "/tmp/videos/holiday-clip.mp4",
+            None,
+            None,
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-11");
+        let label = row.label().unwrap();
+        assert!(label.contains("holiday-clip.mp4"), "{label}");
+        assert!(!label.contains("#11"), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn failed_row_shows_the_plain_reason_not_the_raw_error(cx: &mut TestAppContext) {
+    let raw = "ffmpeg exited with status 1: No space left on device";
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            12,
+            JobState::Failed,
+            "/tmp/videos/clip.mp4",
+            Some(raw),
+            Some(FailureKind::DiskFull),
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-12");
+        let label = row.label().unwrap();
+        let plain = tr(Language::English, failure_text(Some(FailureKind::DiskFull)));
+        assert!(label.contains(plain), "{label}");
+        assert!(!label.contains(raw), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn copy_details_puts_the_raw_error_on_the_clipboard(cx: &mut TestAppContext) {
+    let raw = "ffmpeg exited with status 1: Permission denied at /out/clip.mp4";
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            13,
+            JobState::Failed,
+            "/tmp/videos/clip.mp4",
+            Some(raw),
+            Some(FailureKind::NoPermission),
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("job-13-copy-details", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert_eq!(copied, raw);
+    });
+}
+
+#[gpui_kit::test]
+fn old_failed_job_shows_a_generic_reason(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            14,
+            JobState::Failed,
+            "/tmp/videos/legacy.mp4",
+            Some("legacy raw error"),
+            None,
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-14");
+        let label = row.label().unwrap();
+        let generic = tr(Language::English, failure_text(None));
+        assert!(label.contains(generic), "{label}");
+        assert!(!label.contains("legacy raw error"), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn completed_row_says_completed(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            15,
+            JobState::Succeeded,
+            "/tmp/videos/done.mp4",
+            None,
+            None,
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-15");
+        let label = row.label().unwrap();
+        assert!(label.contains("Completed"), "{label}");
+        assert!(!label.contains("Succeeded"), "{label}");
+        assert!(label.contains("100%"), "{label}");
     })
     .unwrap();
 }

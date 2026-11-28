@@ -191,7 +191,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::ToastSourceFailedTitle);
+    let highest = index(Text::QueueCopyDetails);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

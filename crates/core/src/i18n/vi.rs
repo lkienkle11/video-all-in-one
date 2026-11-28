@@ -140,5 +140,6 @@ pub fn text(text: Text) -> &'static str {
         Text::ToastExportsDoneTitle => "Đã xuất xong {0} video",
         Text::ToastExportDoneBody => "Các tệp nằm trong thư mục đầu ra.",
         Text::ToastSourceFailedTitle => "Không thể mở “{0}”",
+        Text::QueueCopyDetails => "Sao chép chi tiết",
     }
 }
