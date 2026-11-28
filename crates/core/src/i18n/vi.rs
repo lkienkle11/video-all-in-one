@@ -119,5 +119,11 @@ pub fn text(text: Text) -> &'static str {
         Text::StartupUnknownDatabase => "Tệp dữ liệu trong thư mục dữ liệu không phải của Video All-in-One. Chưa có gì bị thay đổi.",
         Text::StartupOther => "Video All-in-One không mở được dữ liệu của mình. Video và tệp của bạn không bị thay đổi.",
         Text::StartupDataFolder => "Thư mục dữ liệu: {0}",
+        Text::ExportFailureNoPermission => {
+            "Bạn không có quyền truy cập một tệp hoặc thư mục cần cho lần xuất này."
+        }
+        Text::ExportFailureDiskFull => "Không đủ dung lượng đĩa để xuất.",
+        Text::ExportFailureSourceMissing => "Không tìm thấy video nguồn.",
+        Text::ExportFailureFolderMissing => "Không tìm thấy thư mục xuất.",
     }
 }

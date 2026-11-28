@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
         export::{pick_h264_encoder, CutMode, ExportMode, ExportPlan, H264Encoder},
-        job::{Job, JobId},
+        job::{FailureKind, Job, JobId},
         media::MediaInfo,
         segment::{normalize, Segment},
         time::TimeMs,
@@ -132,7 +132,12 @@ impl FfmpegExportRunner {
     fn payload(store: &dyn JobStore, id: JobId) -> Result<ExportJobPayload, RunFailure> {
         let stored = store.get(id).map_err(failure)?;
         ExportJobPayload::from_json(&stored.payload)
-            .map_err(|error| RunFailure(format!("invalid export job payload: {error}")))
+            .map_err(|error| {
+                RunFailure::new(
+                    FailureKind::Unknown,
+                    format!("invalid export job payload: {error}"),
+                )
+            })
     }
 }
 impl ExportRunner for FfmpegExportRunner {
@@ -172,16 +177,19 @@ impl ExportRunner for FfmpegExportRunner {
             .await
             .map_err(failure)?;
             if status.code != Some(0) || diagnostics || json.len() > 1_048_576 {
-                return Err(RunFailure(
-                    "FFprobe could not analyze the export source".into(),
-                ));
+                let error = tokio::task::spawn_blocking(move || {
+                    probe_failure(&payload.source, "FFprobe could not analyze the export source")
+                })
+                .await
+                .map_err(failure)?;
+                return Err(error);
             }
             let info = parse_ffprobe_json(&json).map_err(failure)?;
             // A fast cut copies streams, so it needs no encoder and does not probe.
             let encoder = if payload.cut == CutMode::Precise {
                 self.encoder_for(&tools.ffmpeg, cancel.clone())
                     .await?
-                    .ok_or_else(|| RunFailure("this FFmpeg has no H.264 encoder".into()))?
+                    .ok_or_else(|| failure("this FFmpeg has no H.264 encoder"))?
             } else {
                 H264Encoder::OpenH264
             };
@@ -190,7 +198,7 @@ impl ExportRunner for FfmpegExportRunner {
                 .map_err(failure)??;
             ffmpeg::execute(&plan, &tools, progress, cancel)
                 .await
-                .map_err(failure)
+                .map_err(execution_failure)
         })
     }
     fn cleanup_temp(&self, job: &Job) -> Result<(), RunFailure> {
@@ -200,10 +208,11 @@ impl ExportRunner for FfmpegExportRunner {
         let output = Command::new(&tools.ffprobe)
             .args(ffprobe_args(&payload.source).map_err(failure)?)
             .output()
-            .map_err(failure)?;
+            .map_err(|error| RunFailure::new(classify_io_error(&error), error.to_string()))?;
         if !output.status.success() || !output.stderr.is_empty() {
-            return Err(RunFailure(
-                "FFprobe could not analyze the export source for cleanup".into(),
+            return Err(probe_failure(
+                &payload.source,
+                "FFprobe could not analyze the export source for cleanup",
             ));
         }
         let json = std::str::from_utf8(&output.stdout).map_err(failure)?;
@@ -223,10 +232,13 @@ impl ExportRunner for FfmpegExportRunner {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    return Err(RunFailure(format!(
-                        "could not remove export temporary file {}: {error}",
-                        path.display()
-                    )))
+                    return Err(RunFailure::new(
+                        classify_io_error(&error),
+                        format!(
+                            "could not remove export temporary file {}: {error}",
+                            path.display()
+                        ),
+                    ));
                 }
             }
         }
@@ -235,7 +247,42 @@ impl ExportRunner for FfmpegExportRunner {
 }
 
 fn failure(error: impl std::fmt::Display) -> RunFailure {
-    RunFailure(error.to_string())
+    RunFailure::new(FailureKind::Unknown, error.to_string())
+}
+
+/// Classifies an I/O error when the operation has no path-specific context.
+pub fn classify_io_error(error: &io::Error) -> FailureKind {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            FailureKind::NoPermission
+        }
+        io::ErrorKind::StorageFull => FailureKind::DiskFull,
+        _ => FailureKind::Unknown,
+    }
+}
+
+fn probe_failure(source: &Path, detail: &str) -> RunFailure {
+    match source.metadata() {
+        Err(error) => {
+            let kind = match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => FailureKind::SourceMissing,
+                _ => classify_io_error(&error),
+            };
+            RunFailure::new(kind, format!("{detail}: {error}"))
+        }
+        Ok(_) => failure(detail),
+    }
+}
+
+fn execution_failure(error: ffmpeg::ExecError) -> RunFailure {
+    let kind = match &error {
+        ffmpeg::ExecError::Io { source, .. } => match source.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => FailureKind::FolderMissing,
+            _ => classify_io_error(source),
+        },
+        _ => FailureKind::Unknown,
+    };
+    RunFailure::new(kind, error.to_string())
 }
 
 fn plan(

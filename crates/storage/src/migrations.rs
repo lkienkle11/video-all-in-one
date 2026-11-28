@@ -8,10 +8,16 @@ pub struct Migration {
 }
 
 /// The newest schema this build opens. A file with a higher version is refused.
-pub const SUPPORTED_SCHEMA: i64 = 1;
+pub const SUPPORTED_SCHEMA: i64 = 2;
 
 /// The migrations shipped with the app.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: include_str!("../migrations/0001_init.sql"),
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: include_str!("../migrations/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        sql: "ALTER TABLE jobs ADD COLUMN failure_kind TEXT",
+    },
+];

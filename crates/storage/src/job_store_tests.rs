@@ -158,6 +158,36 @@ fn retry_clears_the_error() {
 }
 
 #[test]
+fn failed_job_round_trips_its_kind_through_storage() {
+    use vaio_core::domain::job::FailureKind;
+
+    let dir = TempDir::new("failure-kind");
+    let path = dir.database();
+    let store = store_at(&path, clock_1000);
+    let id = store.insert(JobKind::Cut, "{}").expect("insert");
+    store.transition(id, JobState::Running, None).expect("start");
+    store
+        .transition_with_failure_kind(
+            id,
+            JobState::Failed,
+            Some("raw disk error"),
+            Some(FailureKind::DiskFull),
+        )
+        .expect("fail");
+    drop(store);
+
+    let store = store_at(&path, clock_1000);
+    let job = store.get(id).expect("reload").job;
+    assert_eq!(job.failure_kind(), Some(FailureKind::DiskFull));
+    assert_eq!(job.error(), Some("raw disk error"));
+
+    store.transition(id, JobState::Queued, None).expect("retry");
+    let job = store.get(id).expect("reload retried job").job;
+    assert_eq!(job.failure_kind(), None);
+    assert_eq!(job.error(), None);
+}
+
+#[test]
 fn failed_transition_stores_the_error_text() {
     let dir = TempDir::new("error-text");
     let store = store_at(&dir.database(), clock_1000);

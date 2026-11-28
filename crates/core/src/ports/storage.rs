@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::domain::job::{InvalidTransition, Job, JobId, JobKind, JobState};
+use crate::domain::job::{FailureKind, InvalidTransition, Job, JobId, JobKind, JobState};
 
 /// A job as it is stored, with its opaque payload and its timestamps in milliseconds.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,7 +60,18 @@ pub trait JobStore: Send + Sync {
     fn list(&self) -> Result<Vec<StoredJob>, StoreError>;
 
     /// Moves a job to `to`. `error` is kept only for `Failed`. An invalid move leaves the job unchanged.
-    fn transition(&self, id: JobId, to: JobState, error: Option<&str>) -> Result<(), StoreError>;
+    fn transition(&self, id: JobId, to: JobState, error: Option<&str>) -> Result<(), StoreError> {
+        self.transition_with_failure_kind(id, to, error, None)
+    }
+
+    /// Moves a job and stores both the error detail and kind only for `Failed`.
+    fn transition_with_failure_kind(
+        &self,
+        id: JobId,
+        to: JobState,
+        error: Option<&str>,
+        failure_kind: Option<FailureKind>,
+    ) -> Result<(), StoreError>;
 
     /// Marks every `Running` job `Failed` with the reason `interrupted` and returns their identifiers.
     fn recover_interrupted(&self) -> Result<Vec<JobId>, StoreError>;
