@@ -7,10 +7,7 @@ use super::segment_editor::{text_node, SegmentEditor};
 use crate::{
     commands::{
         batch::{outcome_message, process_all, BatchError, BatchOutcome},
-        export::{
-            default_output_dir_or_videos, default_stem, error_key, submit_export, user_videos_dir,
-            ExportCommandError, ExportOptions,
-        },
+        export::{default_stem, error_key, submit_export, ExportCommandError, ExportOptions},
     },
     state::AppState,
     ui::{
@@ -30,7 +27,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Window,
+    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
 use std::path::{Path, PathBuf};
 use vaio_core::{
@@ -65,6 +62,7 @@ pub(super) struct ExportPanel {
     verified_folder: Option<PathBuf>,
     /// Counts checks, so the answer to an older check is dropped.
     check_generation: u64,
+    default_folder_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 impl ExportPanel {
@@ -81,8 +79,11 @@ impl ExportPanel {
             cx.subscribe_in(
                 &folder,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
+                |this, folder, event: &InputEvent, window, cx| {
                     if matches!(event, InputEvent::Change) {
+                        if !folder.read(cx).value().is_empty() {
+                            this.default_folder_task = None;
+                        }
                         this.save_options(cx);
                         this.check_folder(true, window, cx);
                     }
@@ -117,6 +118,7 @@ impl ExportPanel {
             folder_note: None,
             verified_folder: None,
             check_generation: 0,
+            default_folder_task: None,
             _subscriptions: subscriptions,
         };
         panel.follow_source(window, cx);
@@ -132,6 +134,9 @@ impl ExportPanel {
         }
         self.source = selected.clone();
         self.status = Status::Idle;
+        self.default_folder_task = None;
+        self.check_generation += 1;
+        self.folder_note = None;
         // The source's own draft wins; otherwise it starts from the defaults.
         let draft = selected
             .as_deref()
@@ -139,29 +144,18 @@ impl ExportPanel {
             .unwrap_or_default();
         self.cut = draft.cut;
         self.mode = draft.mode;
-        // A stat per candidate name; the planner re-checks before anything is written.
-        let folder = match draft.folder.as_str() {
-            "" => selected
-                .as_deref()
-                .and_then(|path| {
-                    default_output_dir_or_videos(
-                        path,
-                        &|candidate| candidate.exists(),
-                        user_videos_dir().as_deref(),
-                    )
-                })
-                .map(|dir| dir.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            text => text.to_owned(),
-        };
+        let default_source = selected.filter(|_| draft.folder.is_empty());
         let stem = match draft.stem.as_str() {
-            "" => selected.as_deref().map(default_stem).unwrap_or_default(),
+            "" => self.source.as_deref().map(default_stem).unwrap_or_default(),
             text => text.to_owned(),
         };
         self.folder
-            .update(cx, |input, cx| input.set_value(folder, window, cx));
+            .update(cx, |input, cx| input.set_value(draft.folder, window, cx));
         self.stem
             .update(cx, |input, cx| input.set_value(stem, window, cx));
+        if let Some(source) = default_source {
+            self.load_default_folder(source, window, cx);
+        }
         cx.notify();
     }
 
@@ -178,6 +172,7 @@ impl ExportPanel {
             if let Some(folder) = pick_folder(start_dir.as_deref()).await {
                 let value = folder.to_string_lossy().into_owned();
                 let _ = this.update_in(cx, |this, window, cx| {
+                    this.default_folder_task = None;
                     this.folder
                         .update(cx, |input, cx| input.set_value(value, window, cx));
                     this.save_options(cx);

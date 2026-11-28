@@ -41,7 +41,7 @@ pub struct WorkspaceView {
     preview: Entity<preview::PreviewView>,
     editor: Entity<segment_editor::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
-    queue_collapsed: bool,
+    queue_collapsed_override: Option<bool>,
     /// How many failed and finished jobs the toasts have already reported.
     reported_failed: usize,
     reported_finished: usize,
@@ -102,7 +102,7 @@ impl WorkspaceView {
             preview,
             editor,
             export,
-            queue_collapsed: false,
+            queue_collapsed_override: None,
             reported_failed,
             reported_finished,
             cancel: CancellationToken::new(),
@@ -282,7 +282,7 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
         let compact_height = window.viewport_size().height <= px(640.);
-        let queue_collapsed = self.queue_collapsed || compact_height;
+        let queue_collapsed = self.queue_collapsed_override.unwrap_or(compact_height);
         div()
             .size_full()
             .flex()
@@ -326,13 +326,17 @@ impl Render for WorkspaceView {
                                 resizable_panel()
                                     .size(rem * 10.)
                                     .size_range(rem * 6. ..rem * 24.)
-                                    .child(job_queue_panel::render(self, cx)),
+                                    .child(job_queue_panel::render(self, queue_collapsed, cx)),
                             )
                         }),
                 ),
             )
             .when(queue_collapsed, |this| {
-                this.child(div().h_12().child(job_queue_panel::render(self, cx)))
+                this.child(
+                    div()
+                        .h_12()
+                        .child(job_queue_panel::render(self, queue_collapsed, cx)),
+                )
             })
     }
 }

@@ -5,7 +5,9 @@ impl Render for ExportPanel {
         let language = self.settings.read(cx).language();
         let compact = window.viewport_size().height <= px(640.);
         let submitting = matches!(self.status, Status::Submitting);
-        let can_export = self.editor.read(cx).segments(cx).is_some() && !submitting;
+        let can_export = self.editor.read(cx).segments(cx).is_some()
+            && !submitting
+            && self.default_folder_task.is_none();
         let can_process_all = !submitting && {
             let state = self.state.read(cx);
             state.scheduler().is_some() && state.batch_ready()

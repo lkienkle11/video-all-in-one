@@ -363,6 +363,53 @@ fn queue_panel_can_be_collapsed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn queue_can_be_expanded_at_the_minimum_window_height(cx: &mut TestAppContext) {
+    let (handle, _, tx) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        None,
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    tx.send(JobEvent::StateChanged(JobId(8), JobState::Failed))
+        .unwrap();
+    tx.send(JobEvent::Failed(JobId(8), "disk full".into()))
+        .unwrap();
+    cx.run_until_parked();
+
+    let initial_toggle = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let label = window.find("queue-toggle").label().map(str::to_owned);
+            window.click("queue-toggle", cx);
+            label
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("job-8-copy-details")
+                .is_some_and(|element| element.visible()),
+            "expanding the queue must make Copy details visible at minimum height"
+        );
+        assert_eq!(
+            initial_toggle.as_deref(),
+            Some(tr(Language::English, Text::QueueExpand))
+        );
+        window.click("queue-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("job-8-copy-details").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
     let (handle, _, tx) = open(cx, Language::English);
     tx.send(JobEvent::StateChanged(JobId(9), JobState::Queued))

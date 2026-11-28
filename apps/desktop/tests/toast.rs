@@ -60,6 +60,7 @@ struct Harness {
     view: Entity<WorkspaceView>,
     state: Entity<AppState>,
     events: mpsc::UnboundedSender<JobEvent>,
+    store: Arc<dyn JobStore>,
     dir: PathBuf,
 }
 
@@ -102,7 +103,8 @@ fn open_with(
     let (handle, view, state) = cx.update(|cx| {
         let state = cx.new(|_| {
             let mut state = AppState::new(runtime().handle().clone(), Some(tools()), rx)
-                .with_scheduler(scheduler);
+                .with_scheduler(scheduler)
+                .with_job_store(store.clone());
             prepare(&mut state);
             state
         });
@@ -136,6 +138,7 @@ fn open_with(
         view,
         state,
         events: tx,
+        store,
         dir,
     }
 }
@@ -440,6 +443,70 @@ fn a_failed_job_toast_names_the_video_and_gives_the_kind_specific_reason(cx: &mu
             Language::English,
             vaio_core::i18n::failure_text(Some(FailureKind::DiskFull))
         ))
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_scheduler_order(
+    cx: &mut TestAppContext,
+) {
+    use vaio_core::domain::{
+        export::{CutMode, ExportMode},
+        job::{FailureKind, JobKind},
+    };
+    use vaio_media::export_runner::ExportJobPayload;
+
+    let harness = open(cx, Language::English);
+    let payload = ExportJobPayload {
+        source: "/tmp/clip.mp4".into(),
+        segments: vec![(0, 1000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Separate,
+        out_dir: "/tmp".into(),
+        stem: "clip".into(),
+    }
+    .to_json()
+    .unwrap();
+    let id = harness.store.insert(JobKind::Cut, &payload).unwrap();
+    harness
+        .events
+        .send(JobEvent::StateChanged(id, JobState::Queued))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(
+            harness.state.read(cx).jobs()[0].video_name(),
+            Some("clip.mp4")
+        );
+    });
+
+    harness
+        .store
+        .transition(id, JobState::Running, None)
+        .unwrap();
+    harness
+        .store
+        .transition_with_failure_kind(
+            id,
+            JobState::Failed,
+            Some("disk full"),
+            Some(FailureKind::DiskFull),
+        )
+        .unwrap();
+    harness
+        .events
+        .send(JobEvent::StateChanged(id, JobState::Failed))
+        .unwrap();
+    cx.run_until_parked();
+    harness
+        .events
+        .send(JobEvent::Failed(id, "disk full".into()))
+        .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        label(cx, &harness, "toast-message").as_deref(),
+        Some(tr(Language::English, Text::ExportFailureDiskFull))
     );
 }
 

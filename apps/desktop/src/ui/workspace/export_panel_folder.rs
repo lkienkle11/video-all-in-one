@@ -1,5 +1,7 @@
 use super::*;
-use crate::commands::export::recheck_output_folder;
+use crate::commands::export::{
+    default_output_dir_or_videos, recheck_output_folder, user_videos_dir,
+};
 use std::time::Duration;
 use vaio_media::folder_check::FolderCheck;
 
@@ -7,6 +9,33 @@ use vaio_media::folder_check::FolderCheck;
 const CHECK_PAUSE: Duration = Duration::from_millis(300);
 
 impl ExportPanel {
+    pub(super) fn load_default_folder(
+        &mut self,
+        source: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let task = cx.background_spawn(async move {
+            default_output_dir_or_videos(
+                &source,
+                &|path| path.exists(),
+                user_videos_dir().as_deref(),
+            )
+        });
+        self.default_folder_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let folder = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.default_folder_task = None;
+                if let Some(folder) = folder.filter(|_| this.folder.read(cx).value().is_empty()) {
+                    this.folder.update(cx, |input, cx| {
+                        input.set_value(folder.to_string_lossy().into_owned(), window, cx)
+                    });
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     /// Checks the folder text, after a short pause when `pause` is set (the user is typing).
     /// The answer shows under the field; a folder that vanished and was created again says so.
     pub(super) fn check_folder(
