@@ -300,12 +300,12 @@ impl AppState {
             }
         };
         let lookup = match &event {
+            JobEvent::StateChanged(_, JobState::Failed) | JobEvent::Failed(_, _) => true,
             JobEvent::StateChanged(_, _) => self
                 .jobs
                 .iter()
                 .find(|row| row.id == id)
                 .is_none_or(|row| row.video_name.is_none()),
-            JobEvent::Failed(_, _) => true,
             JobEvent::Progress(_, _) => false,
         };
         let row = self.ensure_job_row(id);

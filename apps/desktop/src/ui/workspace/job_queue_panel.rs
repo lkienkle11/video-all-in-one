@@ -15,7 +15,11 @@ use vaio_core::{
     i18n::{failure_text, tr, Text},
 };
 
-pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl IntoElement {
+pub(super) fn render(
+    view: &WorkspaceView,
+    collapsed: bool,
+    cx: &Context<WorkspaceView>,
+) -> impl IntoElement {
     let language = view.language(cx);
     let jobs = view.state.read(cx).jobs();
     div()
@@ -35,19 +39,19 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                         .ghost()
                         .label(tr(
                             language,
-                            if view.queue_collapsed {
+                            if collapsed {
                                 Text::QueueExpand
                             } else {
                                 Text::QueueCollapse
                             },
                         ))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.queue_collapsed = !view.queue_collapsed;
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.queue_collapsed_override = Some(!collapsed);
                             cx.notify();
                         })),
                 ),
         )
-        .when(!view.queue_collapsed, |this| {
+        .when(!collapsed, |this| {
             this.child(
                 div()
                     .id("queue-rows")

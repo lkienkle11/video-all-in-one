@@ -238,6 +238,14 @@ fn click(cx: &mut TestAppContext, harness: &Harness, id: &'static str) {
     render(cx, harness);
 }
 
+fn select_source_now(cx: &mut TestAppContext, harness: &Harness, path: &std::path::Path) {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("source:{}", path.display()), cx);
+    })
+    .unwrap();
+}
+
 fn type_into(cx: &mut TestAppContext, harness: &Harness, id: String, text: &str) {
     cx.update_window(harness.handle, |_, window, cx| {
         window.render_frame(cx);
@@ -343,12 +351,13 @@ async fn buttons_are_disabled_until_a_video_is_loaded(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     assert!(button_disabled(cx, &harness, "segment-add"));
-    add_source(cx, &harness, "clip.mp4").await;
+    let source = add_source(cx, &harness, "clip.mp4").await;
     click(cx, &harness, "segment-add");
-    if button_disabled(cx, &harness, "preview-play") {
-        assert!(button_disabled(cx, &harness, "segment-1-start-preview"));
-        assert!(button_disabled(cx, &harness, "segment-1-end-preview"));
-    }
+    // Reselecting resets the preview before GPUI polls the worker's next snapshot.
+    select_source_now(cx, &harness, &source);
+    assert!(button_disabled(cx, &harness, "preview-play"));
+    assert!(button_disabled(cx, &harness, "segment-1-start-preview"));
+    assert!(button_disabled(cx, &harness, "segment-1-end-preview"));
     preview_ready(cx, &harness).await;
     assert!(!button_disabled(cx, &harness, "segment-1-start-preview"));
     assert!(!button_disabled(cx, &harness, "segment-1-end-preview"));
@@ -593,6 +602,48 @@ async fn output_folder_defaults_next_to_the_source_in_a_new_subfolder_never_over
         default_output_dir(Path::new("relative.mkv"), &|_| false),
         None
     );
+}
+
+#[gpui_kit::test]
+async fn selecting_a_source_applies_the_default_folder_after_the_background_check(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    add_source(cx, &harness, "other.mp4").await;
+
+    select_source_now(cx, &harness, &source);
+    // Reserve the first candidate before the background executor runs.
+    std::fs::write(harness.dir.join("clip-export"), "occupied").unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        field_value(cx, &harness, "export-folder"),
+        harness.dir.join("clip-export (2)").to_string_lossy()
+    );
+}
+
+#[gpui_kit::test]
+async fn a_folder_typed_meanwhile_is_not_overwritten_by_the_default_folder(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    add_source(cx, &harness, "other.mp4").await;
+
+    select_source_now(cx, &harness, &source);
+    let folder_while_pending = field_value(cx, &harness, "export-folder");
+    let chosen = harness.dir.join("chosen");
+    let chosen = chosen.to_string_lossy();
+    type_into(cx, &harness, "export-folder".into(), &chosen);
+
+    assert_eq!(
+        folder_while_pending, "",
+        "default folder must still be pending when the user types"
+    );
+    assert_eq!(field_value(cx, &harness, "export-folder"), chosen);
 }
 
 #[gpui_kit::test]
