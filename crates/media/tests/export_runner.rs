@@ -363,3 +363,40 @@ async fn precise_export_fails_with_a_plain_reason_when_the_ffmpeg_has_no_h264_en
         .unwrap_err();
     assert_eq!(failure.detail(), "this FFmpeg has no H.264 encoder");
 }
+
+#[tokio::test]
+async fn queued_job_whose_folder_was_deleted_recreates_it_before_starting() {
+    let f = Fixture::new();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "recreated");
+    payload.out_dir = f.dir.join("deleted-later");
+    fs::create_dir(&payload.out_dir).unwrap();
+    let (runner, job) = runner(payload.to_json().unwrap());
+    fs::remove_dir(&payload.out_dir).unwrap();
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(outputs, vec![payload.out_dir.join("recreated.mp4")]);
+    assert!(outputs[0].exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn queued_job_whose_folder_became_read_only_fails_with_no_permission() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "locked");
+    payload.out_dir = f.dir.join("locked-later");
+    fs::create_dir(&payload.out_dir).unwrap();
+    let (runner, job) = runner(payload.to_json().unwrap());
+    fs::set_permissions(&payload.out_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = runner
+        .run(
+            &job,
+            &mut |_| panic!("a locked folder made progress"),
+            CancellationToken::new(),
+        )
+        .await;
+    fs::set_permissions(&payload.out_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.unwrap_err().kind(), FailureKind::NoPermission);
+}

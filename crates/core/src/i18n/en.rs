@@ -151,5 +151,8 @@ pub fn text(text: Text) -> &'static str {
         Text::ToastExportDoneBody => "The files are in the output folder.",
         Text::ToastSourceFailedTitle => "Cannot open “{0}”",
         Text::QueueCopyDetails => "Copy details",
+        Text::ExportErrorFolderNotWritable => "You can’t save to this folder. Choose another folder.",
+        Text::ToastFolderRecreatedTitle => "Output folder created again",
+        Text::ToastFolderRecreatedBody => "“{0}” was missing, so it was created again.",
     }
 }

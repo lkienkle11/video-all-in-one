@@ -2,6 +2,7 @@
 use crate::{
     ffmpeg::{self, list_h264_encoders, FfmpegPaths},
     ffprobe::{ffprobe_args, parse_ffprobe_json},
+    folder_check::{check_output_folder, FolderCheck},
     process_runner::{run, ProcessSpec, Stream},
 };
 use serde::{Deserialize, Serialize};
@@ -150,9 +151,14 @@ impl ExportRunner for FfmpegExportRunner {
             let tools = self.tools.get();
             let store = self.store.clone();
             let id = job.id();
-            let payload = tokio::task::spawn_blocking(move || Self::payload(store.as_ref(), id))
-                .await
-                .map_err(failure)??;
+            // The folder can have been deleted or locked since the job was queued.
+            let payload = tokio::task::spawn_blocking(move || {
+                let payload = Self::payload(store.as_ref(), id)?;
+                folder_failure(check_output_folder(&payload.out_dir), &payload.out_dir)?;
+                Ok::<_, RunFailure>(payload)
+            })
+            .await
+            .map_err(failure)??;
             let args = ffprobe_args(&payload.source).map_err(failure)?;
             let mut json = String::new();
             let mut diagnostics = false;
@@ -261,6 +267,21 @@ pub fn classify_io_error(error: &io::Error) -> FailureKind {
         io::ErrorKind::StorageFull => FailureKind::DiskFull,
         _ => FailureKind::Unknown,
     }
+}
+
+/// `Ok` when the folder is ready or was just created again, otherwise the failure to report.
+fn folder_failure(check: FolderCheck, dir: &Path) -> Result<(), RunFailure> {
+    let (kind, reason) = match check {
+        FolderCheck::Ready | FolderCheck::Created => return Ok(()),
+        FolderCheck::NotWritable => (FailureKind::NoPermission, "cannot be written".to_owned()),
+        FolderCheck::NotAbsolute => (FailureKind::FolderMissing, "is not an absolute path".into()),
+        FolderCheck::IsAFile => (FailureKind::FolderMissing, "is a file".into()),
+        FolderCheck::CannotCreate(error) => (FailureKind::FolderMissing, error),
+    };
+    Err(RunFailure::new(
+        kind,
+        format!("the export folder {} {reason}", dir.display()),
+    ))
 }
 
 fn probe_failure(source: &Path, detail: &str) -> RunFailure {
