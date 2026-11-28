@@ -131,13 +131,12 @@ impl FfmpegExportRunner {
 
     fn payload(store: &dyn JobStore, id: JobId) -> Result<ExportJobPayload, RunFailure> {
         let stored = store.get(id).map_err(failure)?;
-        ExportJobPayload::from_json(&stored.payload)
-            .map_err(|error| {
-                RunFailure::new(
-                    FailureKind::Unknown,
-                    format!("invalid export job payload: {error}"),
-                )
-            })
+        ExportJobPayload::from_json(&stored.payload).map_err(|error| {
+            RunFailure::new(
+                FailureKind::Unknown,
+                format!("invalid export job payload: {error}"),
+            )
+        })
     }
 }
 impl ExportRunner for FfmpegExportRunner {
@@ -178,7 +177,10 @@ impl ExportRunner for FfmpegExportRunner {
             .map_err(failure)?;
             if status.code != Some(0) || diagnostics || json.len() > 1_048_576 {
                 let error = tokio::task::spawn_blocking(move || {
-                    probe_failure(&payload.source, "FFprobe could not analyze the export source")
+                    probe_failure(
+                        &payload.source,
+                        "FFprobe could not analyze the export source",
+                    )
                 })
                 .await
                 .map_err(failure)?;
@@ -265,7 +267,9 @@ fn probe_failure(source: &Path, detail: &str) -> RunFailure {
     match source.metadata() {
         Err(error) => {
             let kind = match error.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => FailureKind::SourceMissing,
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+                    FailureKind::SourceMissing
+                }
                 _ => classify_io_error(&error),
             };
             RunFailure::new(kind, format!("{detail}: {error}"))

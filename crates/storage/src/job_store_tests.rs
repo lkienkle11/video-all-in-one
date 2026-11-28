@@ -165,7 +165,9 @@ fn failed_job_round_trips_its_kind_through_storage() {
     let path = dir.database();
     let store = store_at(&path, clock_1000);
     let id = store.insert(JobKind::Cut, "{}").expect("insert");
-    store.transition(id, JobState::Running, None).expect("start");
+    store
+        .transition(id, JobState::Running, None)
+        .expect("start");
     store
         .transition_with_failure_kind(
             id,
