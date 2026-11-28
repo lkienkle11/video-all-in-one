@@ -1,5 +1,7 @@
 //! Bilingual UI strings: languages, text keys and the translation lookups.
 
+use crate::domain::job::FailureKind;
+
 mod en;
 mod vi;
 
@@ -144,11 +146,42 @@ pub enum Text {
     UpdateAfterJobs,
     UpdateNowStop,
     UpdateWaitingForJobs,
+    SourceErrorNotFound,
+    SourceErrorNotAFile,
+    SourceErrorUnreadable,
+    SourceErrorNotVideo,
+    SourceErrorNoVideoStream,
+    SourceErrorProbeFailed,
+    ExportFailureNoPermission,
+    ExportFailureDiskFull,
+    ExportFailureSourceMissing,
+    ExportFailureFolderMissing,
+    ToastExportFailedTitle,
+    ToastBatchFailedTitle,
+    ToastJobFailedTitle,
+    ToastJobsFailedTitle,
+    ToastSeeQueue,
+    ToastExportDoneTitle,
+    ToastExportsDoneTitle,
+    ToastExportDoneBody,
+    ToastSourceFailedTitle,
+    QueueCopyDetails,
+    ExportErrorFolderNotWritable,
+    ToastFolderRecreatedTitle,
+    ToastFolderRecreatedBody,
+    SegmentSetFromPreview,
+    SegmentSetFromPreviewHint,
+    ToastNamedJobFailedTitle,
+    QuitMenu,
+    QuitOneExport,
+    QuitMultipleExports,
+    QuitKeepExporting,
+    QuitAnyway,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 112] = [
+    pub const ALL: [Text; 143] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -261,7 +294,49 @@ impl Text {
         Text::UpdateAfterJobs,
         Text::UpdateNowStop,
         Text::UpdateWaitingForJobs,
+        Text::SourceErrorNotFound,
+        Text::SourceErrorNotAFile,
+        Text::SourceErrorUnreadable,
+        Text::SourceErrorNotVideo,
+        Text::SourceErrorNoVideoStream,
+        Text::SourceErrorProbeFailed,
+        Text::ExportFailureNoPermission,
+        Text::ExportFailureDiskFull,
+        Text::ExportFailureSourceMissing,
+        Text::ExportFailureFolderMissing,
+        Text::ToastExportFailedTitle,
+        Text::ToastBatchFailedTitle,
+        Text::ToastJobFailedTitle,
+        Text::ToastJobsFailedTitle,
+        Text::ToastSeeQueue,
+        Text::ToastExportDoneTitle,
+        Text::ToastExportsDoneTitle,
+        Text::ToastExportDoneBody,
+        Text::ToastSourceFailedTitle,
+        Text::QueueCopyDetails,
+        Text::ExportErrorFolderNotWritable,
+        Text::ToastFolderRecreatedTitle,
+        Text::ToastFolderRecreatedBody,
+        Text::SegmentSetFromPreview,
+        Text::SegmentSetFromPreviewHint,
+        Text::ToastNamedJobFailedTitle,
+        Text::QuitMenu,
+        Text::QuitOneExport,
+        Text::QuitMultipleExports,
+        Text::QuitKeepExporting,
+        Text::QuitAnyway,
     ];
+}
+
+/// Returns the plain-language reason to show for a failed export.
+pub fn failure_text(kind: Option<FailureKind>) -> Text {
+    match kind {
+        Some(FailureKind::NoPermission) => Text::ExportFailureNoPermission,
+        Some(FailureKind::DiskFull) => Text::ExportFailureDiskFull,
+        Some(FailureKind::SourceMissing) => Text::ExportFailureSourceMissing,
+        Some(FailureKind::FolderMissing) => Text::ExportFailureFolderMissing,
+        Some(FailureKind::Unknown) | None => Text::ErrorGeneric,
+    }
 }
 
 /// Returns the raw text for a language, with any `{n}` placeholders unfilled.
@@ -302,5 +377,7 @@ pub fn tr_fmt(lang: Language, text: Text, args: &[&str]) -> String {
     out
 }
 
+#[cfg(test)]
+mod index_table;
 #[cfg(test)]
 mod tests;

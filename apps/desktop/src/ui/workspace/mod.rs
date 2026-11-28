@@ -1,7 +1,7 @@
 //! The local-media workspace shell.
 use crate::ui::{
     modal::{open_dynamic_modal, ModalAction},
-    settings::label,
+    toast::{notify_grouped, notify_titled, FailedExports, FinishedExports, ToastLevel},
 };
 use crate::{state::AppState, ui::settings::SettingsView};
 use gpui_kit::{
@@ -11,16 +11,20 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, PathPromptOptions, Render, Subscription, Task,
-    Window,
+    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
-    domain::media::MediaInfo,
-    i18n::{tr, Language, Text},
+    domain::{
+        job::JobState,
+        media::MediaInfo,
+        source_check::{check_extension, check_media, source_error_text},
+    },
+    i18n::{failure_text, tr, tr_fmt, Language, Text},
 };
 use vaio_media::analysis::analyze_source;
+use vaio_platform::file_dialog::pick_video_files;
 
 mod export_panel;
 mod inspector;
@@ -37,7 +41,10 @@ pub struct WorkspaceView {
     preview: Entity<preview::PreviewView>,
     editor: Entity<segment_editor::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
-    queue_collapsed: bool,
+    queue_collapsed_override: Option<bool>,
+    /// How many failed and finished jobs the toasts have already reported.
+    reported_failed: usize,
+    reported_finished: usize,
     cancel: CancellationToken,
     _subscriptions: Vec<Subscription>,
 }
@@ -62,7 +69,13 @@ impl WorkspaceView {
         let preview =
             cx.new(|cx| preview::PreviewView::new(runtime, audio, settings.clone(), window, cx));
         let editor = cx.new(|cx| {
-            segment_editor::SegmentEditor::new(state.clone(), settings.clone(), window, cx)
+            segment_editor::SegmentEditor::new(
+                state.clone(),
+                settings.clone(),
+                preview.clone(),
+                window,
+                cx,
+            )
         });
         let export = cx.new(|cx| {
             export_panel::ExportPanel::new(
@@ -74,23 +87,34 @@ impl WorkspaceView {
             )
         });
         let subscriptions = vec![
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe_in(&state, window, |view, _, window, cx| {
+                view.report_job_results(window, cx);
+                cx.notify();
+            }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
         ];
         state.update(cx, |state, cx| state.observe_jobs(cx));
+        // Jobs from earlier runs are already in the state; only new results get a toast.
+        let (reported_failed, reported_finished) = job_result_counts(&state, cx);
         Self {
             state,
             settings,
             preview,
             editor,
             export,
-            queue_collapsed: false,
+            queue_collapsed_override: None,
+            reported_failed,
+            reported_finished,
             cancel: CancellationToken::new(),
             _subscriptions: subscriptions,
         }
     }
     fn language(&self, cx: &gpui_kit::App) -> Language {
         self.settings.read(cx).language()
+    }
+
+    pub fn export_folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        self.export.read(cx).folder_start_dir(cx)
     }
 
     /// Starts analysis on Tokio and returns after the source or error modal has reached the UI.
@@ -100,20 +124,32 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<Result<MediaInfo, String>> {
+        let language = self.language(cx);
+        if let Err(error) = check_extension(&path) {
+            let reason = source_error_text(&error);
+            self.show_source_error(&path, reason, window, cx);
+            return Task::ready(Err(tr(language, reason).to_owned()));
+        }
         let state = self.state.read(cx);
         let tools = state.tools();
         let cancel = self.cancel.child_token();
         let source = path.clone();
         let analysis = state.runtime().spawn(async move {
-            let tools = tools.ok_or_else(|| "FFprobe is unavailable".to_owned())?;
-            analyze_source(&source, &tools, cancel)
+            let probe_failed = |message: String| (message, Text::SourceErrorProbeFailed);
+            let tools = tools.ok_or_else(|| probe_failed("FFprobe is unavailable".to_owned()))?;
+            let info = analyze_source(&source, &tools, cancel)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| probe_failed(error.to_string()))?;
+            check_media(&info).map_err(|error| {
+                let reason = source_error_text(&error);
+                (tr(language, reason).to_owned(), reason)
+            })?;
+            Ok(info)
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = analysis
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| (error.to_string(), Text::SourceErrorProbeFailed))
                 .and_then(|result| result);
             let _ = view.update_in(cx, |view, window, cx| match &result {
                 Ok(info) => {
@@ -123,9 +159,9 @@ impl WorkspaceView {
                     view.preview
                         .update(cx, |preview, cx| preview.load(path, window, cx));
                 }
-                Err(_) => view.show_source_error(window, cx),
+                Err((_, reason)) => view.show_source_error(&path, *reason, window, cx),
             });
-            result
+            result.map_err(|(message, _)| message)
         })
     }
     fn select_source(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,20 +170,72 @@ impl WorkspaceView {
         self.preview
             .update(cx, |preview, cx| preview.load(path, window, cx));
     }
-    fn show_source_error(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let body = cx.new(|_| SourceError(self.settings.clone()));
-        let settings = self.settings.clone();
-        open_dynamic_modal(window, cx, body, move |cx| {
-            let language = settings.read(cx).language();
-            (
-                tr(language, Text::SourceErrorTitle).into(),
-                vec![ModalAction::new(
-                    "source-error-close",
-                    tr(language, Text::Close),
-                    |_, _| true,
-                )],
-            )
-        });
+    /// Tells the user which file could not be opened and why, as an error toast.
+    fn show_source_error(
+        &self,
+        path: &Path,
+        reason: Text,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language = self.language(cx);
+        let name = file_name(path);
+        notify_titled(
+            window,
+            cx,
+            ToastLevel::Error,
+            tr_fmt(language, Text::ToastSourceFailedTitle, &[&name]),
+            tr(language, reason),
+        );
+    }
+    /// Reports finished and failed jobs as one toast per kind; a burst replaces the same toast.
+    fn report_job_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (failed, finished) = job_result_counts(&self.state, cx);
+        let language = self.language(cx);
+        if failed > self.reported_failed {
+            let (title, body) = if failed == 1 {
+                let state = self.state.read(cx);
+                let row = state
+                    .jobs()
+                    .iter()
+                    .find(|row| row.state() == Some(JobState::Failed));
+                (
+                    row.and_then(|row| row.video_name())
+                        .map(|name| tr_fmt(language, Text::ToastNamedJobFailedTitle, &[name]))
+                        .unwrap_or_else(|| tr(language, Text::ToastJobFailedTitle).to_owned()),
+                    tr(
+                        language,
+                        failure_text(row.and_then(|row| row.failure_kind())),
+                    ),
+                )
+            } else {
+                (
+                    tr_fmt(language, Text::ToastJobsFailedTitle, &[&failed.to_string()]),
+                    tr(language, Text::ToastSeeQueue),
+                )
+            };
+            notify_grouped::<FailedExports>(window, cx, ToastLevel::Error, title, body);
+        }
+        if finished > self.reported_finished {
+            let title = if finished == 1 {
+                tr(language, Text::ToastExportDoneTitle).to_owned()
+            } else {
+                tr_fmt(
+                    language,
+                    Text::ToastExportsDoneTitle,
+                    &[&finished.to_string()],
+                )
+            };
+            notify_grouped::<FinishedExports>(
+                window,
+                cx,
+                ToastLevel::Success,
+                title,
+                tr(language, Text::ToastExportDoneBody),
+            );
+        }
+        self.reported_failed = failed;
+        self.reported_finished = finished;
     }
     fn open_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
@@ -164,14 +252,14 @@ impl WorkspaceView {
         });
     }
     fn prompt_for_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(tr(self.language(cx), Text::WorkspaceAddFile).into()),
-        });
-        cx.spawn_in(window, async move |view, cx| match prompt.await {
-            Ok(Ok(Some(paths))) => {
+        let start_dir = self
+            .state
+            .read(cx)
+            .selected()
+            .and_then(|source| source.path().parent())
+            .map(Path::to_path_buf);
+        cx.spawn_in(window, async move |view, cx| {
+            if let Some(paths) = pick_video_files(start_dir.as_deref()).await {
                 if let Some(path) = paths.into_iter().next() {
                     let task = view.update_in(cx, |view, window, cx| {
                         view.add_source_path(path, window, cx)
@@ -180,10 +268,6 @@ impl WorkspaceView {
                         let _ = task.await;
                     }
                 }
-            }
-            Ok(Ok(None)) => {}
-            _ => {
-                let _ = view.update_in(cx, |view, window, cx| view.show_source_error(window, cx));
             }
         })
         .detach();
@@ -197,6 +281,8 @@ impl Drop for WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
+        let compact_height = window.viewport_size().height <= px(640.);
+        let queue_collapsed = self.queue_collapsed_override.unwrap_or(compact_height);
         div()
             .size_full()
             .flex()
@@ -212,7 +298,7 @@ impl Render for WorkspaceView {
                                 h_resizable("workspace-horizontal")
                                     .child(
                                         resizable_panel()
-                                            .size(rem * 16.)
+                                            .size(rem * 14.)
                                             .size_range(rem * 10. ..rem * 28.)
                                             .child(source_list::render(self, cx)),
                                     )
@@ -223,40 +309,53 @@ impl Render for WorkspaceView {
                                     )
                                     .child(
                                         resizable_panel()
-                                            .size(rem * 18.)
-                                            .size_range(rem * 12. ..rem * 28.)
+                                            .size(rem * 19.)
+                                            .size_range(rem * 14. ..rem * 28.)
                                             .child(inspector::render(self, cx)),
                                     ),
                             ),
                         )
                         .child(
                             resizable_panel()
-                                .size(rem * 7.)
-                                .size_range(rem * 5. ..rem * 14.)
+                                .size(if compact_height { rem * 4. } else { rem * 7. })
+                                .size_range(rem * 3. ..rem * 14.)
                                 .child(timeline_placeholder::render(self.language(cx), cx)),
                         )
-                        .when(!self.queue_collapsed, |this| {
+                        .when(!queue_collapsed, |this| {
                             this.child(
                                 resizable_panel()
                                     .size(rem * 10.)
                                     .size_range(rem * 6. ..rem * 24.)
-                                    .child(job_queue_panel::render(self, cx)),
+                                    .child(job_queue_panel::render(self, queue_collapsed, cx)),
                             )
                         }),
                 ),
             )
-            .when(self.queue_collapsed, |this| {
-                this.child(div().h_12().child(job_queue_panel::render(self, cx)))
+            .when(queue_collapsed, |this| {
+                this.child(
+                    div()
+                        .h_12()
+                        .child(job_queue_panel::render(self, queue_collapsed, cx)),
+                )
             })
     }
 }
 
-struct SourceError(Entity<SettingsView>);
-impl Render for SourceError {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        label(
-            "source-error-body",
-            tr(self.0.read(cx).language(), Text::SourceErrorBody),
-        )
-    }
+/// The file name of `path`, or the whole path when it has none.
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// How many jobs of the state have failed and how many have finished.
+fn job_result_counts(state: &Entity<AppState>, cx: &gpui_kit::App) -> (usize, usize) {
+    let jobs = state.read(cx).jobs();
+    let count = |wanted| {
+        jobs.iter()
+            .filter(|job| job.state() == Some(wanted))
+            .count()
+    };
+    (count(JobState::Failed), count(JobState::Succeeded))
 }

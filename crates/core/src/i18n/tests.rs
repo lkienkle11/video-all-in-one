@@ -1,5 +1,44 @@
+use super::index_table::index;
 use super::*;
+use crate::domain::job::FailureKind;
 use crate::settings::Settings;
+
+#[test]
+fn every_failure_kind_has_plain_text_in_both_languages() {
+    for (kind, english, vietnamese) in [
+        (
+            Some(FailureKind::NoPermission),
+            "You don’t have permission to access a file or folder needed for this export.",
+            "Bạn không có quyền truy cập một tệp hoặc thư mục cần cho lần xuất này.",
+        ),
+        (
+            Some(FailureKind::DiskFull),
+            "There isn’t enough free disk space to export.",
+            "Không đủ dung lượng đĩa để xuất.",
+        ),
+        (
+            Some(FailureKind::SourceMissing),
+            "The source video could not be found.",
+            "Không tìm thấy video nguồn.",
+        ),
+        (
+            Some(FailureKind::FolderMissing),
+            "The output folder could not be found.",
+            "Không tìm thấy thư mục xuất.",
+        ),
+        (
+            Some(FailureKind::Unknown),
+            "Something went wrong. Please try again.",
+            "Đã xảy ra lỗi. Vui lòng thử lại.",
+        ),
+    ] {
+        let text = failure_text(kind);
+        assert!(Text::ALL.contains(&text));
+        assert_eq!(tr(Language::English, text), english);
+        assert_eq!(tr(Language::Vietnamese, text), vietnamese);
+    }
+    assert_eq!(failure_text(None), failure_text(Some(FailureKind::Unknown)));
+}
 
 #[test]
 fn every_text_has_non_empty_english_and_vietnamese() {
@@ -142,125 +181,6 @@ fn needs_language_choice_when_unset() {
     assert!(!chosen.needs_language_choice());
 }
 
-/// Position of each text in the enum, numbered from 0. Exhaustive on purpose:
-/// a new variant fails to compile until it is numbered here.
-fn index(t: Text) -> usize {
-    match t {
-        Text::AppTitle => 0,
-        Text::ChooseLanguageTitle => 1,
-        Text::ChooseLanguageBody => 2,
-        Text::LanguageEnglish => 3,
-        Text::LanguageVietnamese => 4,
-        Text::SettingsTitle => 5,
-        Text::SettingsLanguage => 6,
-        Text::SettingsVersion => 7,
-        Text::UpdateChecking => 8,
-        Text::UpdateUpToDate => 9,
-        Text::UpdateAvailable => 10,
-        Text::UpdateDownload => 11,
-        Text::UpdateInstall => 12,
-        Text::UpdateDownloading => 13,
-        Text::UpdateRetry => 14,
-        Text::UpdateConfirmTitle => 15,
-        Text::UpdateConfirmBody => 16,
-        Text::UpdateLater => 17,
-        Text::UpdateNow => 18,
-        Text::ErrorGeneric => 19,
-        Text::SettingsUpdates => 20,
-        Text::UpdateCheck => 21,
-        Text::UpdateReady => 22,
-        Text::UpdateInstalled => 23,
-        Text::UpdateFailed => 24,
-        Text::UpdateInstallFailed => 25,
-        Text::UpdateDownloaded => 26,
-        Text::SettingsSaveFailed => 27,
-        Text::Close => 28,
-        Text::UpdateDownloadingUnknown => 29,
-        Text::WorkspaceAddFile => 30,
-        Text::WorkspaceSettings => 31,
-        Text::SourcesTitle => 32,
-        Text::SourcesEmpty => 33,
-        Text::PreviewTitle => 34,
-        Text::PreviewEmpty => 35,
-        Text::InspectorTitle => 36,
-        Text::InspectorEmpty => 37,
-        Text::TimelineTitle => 38,
-        Text::TimelineEmpty => 39,
-        Text::QueueTitle => 40,
-        Text::QueueEmpty => 41,
-        Text::QueueCollapse => 42,
-        Text::QueueExpand => 43,
-        Text::SourceErrorTitle => 44,
-        Text::SourceErrorBody => 45,
-        Text::PreviewPlay => 46,
-        Text::PreviewPause => 47,
-        Text::PreviewSeek => 48,
-        Text::PreviewLoading => 49,
-        Text::PreviewFailed => 50,
-        Text::JobQueued => 51,
-        Text::JobRunning => 52,
-        Text::JobSucceeded => 53,
-        Text::JobFailed => 54,
-        Text::JobCancelled => 55,
-        Text::JobUnknown => 56,
-        Text::InspectorContainer => 57,
-        Text::InspectorVideo => 58,
-        Text::InspectorAudio => 59,
-        Text::SegmentsTitle => 60,
-        Text::SegmentStart => 61,
-        Text::SegmentEnd => 62,
-        Text::SegmentAdd => 63,
-        Text::SegmentRemove => 64,
-        Text::SegmentsEmptyHint => 65,
-        Text::SegmentErrorInvalid => 66,
-        Text::SegmentErrorReversed => 67,
-        Text::SegmentErrorBeyond => 68,
-        Text::ExportTitle => 69,
-        Text::ExportCutFast => 70,
-        Text::ExportCutPrecise => 71,
-        Text::ExportCutFastHint => 72,
-        Text::ExportCutPreciseHint => 73,
-        Text::ExportModeSeparate => 74,
-        Text::ExportModeMerged => 75,
-        Text::ExportOutputFolder => 76,
-        Text::ExportNameStem => 77,
-        Text::ExportButton => 78,
-        Text::ExportQueued => 79,
-        Text::ExportSubmitting => 80,
-        Text::ExportErrorNoSource => 81,
-        Text::ExportErrorUnavailable => 82,
-        Text::ExportErrorSegments => 83,
-        Text::ExportErrorStem => 84,
-        Text::ExportErrorFolder => 85,
-        Text::ExportErrorFolderIsFile => 86,
-        Text::ExportErrorFolderCreate => 87,
-        Text::ExportErrorOverwrite => 88,
-        Text::ExportErrorUnsafePath => 89,
-        Text::ExportErrorSubmit => 90,
-        Text::ProcessAllButton => 91,
-        Text::ProcessAllQueued => 92,
-        Text::ProcessAllSkipped => 93,
-        Text::ProcessAllFailed => 94,
-        Text::MissingToolTitle => 95,
-        Text::MissingToolBody => 96,
-        Text::MissingToolFolder => 97,
-        Text::MissingToolCheck => 98,
-        Text::MissingToolInvalid => 99,
-        Text::MissingToolDamaged => 100,
-        Text::UpdateNotSetUp => 101,
-        Text::UpdateErrorFileTitle => 102,
-        Text::StartupErrorTitle => 103,
-        Text::StartupNewerData => 104,
-        Text::StartupUnknownDatabase => 105,
-        Text::StartupOther => 106,
-        Text::StartupDataFolder => 107,
-        Text::UpdateJobsRunning => 108,
-        Text::UpdateAfterJobs => 109,
-        Text::UpdateNowStop => 110,
-        Text::UpdateWaitingForJobs => 111,
-    }
-}
-
 #[test]
 fn text_all_lists_every_variant_in_enum_order() {
     for (position, text) in Text::ALL.iter().enumerate() {
@@ -271,7 +191,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::UpdateWaitingForJobs);
+    let highest = index(Text::QuitAnyway);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

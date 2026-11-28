@@ -24,7 +24,7 @@ use vaio_core::{
     update::UpdateState,
 };
 #[cfg(unix)]
-use vaio_desktop::commands::export::default_output_dir;
+use vaio_desktop::commands::export::{default_output_dir, default_output_dir_or_videos};
 use vaio_desktop::{
     state::AppState,
     ui::{settings::SettingsView, workspace::WorkspaceView},
@@ -199,7 +199,16 @@ async fn add_source(cx: &mut TestAppContext, harness: &Harness, name: &str) -> P
             })
         })
         .unwrap();
-    assert_eq!(task.await.unwrap().duration.0, 8_000);
+    // A bounded wait: a stuck analysis fails this test in 30 seconds instead of hanging CI.
+    let analysis = {
+        let _guard = runtime().enter();
+        tokio::time::timeout(Duration::from_secs(30), task)
+    };
+    let info = analysis
+        .await
+        .expect("timed out analysing the fixture")
+        .unwrap();
+    assert_eq!(info.duration.0, 8_000);
     cx.run_until_parked();
     path
 }
@@ -236,6 +245,14 @@ fn click(cx: &mut TestAppContext, harness: &Harness, id: &'static str) {
     .unwrap();
     cx.run_until_parked();
     render(cx, harness);
+}
+
+fn select_source_now(cx: &mut TestAppContext, harness: &Harness, path: &std::path::Path) {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(format!("source:{}", path.display()), cx);
+    })
+    .unwrap();
 }
 
 fn type_into(cx: &mut TestAppContext, harness: &Harness, id: String, text: &str) {
@@ -286,6 +303,100 @@ fn no_run() -> Limits {
         downloads: 0,
         encodes: 0,
     }
+}
+
+async fn preview_ready(cx: &mut TestAppContext, harness: &Harness) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if !button_disabled(cx, harness, "preview-play") {
+            return;
+        }
+        assert!(Instant::now() < deadline, "preview did not load");
+        sleep(20).await;
+    }
+}
+
+fn field_value(cx: &mut TestAppContext, harness: &Harness, id: &str) -> String {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(id.to_owned()).value().unwrap().to_owned()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+async fn set_start_from_preview_fills_the_start_field(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    let position = label_of(cx, &harness, "preview-position".into()).unwrap();
+    click(cx, &harness, "segment-1-start-preview");
+    assert_eq!(
+        field_value(cx, &harness, "segment-1-start"),
+        position.split(" / ").next().unwrap()
+    );
+}
+
+#[gpui_kit::test]
+async fn set_end_from_preview_fills_the_end_field(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    let position = label_of(cx, &harness, "preview-position".into()).unwrap();
+    click(cx, &harness, "segment-1-end-preview");
+    assert_eq!(
+        field_value(cx, &harness, "segment-1-end"),
+        position.split(" / ").next().unwrap()
+    );
+}
+
+#[gpui_kit::test]
+async fn buttons_are_disabled_until_a_video_is_loaded(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    assert!(button_disabled(cx, &harness, "segment-add"));
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    click(cx, &harness, "segment-add");
+    // Reselecting resets the preview before GPUI polls the worker's next snapshot.
+    select_source_now(cx, &harness, &source);
+    assert!(button_disabled(cx, &harness, "preview-play"));
+    assert!(button_disabled(cx, &harness, "segment-1-start-preview"));
+    assert!(button_disabled(cx, &harness, "segment-1-end-preview"));
+    preview_ready(cx, &harness).await;
+    assert!(!button_disabled(cx, &harness, "segment-1-start-preview"));
+    assert!(!button_disabled(cx, &harness, "segment-1-end-preview"));
+}
+
+#[gpui_kit::test]
+async fn end_before_start_still_shows_the_existing_row_error(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    click(cx, &harness, "segment-1-end-preview");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        tr(Language::English, Text::SegmentErrorReversed)
+    );
+}
+
+#[gpui_kit::test]
+async fn position_is_written_in_a_format_the_field_accepts(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    add_row(cx, &harness, 1, "2", "5");
+    click(cx, &harness, "segment-1-start-preview");
+    let value = field_value(cx, &harness, "segment-1-start");
+    assert!(vaio_core::domain::time::TimeMs::parse(&value).is_ok());
+    assert!(label_of(cx, &harness, "segment-1-error".into()).is_none());
 }
 
 #[gpui_kit::test]
@@ -353,27 +464,34 @@ async fn invalid_time_text_marks_the_row_and_blocks_export(cx: &mut TestAppConte
     assert!(harness.store.list().unwrap().is_empty());
 }
 
-#[gpui_kit::test]
-async fn reversed_segment_shows_localized_error(cx: &mut TestAppContext) {
+async fn reversed_segment_case(cx: &mut TestAppContext, language: Language) {
     cx.executor().allow_parking();
-    for language in [Language::English, Language::Vietnamese] {
-        let harness = open(cx, language, no_run());
-        add_source(cx, &harness, "clip.mp4").await;
-        add_row(cx, &harness, 1, "5", "2");
-        let expected = tr(language, Text::SegmentErrorReversed);
-        assert_eq!(
-            label_of(cx, &harness, "segment-1-error".into()).unwrap(),
-            expected
-        );
-        assert!(button_disabled(cx, &harness, "export-button"));
-        type_into(cx, &harness, "segment-1-end".into(), "5");
-        assert_eq!(
-            label_of(cx, &harness, "segment-1-error".into()).unwrap(),
-            expected,
-            "equal start and end"
-        );
-        assert!(button_disabled(cx, &harness, "export-button"));
-    }
+    let harness = open(cx, language, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "5", "2");
+    let expected = tr(language, Text::SegmentErrorReversed);
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        expected
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+    type_into(cx, &harness, "segment-1-end".into(), "5");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        expected,
+        "equal start and end"
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+}
+
+#[gpui_kit::test]
+async fn reversed_segment_shows_the_english_error(cx: &mut TestAppContext) {
+    reversed_segment_case(cx, Language::English).await;
+}
+
+#[gpui_kit::test]
+async fn reversed_segment_shows_the_vietnamese_error(cx: &mut TestAppContext) {
+    reversed_segment_case(cx, Language::Vietnamese).await;
 }
 
 #[gpui_kit::test]
@@ -409,7 +527,8 @@ async fn invalid_name_is_reported_in_the_selected_language(cx: &mut TestAppConte
     add_row(cx, &harness, 1, "0", "1");
     type_into(cx, &harness, "export-stem".into(), "a/b");
     click(cx, &harness, "export-button");
-    let message = wait_label(cx, &harness, "export-error").await;
+    let message = wait_label(cx, &harness, "toast-message").await;
+    assert_eq!(label_of(cx, &harness, "export-error".into()), None);
     assert_eq!(message, tr(Language::Vietnamese, Text::ExportErrorStem));
     assert!(harness.store.list().unwrap().is_empty());
 }
@@ -499,4 +618,236 @@ async fn output_folder_defaults_next_to_the_source_in_a_new_subfolder_never_over
         default_output_dir(Path::new("relative.mkv"), &|_| false),
         None
     );
+}
+
+#[gpui_kit::test]
+async fn selecting_a_source_applies_the_default_folder_after_the_background_check(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    add_source(cx, &harness, "other.mp4").await;
+
+    select_source_now(cx, &harness, &source);
+    // Reserve the first candidate before the background executor runs.
+    std::fs::write(harness.dir.join("clip-export"), "occupied").unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        field_value(cx, &harness, "export-folder"),
+        harness.dir.join("clip-export (2)").to_string_lossy()
+    );
+}
+
+#[gpui_kit::test]
+async fn a_folder_typed_meanwhile_is_not_overwritten_by_the_default_folder(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    add_source(cx, &harness, "other.mp4").await;
+
+    select_source_now(cx, &harness, &source);
+    let folder_while_pending = field_value(cx, &harness, "export-folder");
+    let chosen = harness.dir.join("chosen");
+    let chosen = chosen.to_string_lossy();
+    type_into(cx, &harness, "export-folder".into(), &chosen);
+
+    assert_eq!(
+        folder_while_pending, "",
+        "default folder must still be pending when the user types"
+    );
+    assert_eq!(field_value(cx, &harness, "export-folder"), chosen);
+}
+
+#[gpui_kit::test]
+async fn export_fails_with_a_source_error_when_the_file_was_deleted(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "0", "1");
+    std::fs::remove_file(&source).unwrap();
+    click(cx, &harness, "export-button");
+    let message = wait_label(cx, &harness, "toast-message").await;
+    assert_eq!(label_of(cx, &harness, "export-error".into()), None);
+    assert_eq!(message, tr(Language::English, Text::SourceErrorNotFound));
+    assert!(harness.store.list().unwrap().is_empty());
+    assert!(!harness.dir.join("clip-export").exists());
+}
+
+#[gpui_kit::test]
+async fn folder_button_starts_at_the_saved_folder(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let saved = harness.dir.join("saved-out");
+    let saved_text = saved.to_string_lossy().into_owned();
+    type_into(cx, &harness, "export-folder".into(), &saved_text);
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("export-folder-pick").visible());
+        assert_eq!(
+            harness.view.read(cx).export_folder_start_dir(cx),
+            Some(saved)
+        );
+    })
+    .unwrap();
+}
+
+/// A folder inside the harness folder that nobody can write to.
+#[cfg(unix)]
+fn read_only_folder(harness: &Harness, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = harness.dir.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    folder
+}
+
+#[cfg(unix)]
+fn make_writable(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+struct Blank;
+impl gpui_kit::Render for Blank {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+    }
+}
+
+/// Another window takes the focus away and the harness window gets it back.
+fn focus_the_window_again(cx: &mut TestAppContext, harness: &Harness) {
+    cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Blank)).unwrap();
+    });
+    cx.run_until_parked();
+    cx.update_window(harness.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn typing_an_unwritable_folder_shows_a_message_under_the_field(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let folder = read_only_folder(&harness, "locked");
+    type_into(
+        cx,
+        &harness,
+        "export-folder".into(),
+        &folder.to_string_lossy(),
+    );
+    let message = wait_label(cx, &harness, "export-folder-note").await;
+    make_writable(&folder);
+    assert_eq!(
+        message,
+        tr(Language::English, Text::ExportErrorFolderNotWritable)
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn focusing_the_window_again_rechecks_the_folder(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let folder = harness.dir.join("later-locked");
+    std::fs::create_dir_all(&folder).unwrap();
+    type_into(
+        cx,
+        &harness,
+        "export-folder".into(),
+        &folder.to_string_lossy(),
+    );
+    sleep(900).await;
+    cx.run_until_parked();
+    assert_eq!(label_of(cx, &harness, "export-folder-note".into()), None);
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    focus_the_window_again(cx, &harness);
+    let message = wait_label(cx, &harness, "export-folder-note").await;
+    make_writable(&folder);
+    assert_eq!(
+        message,
+        tr(Language::English, Text::ExportErrorFolderNotWritable)
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn export_with_an_unwritable_folder_queues_nothing_and_shows_an_error_toast(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "0", "1");
+    let folder = read_only_folder(&harness, "locked");
+    type_into(
+        cx,
+        &harness,
+        "export-folder".into(),
+        &folder.to_string_lossy(),
+    );
+    click(cx, &harness, "export-button");
+    let message = wait_label(cx, &harness, "toast-message").await;
+    make_writable(&folder);
+    assert_eq!(
+        message,
+        tr(Language::English, Text::ExportErrorFolderNotWritable)
+    );
+    assert!(harness.store.list().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+async fn recreated_folder_shows_an_info_toast(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let folder = harness.dir.join("vanishing");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = folder.to_string_lossy().into_owned();
+    type_into(cx, &harness, "export-folder".into(), &text);
+    // Wait for the check after typing to see the folder, then delete it.
+    sleep(900).await;
+    cx.run_until_parked();
+    std::fs::remove_dir(&folder).unwrap();
+    focus_the_window_again(cx, &harness);
+    let message = wait_label(cx, &harness, "toast-message").await;
+    assert_eq!(
+        message,
+        tr_fmt(Language::English, Text::ToastFolderRecreatedBody, &[&text])
+    );
+    assert!(folder.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn default_folder_on_a_read_only_source_drive_falls_back_to_the_user_videos_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let drive = directory("drive");
+    let videos = directory("videos");
+    let source = drive.join("clip.mp4");
+    // A writable source folder keeps the default next to the source.
+    assert_eq!(
+        default_output_dir_or_videos(&source, &|c| c.exists(), Some(&videos)),
+        Some(drive.join("clip-export"))
+    );
+    std::fs::set_permissions(&drive, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let fallback = default_output_dir_or_videos(&source, &|c| c.exists(), Some(&videos));
+    let without_videos = default_output_dir_or_videos(&source, &|c| c.exists(), None);
+    std::fs::set_permissions(&drive, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fallback, Some(videos.join("clip-export")));
+    // With no videos folder to fall back to, the next-to-source default stays.
+    assert_eq!(without_videos, Some(drive.join("clip-export")));
 }

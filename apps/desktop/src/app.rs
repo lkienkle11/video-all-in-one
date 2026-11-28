@@ -1,4 +1,5 @@
 use crate::{
+    quit_guard::set_quit_menu,
     state::AppState,
     ui::{
         language_modal::LanguageModal, missing_tools::ensure_tools, settings::SettingsView,
@@ -64,6 +65,15 @@ impl AppView {
             )
         });
         controller.attach(settings.downgrade());
+        let mut menu_language = settings.read(cx).language();
+        cx.observe(&settings, move |_, settings, cx| {
+            let language = settings.read(cx).language();
+            if language != menu_language {
+                set_quit_menu(language, cx);
+                menu_language = language;
+            }
+        })
+        .detach();
         if let Some(data_dir) = data_dir {
             // Settle an interrupted swap first, then tell the user what the helper left behind.
             vaio_platform::update::recover_interrupted_update(&data_dir);

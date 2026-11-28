@@ -2,6 +2,7 @@
 use crate::{
     ffmpeg::{self, list_h264_encoders, FfmpegPaths},
     ffprobe::{ffprobe_args, parse_ffprobe_json},
+    folder_check::{check_output_folder, FolderCheck},
     process_runner::{run, ProcessSpec, Stream},
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
         export::{pick_h264_encoder, CutMode, ExportMode, ExportPlan, H264Encoder},
-        job::{Job, JobId},
+        job::{FailureKind, Job, JobId},
         media::MediaInfo,
         segment::{normalize, Segment},
         time::TimeMs,
@@ -131,8 +132,12 @@ impl FfmpegExportRunner {
 
     fn payload(store: &dyn JobStore, id: JobId) -> Result<ExportJobPayload, RunFailure> {
         let stored = store.get(id).map_err(failure)?;
-        ExportJobPayload::from_json(&stored.payload)
-            .map_err(|error| RunFailure(format!("invalid export job payload: {error}")))
+        ExportJobPayload::from_json(&stored.payload).map_err(|error| {
+            RunFailure::new(
+                FailureKind::Unknown,
+                format!("invalid export job payload: {error}"),
+            )
+        })
     }
 }
 impl ExportRunner for FfmpegExportRunner {
@@ -146,9 +151,14 @@ impl ExportRunner for FfmpegExportRunner {
             let tools = self.tools.get();
             let store = self.store.clone();
             let id = job.id();
-            let payload = tokio::task::spawn_blocking(move || Self::payload(store.as_ref(), id))
-                .await
-                .map_err(failure)??;
+            // The folder can have been deleted or locked since the job was queued.
+            let payload = tokio::task::spawn_blocking(move || {
+                let payload = Self::payload(store.as_ref(), id)?;
+                folder_failure(check_output_folder(&payload.out_dir), &payload.out_dir)?;
+                Ok::<_, RunFailure>(payload)
+            })
+            .await
+            .map_err(failure)??;
             let args = ffprobe_args(&payload.source).map_err(failure)?;
             let mut json = String::new();
             let mut diagnostics = false;
@@ -172,16 +182,22 @@ impl ExportRunner for FfmpegExportRunner {
             .await
             .map_err(failure)?;
             if status.code != Some(0) || diagnostics || json.len() > 1_048_576 {
-                return Err(RunFailure(
-                    "FFprobe could not analyze the export source".into(),
-                ));
+                let error = tokio::task::spawn_blocking(move || {
+                    probe_failure(
+                        &payload.source,
+                        "FFprobe could not analyze the export source",
+                    )
+                })
+                .await
+                .map_err(failure)?;
+                return Err(error);
             }
             let info = parse_ffprobe_json(&json).map_err(failure)?;
             // A fast cut copies streams, so it needs no encoder and does not probe.
             let encoder = if payload.cut == CutMode::Precise {
                 self.encoder_for(&tools.ffmpeg, cancel.clone())
                     .await?
-                    .ok_or_else(|| RunFailure("this FFmpeg has no H.264 encoder".into()))?
+                    .ok_or_else(|| failure("this FFmpeg has no H.264 encoder"))?
             } else {
                 H264Encoder::OpenH264
             };
@@ -190,7 +206,7 @@ impl ExportRunner for FfmpegExportRunner {
                 .map_err(failure)??;
             ffmpeg::execute(&plan, &tools, progress, cancel)
                 .await
-                .map_err(failure)
+                .map_err(execution_failure)
         })
     }
     fn cleanup_temp(&self, job: &Job) -> Result<(), RunFailure> {
@@ -200,10 +216,11 @@ impl ExportRunner for FfmpegExportRunner {
         let output = Command::new(&tools.ffprobe)
             .args(ffprobe_args(&payload.source).map_err(failure)?)
             .output()
-            .map_err(failure)?;
+            .map_err(|error| RunFailure::new(classify_io_error(&error), error.to_string()))?;
         if !output.status.success() || !output.stderr.is_empty() {
-            return Err(RunFailure(
-                "FFprobe could not analyze the export source for cleanup".into(),
+            return Err(probe_failure(
+                &payload.source,
+                "FFprobe could not analyze the export source for cleanup",
             ));
         }
         let json = std::str::from_utf8(&output.stdout).map_err(failure)?;
@@ -223,10 +240,13 @@ impl ExportRunner for FfmpegExportRunner {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    return Err(RunFailure(format!(
-                        "could not remove export temporary file {}: {error}",
-                        path.display()
-                    )))
+                    return Err(RunFailure::new(
+                        classify_io_error(&error),
+                        format!(
+                            "could not remove export temporary file {}: {error}",
+                            path.display()
+                        ),
+                    ));
                 }
             }
         }
@@ -235,7 +255,78 @@ impl ExportRunner for FfmpegExportRunner {
 }
 
 fn failure(error: impl std::fmt::Display) -> RunFailure {
-    RunFailure(error.to_string())
+    RunFailure::new(FailureKind::Unknown, error.to_string())
+}
+
+/// Classifies an I/O error when the operation has no path-specific context.
+pub fn classify_io_error(error: &io::Error) -> FailureKind {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            FailureKind::NoPermission
+        }
+        io::ErrorKind::StorageFull => FailureKind::DiskFull,
+        _ => FailureKind::Unknown,
+    }
+}
+
+/// Classifies the end of FFmpeg's error output by the operating system's wording.
+pub fn classify_ffmpeg_stderr(stderr_tail: &str) -> FailureKind {
+    let text = stderr_tail.to_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
+    if has(&["no space left on device", "not enough space on the disk"]) {
+        FailureKind::DiskFull
+    } else if has(&[
+        "permission denied",
+        "access is denied",
+        "read-only file system",
+        "operation not permitted",
+    ]) {
+        FailureKind::NoPermission
+    } else {
+        FailureKind::Unknown
+    }
+}
+
+/// `Ok` when the folder is ready or was just created again, otherwise the failure to report.
+fn folder_failure(check: FolderCheck, dir: &Path) -> Result<(), RunFailure> {
+    let (kind, reason) = match check {
+        FolderCheck::Ready | FolderCheck::Created => return Ok(()),
+        FolderCheck::NotWritable => (FailureKind::NoPermission, "cannot be written".to_owned()),
+        FolderCheck::NotAbsolute => (FailureKind::FolderMissing, "is not an absolute path".into()),
+        FolderCheck::IsAFile => (FailureKind::FolderMissing, "is a file".into()),
+        FolderCheck::CannotCreate(error) => (FailureKind::FolderMissing, error),
+    };
+    Err(RunFailure::new(
+        kind,
+        format!("the export folder {} {reason}", dir.display()),
+    ))
+}
+
+fn probe_failure(source: &Path, detail: &str) -> RunFailure {
+    match source.metadata() {
+        Err(error) => {
+            let kind = match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+                    FailureKind::SourceMissing
+                }
+                _ => classify_io_error(&error),
+            };
+            RunFailure::new(kind, format!("{detail}: {error}"))
+        }
+        Ok(_) => failure(detail),
+    }
+}
+
+pub fn execution_failure(error: ffmpeg::ExecError) -> RunFailure {
+    let kind = match &error {
+        ffmpeg::ExecError::Io { source, .. } => match source.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => FailureKind::FolderMissing,
+            _ => classify_io_error(source),
+        },
+        ffmpeg::ExecError::StepFailed { stderr_tail, .. } => classify_ffmpeg_stderr(stderr_tail),
+        _ => FailureKind::Unknown,
+    };
+    RunFailure::new(kind, error.to_string())
 }
 
 fn plan(

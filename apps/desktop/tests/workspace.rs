@@ -3,17 +3,21 @@ use gpui_kit::{px, size, AppContext, Bounds, Entity, TestAppContext, WindowBound
 use std::{path::PathBuf, sync::OnceLock};
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
-    domain::job::{JobId, JobState},
-    i18n::{tr, Language, Text},
-    ports::events::JobEvent,
+    domain::{
+        export::{CutMode, ExportMode},
+        job::{FailureKind, Job, JobId, JobKind, JobState},
+    },
+    i18n::{failure_text, tr, Language, Text},
+    ports::{events::JobEvent, storage::StoredJob},
     settings::Settings,
     update::UpdateState,
 };
 use vaio_desktop::{
     state::AppState,
     ui::{settings::SettingsView, workspace::WorkspaceView},
+    window_options::{MIN_WINDOW_HEIGHT_PX, MIN_WINDOW_WIDTH_PX},
 };
-use vaio_media::ffmpeg::FfmpegPaths;
+use vaio_media::{export_runner::ExportJobPayload, ffmpeg::FfmpegPaths};
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
 
 fn runtime() -> &'static Runtime {
@@ -35,6 +39,39 @@ fn open(
     Entity<WorkspaceView>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    open_with_tools(
+        cx,
+        language,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+    )
+}
+
+fn open_with_tools(
+    cx: &mut TestAppContext,
+    language: Language,
+    tools: Option<FfmpegPaths>,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
+    open_with_tools_and_size(cx, language, tools, 1200., 800.)
+}
+
+fn open_with_tools_and_size(
+    cx: &mut TestAppContext,
+    language: Language,
+    tools: Option<FfmpegPaths>,
+    width: f32,
+    height: f32,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
     cx.update(gpui_kit::init);
     let (tx, rx) = mpsc::unbounded_channel();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -49,16 +86,7 @@ fn open(
         })
         .unwrap();
     let (window, view) = cx.update(|cx| {
-        let state = cx.new(|_| {
-            AppState::new(
-                runtime().handle().clone(),
-                Some(FfmpegPaths {
-                    ffmpeg: "ffmpeg".into(),
-                    ffprobe: "ffprobe".into(),
-                }),
-                rx,
-            )
-        });
+        let state = cx.new(|_| AppState::new(runtime().handle().clone(), tools, rx));
         let settings = cx.new(|cx| {
             SettingsView::new(
                 store,
@@ -72,7 +100,7 @@ fn open(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Default::default(),
-                    size(px(1200.), px(800.)),
+                    size(px(width), px(height)),
                 ))),
                 ..Default::default()
             },
@@ -230,18 +258,18 @@ async fn adding_a_local_file_lists_it_with_duration(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn adding_a_non_media_file_shows_a_localized_error_modal(cx: &mut TestAppContext) {
+async fn adding_a_non_media_file_shows_a_localized_error_toast(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     for (language, title, body) in [
         (
             Language::English,
-            "Couldn’t open file",
-            "Choose a readable video or audio file.",
+            "Cannot open “invalid.txt”",
+            "This file type is not a supported video format.",
         ),
         (
             Language::Vietnamese,
-            "Không thể mở tệp",
-            "Chọn tệp video hoặc âm thanh có thể đọc được.",
+            "Không thể mở “invalid.txt”",
+            "Loại tệp này không phải định dạng video được hỗ trợ.",
         ),
     ] {
         let (handle, view, _) = open(cx, language);
@@ -256,9 +284,8 @@ async fn adding_a_non_media_file_shows_a_localized_error_modal(cx: &mut TestAppC
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("modal-title").label(), Some(title));
-            assert_eq!(window.find("source-error-body").label(), Some(body));
-            window.press("escape", cx);
+            assert_eq!(window.find("toast-title").label(), Some(title));
+            assert_eq!(window.find("toast-message").label(), Some(body));
         })
         .unwrap();
     }
@@ -280,10 +307,15 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let row = window.find("job-7");
         let label = row.label().unwrap();
+        let reason = tr(Language::English, failure_text(None));
         assert!(
-            label.contains("Failed") && label.contains("50%") && label.contains("disk full"),
+            label.contains("Failed")
+                && label.contains("50%")
+                && label.contains(reason)
+                && !label.contains("disk full"),
             "{label}"
         );
+        assert!(window.find("job-7-copy-details").visible());
     })
     .unwrap();
     tx.send(JobEvent::StateChanged(JobId(7), JobState::Queued))
@@ -297,6 +329,7 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
             label.contains("Queued") && label.contains("0%") && !label.contains("disk full"),
             "{label}"
         );
+        assert!(window.try_find("job-7-copy-details").is_none());
     })
     .unwrap();
 }
@@ -325,6 +358,53 @@ fn queue_panel_can_be_collapsed(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("job-8").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn queue_can_be_expanded_at_the_minimum_window_height(cx: &mut TestAppContext) {
+    let (handle, _, tx) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        None,
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    tx.send(JobEvent::StateChanged(JobId(8), JobState::Failed))
+        .unwrap();
+    tx.send(JobEvent::Failed(JobId(8), "disk full".into()))
+        .unwrap();
+    cx.run_until_parked();
+
+    let initial_toggle = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let label = window.find("queue-toggle").label().map(str::to_owned);
+            window.click("queue-toggle", cx);
+            label
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("job-8-copy-details")
+                .is_some_and(|element| element.visible()),
+            "expanding the queue must make Copy details visible at minimum height"
+        );
+        assert_eq!(
+            initial_toggle.as_deref(),
+            Some(tr(Language::English, Text::QueueExpand))
+        );
+        window.click("queue-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("job-8-copy-details").is_none());
     })
     .unwrap();
 }
@@ -370,6 +450,524 @@ fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
             assert_eq!(window.find(id).label(), Some(text), "{id}");
         }
         assert!(window.find("job-9").label().unwrap().contains("Đang chờ"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn adding_a_text_file_is_rejected_before_probing(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    // Nonexistent FFprobe proves check_extension rejects before analyze_source is reached.
+    let (handle, view, _) = open_with_tools(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "/nonexistent/ffmpeg".into(),
+            ffprobe: "/nonexistent/ffprobe".into(),
+        }),
+    );
+    let path = directory("text-rejected").join("notes.txt");
+    std::fs::write(&path, "not a video").unwrap();
+    let err = cx
+        .update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+        })
+        .unwrap()
+        .await
+        .unwrap_err();
+    assert_eq!(err, tr(Language::English, Text::SourceErrorNotVideo));
+    let file_title = "Cannot open “notes.txt”".to_owned();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toast-title").label(),
+            Some(file_title.as_str())
+        );
+        assert_eq!(
+            window.find("toast-message").label(),
+            Some(tr(Language::English, Text::SourceErrorNotVideo))
+        );
+        assert!(window.find("sources-empty").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn adding_a_renamed_audio_file_is_rejected(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open(cx, Language::English);
+    let path = directory("audio-renamed").join("audio-only.mp4");
+    let fixture = path.clone();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=mono",
+                    "-t",
+                    "1",
+                    "-c:a",
+                    "aac",
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    let err = cx
+        .update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+        })
+        .unwrap()
+        .await
+        .unwrap_err();
+    assert_eq!(err, tr(Language::English, Text::SourceErrorNoVideoStream));
+    let file_title = "Cannot open “audio-only.mp4”".to_owned();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toast-title").label(),
+            Some(file_title.as_str())
+        );
+        assert_eq!(
+            window.find("toast-message").label(),
+            Some(tr(Language::English, Text::SourceErrorNoVideoStream))
+        );
+        assert!(window.find("sources-empty").visible());
+    })
+    .unwrap();
+}
+
+fn export_payload_json(source: &str) -> String {
+    ExportJobPayload {
+        source: PathBuf::from(source),
+        segments: vec![(0, 1_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Separate,
+        out_dir: PathBuf::from("/tmp/out"),
+        stem: "out".into(),
+    }
+    .to_json()
+    .unwrap()
+}
+
+#[test]
+fn a_newly_submitted_job_row_shows_the_video_name() {
+    use std::sync::Arc;
+    use vaio_core::{
+        ports::events::EventSender,
+        services::job_scheduler::{JobScheduler, Limits, NewJob},
+    };
+    use vaio_media::export_runner::FfmpegExportRunner;
+    use vaio_storage::{Database, SqliteJobStore};
+    let path = directory("new-job").join("jobs.db");
+    let store = Arc::new(SqliteJobStore::new(Database::open(&path).unwrap()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let tools = FfmpegPaths {
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+    };
+    let _guard = runtime().enter();
+    let scheduler = Arc::new(JobScheduler::new(
+        store.clone(),
+        Arc::new(FfmpegExportRunner::new(
+            store.clone(),
+            FfmpegPaths {
+                ffmpeg: "ffmpeg".into(),
+                ffprobe: "ffprobe".into(),
+            },
+        )),
+        EventSender(tx),
+        Limits {
+            downloads: 0,
+            encodes: 0,
+        },
+    ));
+    let id = scheduler
+        .submit(NewJob {
+            kind: JobKind::Cut,
+            payload: export_payload_json("/tmp/holiday.mp4"),
+        })
+        .unwrap();
+    let (_, state_rx) = mpsc::unbounded_channel();
+    let mut state = AppState::new(runtime().handle().clone(), Some(tools), state_rx)
+        .with_scheduler(scheduler)
+        .with_job_store(store);
+    state.apply_event(rx.try_recv().unwrap());
+    assert_eq!(
+        state
+            .jobs()
+            .iter()
+            .find(|row| row.id() == id)
+            .unwrap()
+            .video_name(),
+        Some("holiday.mp4")
+    );
+}
+
+#[test]
+fn a_failed_event_loads_the_failure_kind() {
+    use std::sync::Arc;
+    use vaio_core::{domain::job::FailureKind, ports::JobStore};
+    use vaio_storage::{Database, SqliteJobStore};
+    let path = directory("failed-event").join("jobs.db");
+    let store = Arc::new(SqliteJobStore::new(Database::open(&path).unwrap()));
+    let id = store
+        .insert(JobKind::Cut, &export_payload_json("/tmp/holiday.mp4"))
+        .unwrap();
+    store.transition(id, JobState::Running, None).unwrap();
+    store
+        .transition_with_failure_kind(
+            id,
+            JobState::Failed,
+            Some("disk full"),
+            Some(FailureKind::DiskFull),
+        )
+        .unwrap();
+    let (_, rx) = mpsc::unbounded_channel();
+    let mut state = AppState::new(runtime().handle().clone(), None, rx).with_job_store(store);
+    state.apply_event(JobEvent::Failed(id, "disk full".into()));
+    let row = state.jobs().iter().find(|row| row.id() == id).unwrap();
+    assert_eq!(row.failure_kind(), Some(FailureKind::DiskFull));
+}
+
+fn stored_job(
+    id: i64,
+    state: JobState,
+    source: &str,
+    error: Option<&str>,
+    failure_kind: Option<FailureKind>,
+) -> StoredJob {
+    StoredJob {
+        job: Job::from_parts(
+            JobId(id),
+            JobKind::Cut,
+            state,
+            error.map(str::to_owned),
+            failure_kind,
+        ),
+        payload: export_payload_json(source),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }
+}
+
+fn open_with_stored_jobs(
+    cx: &mut TestAppContext,
+    language: Language,
+    jobs: Vec<StoredJob>,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
+    cx.update(gpui_kit::init);
+    let (tx, rx) = mpsc::unbounded_channel();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let store = SettingsStore::new(directory(&format!(
+        "queue-settings-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )));
+    store
+        .save(&Settings {
+            language: Some(language),
+            ..Default::default()
+        })
+        .unwrap();
+    let (window, view) = cx.update(|cx| {
+        let state = cx.new(|_| {
+            let mut state = AppState::new(
+                runtime().handle().clone(),
+                Some(FfmpegPaths {
+                    ffmpeg: "ffmpeg".into(),
+                    ffprobe: "ffprobe".into(),
+                }),
+                rx,
+            );
+            for job in &jobs {
+                state.apply_stored_job(job);
+            }
+            state
+        });
+        let settings = cx.new(|cx| {
+            SettingsView::new(
+                store,
+                Channel::Development,
+                UpdateState::Idle,
+                |_, _, _| {},
+                cx,
+            )
+        });
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| WorkspaceView::with_audio(state, settings, false, window, cx)),
+        )
+        .unwrap()
+    });
+    cx.run_until_parked();
+    (window, view, tx)
+}
+
+#[gpui_kit::test]
+fn row_shows_the_video_name_not_only_a_number(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            11,
+            JobState::Queued,
+            "/tmp/videos/holiday-clip.mp4",
+            None,
+            None,
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-11");
+        let label = row.label().unwrap();
+        assert!(label.contains("holiday-clip.mp4"), "{label}");
+        assert!(!label.contains("#11"), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn failed_row_shows_the_plain_reason_not_the_raw_error(cx: &mut TestAppContext) {
+    let raw = "ffmpeg exited with status 1: No space left on device";
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            12,
+            JobState::Failed,
+            "/tmp/videos/clip.mp4",
+            Some(raw),
+            Some(FailureKind::DiskFull),
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-12");
+        let label = row.label().unwrap();
+        let plain = tr(Language::English, failure_text(Some(FailureKind::DiskFull)));
+        assert!(label.contains(plain), "{label}");
+        assert!(!label.contains(raw), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn copy_details_puts_the_raw_error_on_the_clipboard(cx: &mut TestAppContext) {
+    let raw = "ffmpeg exited with status 1: Permission denied at /out/clip.mp4";
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            13,
+            JobState::Failed,
+            "/tmp/videos/clip.mp4",
+            Some(raw),
+            Some(FailureKind::NoPermission),
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("job-13-copy-details", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert_eq!(copied, raw);
+    });
+}
+
+#[gpui_kit::test]
+fn old_failed_job_shows_a_generic_reason(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            14,
+            JobState::Failed,
+            "/tmp/videos/legacy.mp4",
+            Some("legacy raw error"),
+            None,
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-14");
+        let label = row.label().unwrap();
+        let generic = tr(Language::English, failure_text(None));
+        assert!(label.contains(generic), "{label}");
+        assert!(!label.contains("legacy raw error"), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn completed_row_says_completed(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_stored_jobs(
+        cx,
+        Language::English,
+        vec![stored_job(
+            15,
+            JobState::Succeeded,
+            "/tmp/videos/done.mp4",
+            None,
+            None,
+        )],
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let row = window.find("job-15");
+        let label = row.label().unwrap();
+        assert!(label.contains("Completed"), "{label}");
+        assert!(!label.contains("Succeeded"), "{label}");
+        assert!(label.contains("100%"), "{label}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn panel_minimums_fit_the_window_minimum(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            "workspace-toolbar",
+            "workspace-sources",
+            "workspace-preview",
+            "workspace-inspector",
+            "workspace-timeline",
+            "workspace-queue",
+        ] {
+            let elem = window.find(id);
+            assert!(elem.visible(), "{id} should be visible");
+            let bounds = elem.bounds();
+            assert!(
+                bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                "{id} has non-positive size: {bounds:?}"
+            );
+            assert!(
+                bounds.origin.x >= px(0.)
+                    && bounds.origin.y >= px(0.)
+                    && bounds.right() <= px(MIN_WINDOW_WIDTH_PX)
+                    && bounds.bottom() <= px(MIN_WINDOW_HEIGHT_PX),
+                "{id} overflows minimum window: {bounds:?}"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    let path = directory("min-size").join("clip.mp4");
+    let fixture = path.clone();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=64x48:rate=10",
+                    "-t",
+                    "1",
+                    "-c:v",
+                    "libx264"
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("segment-add", cx);
+        window.render_frame(cx);
+        for id in [
+            "export-button",
+            "segment-1-start",
+            "segment-1-end",
+            "segment-1-start-preview",
+            "segment-1-end-preview",
+        ] {
+            let elem = window.find(id);
+            assert!(elem.visible(), "{id} should be visible");
+            let bounds = elem.bounds();
+            assert!(
+                bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                "{id} has non-positive size: {bounds:?}"
+            );
+            assert!(
+                bounds.origin.x >= px(0.)
+                    && bounds.origin.y >= px(0.)
+                    && bounds.right() <= px(MIN_WINDOW_WIDTH_PX)
+                    && bounds.bottom() <= px(MIN_WINDOW_HEIGHT_PX),
+                "{id} is outside minimum window bounds: {bounds:?}"
+            );
+        }
+        let start_preview = window.find("segment-1-start-preview").bounds();
+        let end_preview = window.find("segment-1-end-preview").bounds();
+        assert!(
+            start_preview.right() <= end_preview.origin.x
+                || start_preview.bottom() <= end_preview.origin.y,
+            "set-from-preview buttons overlap: start={start_preview:?}, end={end_preview:?}"
+        );
     })
     .unwrap();
 }

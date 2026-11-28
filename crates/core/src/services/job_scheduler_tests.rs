@@ -184,14 +184,21 @@ async fn cancel_running_job_stops_runner_and_marks_cancelled() {
 
 #[tokio::test]
 async fn failed_job_keeps_readable_error() {
+    use crate::domain::job::FailureKind;
+
     let mut h = Harness::new();
-    for outcome in [Outcome::Error, Outcome::Panic] {
+    for (outcome, kind) in [
+        (Outcome::Error, FailureKind::DiskFull),
+        (Outcome::Panic, FailureKind::Unknown),
+    ] {
         let id = h.scheduler.submit(work(JobKind::Cut)).unwrap();
         h.started().await.finish.send(outcome).ok().unwrap();
         h.state(id, JobState::Failed).await;
         let message = h.failed(id).await;
         assert!(message.contains("disk full") || message.contains("encoder panicked"));
-        assert_eq!(h.store.get(id).unwrap().job.error(), Some(message.as_str()));
+        let job = h.store.get(id).unwrap().job;
+        assert_eq!(job.error(), Some(message.as_str()));
+        assert_eq!(job.failure_kind(), Some(kind));
     }
 }
 

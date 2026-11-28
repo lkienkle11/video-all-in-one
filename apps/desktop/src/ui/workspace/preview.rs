@@ -64,6 +64,14 @@ pub(super) struct PreviewView {
     _subscriptions: Vec<Subscription>,
 }
 impl PreviewView {
+    pub fn position(&self) -> TimeMs {
+        self.snapshot.position
+    }
+
+    pub(super) fn loaded(&self) -> bool {
+        self.snapshot.loaded
+    }
+
     pub fn new(
         runtime: Handle,
         audio: bool,

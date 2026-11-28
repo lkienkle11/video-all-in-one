@@ -4,18 +4,22 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
-        StyledExt,
+        Sizable, StyledExt,
     },
     div,
     prelude::*,
-    Context, IntoElement, SharedString,
+    ClipboardItem, Context, IntoElement, SharedString,
 };
 use vaio_core::{
     domain::job::JobState,
-    i18n::{tr, Text},
+    i18n::{failure_text, tr, Text},
 };
 
-pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl IntoElement {
+pub(super) fn render(
+    view: &WorkspaceView,
+    collapsed: bool,
+    cx: &Context<WorkspaceView>,
+) -> impl IntoElement {
     let language = view.language(cx);
     let jobs = view.state.read(cx).jobs();
     div()
@@ -35,19 +39,19 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                         .ghost()
                         .label(tr(
                             language,
-                            if view.queue_collapsed {
+                            if collapsed {
                                 Text::QueueExpand
                             } else {
                                 Text::QueueCollapse
                             },
                         ))
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.queue_collapsed = !view.queue_collapsed;
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.queue_collapsed_override = Some(!collapsed);
                             cx.notify();
                         })),
                 ),
         )
-        .when(!view.queue_collapsed, |this| {
+        .when(!collapsed, |this| {
             this.child(
                 div()
                     .id("queue-rows")
@@ -67,20 +71,53 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                             Some(JobState::Cancelled) => Text::JobCancelled,
                             None => Text::JobUnknown,
                         };
-                        let text = format!(
-                            "#{} · {} · {:.0}%{}",
-                            row.id().0,
-                            tr(language, key),
-                            row.progress() * 100.,
-                            row.error()
-                                .map(|error| format!(" · {error}"))
-                                .unwrap_or_default()
-                        );
+                        let name = row
+                            .video_name()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("#{}", row.id().0));
+                        let reason = (row.state() == Some(JobState::Failed))
+                            .then(|| tr(language, failure_text(row.failure_kind())));
+                        let text = match reason {
+                            Some(reason) => format!(
+                                "{name} · {} · {:.0}% · {reason}",
+                                tr(language, key),
+                                row.progress() * 100.,
+                            ),
+                            None => format!(
+                                "{name} · {} · {:.0}%",
+                                tr(language, key),
+                                row.progress() * 100.,
+                            ),
+                        };
+                        let raw_error = (row.state() == Some(JobState::Failed))
+                            .then(|| row.error().map(str::to_owned))
+                            .flatten();
                         div()
                             .id(SharedString::from(format!("job-{}", row.id().0)))
                             .test_support()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
                             .aria_label(text.clone())
                             .child(text)
+                            .when_some(raw_error, |this, raw_error| {
+                                this.child(
+                                    Button::new(SharedString::from(format!(
+                                        "job-{}-copy-details",
+                                        row.id().0
+                                    )))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr(language, Text::QueueCopyDetails))
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                raw_error.clone(),
+                                            ));
+                                        },
+                                    ),
+                                )
+                            })
                     })),
             )
         })

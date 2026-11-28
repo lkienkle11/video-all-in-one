@@ -1,5 +1,6 @@
 pub mod binary_resolver;
 pub mod channel;
+pub mod file_dialog;
 pub mod paths;
 pub mod settings_store;
 pub mod update;

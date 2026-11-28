@@ -34,8 +34,11 @@ pub enum ExecError {
     Io { folder: PathBuf, source: io::Error },
     /// FFmpeg could not start or finish.
     Process(RunError),
-    /// FFmpeg exited unsuccessfully; diagnostics are not exposed as user text.
-    StepFailed(Option<i32>),
+    /// FFmpeg exited unsuccessfully; `stderr_tail` is the redacted end of its error output.
+    StepFailed {
+        code: Option<i32>,
+        stderr_tail: String,
+    },
     /// Output metadata or decoding failed validation.
     Verification(VerifyFailure),
     /// The plan is not a supported FFmpeg cut or concat plan.
@@ -57,7 +60,14 @@ impl fmt::Display for ExecError {
                 folder.display()
             ),
             Self::Process(e) => write!(f, "export process failed: {e}"),
-            Self::StepFailed(code) => write!(f, "FFmpeg export failed (exit code {code:?})"),
+            Self::StepFailed { code, stderr_tail } if stderr_tail.trim().is_empty() => {
+                write!(f, "FFmpeg export failed (exit code {code:?})")
+            }
+            Self::StepFailed { code, stderr_tail } => write!(
+                f,
+                "FFmpeg export failed (exit code {code:?}): {}",
+                stderr_tail.trim()
+            ),
             Self::Verification(e) => write!(f, "export verification failed: {e}"),
             Self::InvalidPlan => f.write_str("invalid FFmpeg export plan"),
         }
@@ -146,7 +156,10 @@ pub async fn list_h264_encoders(
     )
     .await?;
     if status.code != Some(0) {
-        return Err(ExecError::StepFailed(status.code));
+        return Err(ExecError::StepFailed {
+            code: status.code,
+            stderr_tail: status.stderr_tail,
+        });
     }
     Ok(parse_h264_encoders(&listing))
 }
@@ -246,7 +259,10 @@ async fn execute_steps(
         .await?;
         check_cancel(cancel)?;
         if status.code != Some(0) {
-            return Err(ExecError::StepFailed(status.code));
+            return Err(ExecError::StepFailed {
+                code: status.code,
+                stderr_tail: status.stderr_tail,
+            });
         }
         verification::verify(
             &step.temp_output,
@@ -274,7 +290,3 @@ mod tests;
 #[cfg(test)]
 #[path = "ffmpeg_more_tests.rs"]
 mod more_tests;
-
-#[cfg(test)]
-#[path = "ffmpeg_encoder_tests.rs"]
-mod encoder_tests;

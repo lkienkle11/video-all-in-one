@@ -3,11 +3,11 @@
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use vaio_core::domain::job::{JobId, JobKind, JobState};
+use vaio_core::domain::job::{FailureKind, JobId, JobKind, JobState};
 use vaio_core::ports::{JobStore, StoreError, StoredJob};
 
 use crate::database::Database;
-use crate::job_rows::{kind_text, state_text, JobRow, SELECT_JOBS};
+use crate::job_rows::{failure_kind_text, kind_text, state_text, JobRow, SELECT_JOBS};
 
 /// Stores jobs in the database. One connection sits behind a mutex; each call is one transaction
 /// (or one statement) on it.
@@ -110,18 +110,30 @@ impl JobStore for SqliteJobStore {
         Ok(jobs)
     }
 
-    fn transition(&self, id: JobId, to: JobState, error: Option<&str>) -> Result<(), StoreError> {
+    fn transition_with_failure_kind(
+        &self,
+        id: JobId,
+        to: JobState,
+        error: Option<&str>,
+        failure_kind: Option<FailureKind>,
+    ) -> Result<(), StoreError> {
         let mut conn = self.lock()?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(backend)?;
         let mut job = load(&tx, id)?.job;
-        job.transition(to, error.map(String::from))
+        job.transition_with_failure_kind(to, error.map(String::from), failure_kind)
             .map_err(StoreError::InvalidTransition)?;
         let now = (self.now_ms)();
         tx.execute(
-            "UPDATE jobs SET state = ?1, error = ?2, updated_at_ms = ?3 WHERE id = ?4",
-            params![state_text(job.state()), job.error(), now, id.0],
+            "UPDATE jobs SET state = ?1, error = ?2, failure_kind = ?3, updated_at_ms = ?4 WHERE id = ?5",
+            params![
+                state_text(job.state()),
+                job.error(),
+                job.failure_kind().map(failure_kind_text),
+                now,
+                id.0
+            ],
         )
         .map_err(backend)?;
         tx.commit().map_err(backend)
