@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use gpui_kit::AppContext;
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::i18n::{tr, Language, Text};
@@ -10,6 +10,10 @@ use vaio_core::{
     services::job_scheduler::{JobScheduler, Limits},
 };
 use vaio_desktop::app::AppView;
+use vaio_desktop::quit_guard::{
+    closing_last_window_quits, confirm_window_close, register_quit_action, should_open_on_reopen,
+    Quit,
+};
 use vaio_desktop::startup_error::{self, StartupFailure};
 use vaio_desktop::state::{AppState, ToolSearch};
 use vaio_desktop::update_wiring::UpdateSetup;
@@ -44,38 +48,85 @@ fn main() {
             return;
         }
     };
-    gpui_kit::application()
+    let app = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            let store = AppView::settings_store(channel);
-            let language = store.read().language.unwrap_or(Language::English);
-
-            let options = main_window_options(channel, tr(language, Text::AppTitle).into());
-            if let Err(error) = gpui_kit::open_window(options, cx, |window, cx| {
-                let state = cx.new(|_| state);
-                let updates = match vaio_desktop::app::data_base() {
-                    Some(base) => UpdateSetup::for_app(channel, data_dir(channel, &base)),
-                    None => UpdateSetup::disabled(),
-                };
-                cx.new(|cx| {
-                    AppView::with_updates(
-                        store,
-                        channel,
-                        state,
-                        updates,
-                        |cx| cx.quit(),
-                        window,
-                        cx,
-                    )
-                })
-            }) {
-                eprintln!("Failed to open application window: {error:#}");
-                cx.quit();
-            }
+        .with_quit_mode(QuitMode::Explicit);
+    app.on_reopen(|cx| {
+        if should_open_on_reopen(cx.windows().len()) {
+            open_main_window(cx);
+        }
+    });
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        let state = cx.new(|_| state);
+        cx.set_global(MainWindow {
+            channel,
+            state: state.clone(),
         });
+        let store = AppView::settings_store(channel);
+        register_quit_action(
+            state,
+            open_main_window,
+            move || store.read().language.unwrap_or(Language::English),
+            |cx| cx.quit(),
+            cx,
+        );
+        if closing_last_window_quits() {
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.dispatch_action(&Quit);
+                }
+            })
+            .detach();
+        }
+        if open_main_window(cx).is_none() {
+            cx.quit();
+        }
+    });
     // Keep the runtime alive until GPUI has released the workspace and its workers.
     drop(runtime);
+}
+
+struct MainWindow {
+    channel: Channel,
+    state: Entity<AppState>,
+}
+
+impl Global for MainWindow {}
+
+fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
+    let MainWindow { channel, state } = cx.try_global::<MainWindow>()?;
+    let (channel, state) = (*channel, state.clone());
+    let store = AppView::settings_store(channel);
+    let language = store.read().language.unwrap_or(Language::English);
+    let options = main_window_options(channel, tr(language, Text::AppTitle).into());
+    match gpui_kit::open_window(options, cx, |window, cx| {
+        if closing_last_window_quits() {
+            let state = state.clone();
+            let store = store.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                if cx.windows().len() > 1 {
+                    return true;
+                }
+                let running_jobs = state.read(cx).running_job_count();
+                let language = store.read().language.unwrap_or(Language::English);
+                confirm_window_close(running_jobs, language, window, cx)
+            });
+        }
+        let updates = match vaio_desktop::app::data_base() {
+            Some(base) => UpdateSetup::for_app(channel, data_dir(channel, &base)),
+            None => UpdateSetup::disabled(),
+        };
+        cx.new(|cx| {
+            AppView::with_updates(store, channel, state, updates, |cx| cx.quit(), window, cx)
+        })
+    }) {
+        Ok((window, _)) => Some(window),
+        Err(error) => {
+            eprintln!("Failed to open application window: {error:#}");
+            None
+        }
+    }
 }
 
 fn initialize(runtime: &Runtime, channel: Channel) -> Result<AppState, StartupFailure> {

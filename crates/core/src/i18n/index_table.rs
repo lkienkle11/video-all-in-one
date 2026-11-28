@@ -142,5 +142,10 @@ pub(super) fn index(t: Text) -> usize {
         Text::SegmentSetFromPreview => 135,
         Text::SegmentSetFromPreviewHint => 136,
         Text::ToastNamedJobFailedTitle => 137,
+        Text::QuitMenu => 138,
+        Text::QuitOneExport => 139,
+        Text::QuitMultipleExports => 140,
+        Text::QuitKeepExporting => 141,
+        Text::QuitAnyway => 142,
     }
 }
