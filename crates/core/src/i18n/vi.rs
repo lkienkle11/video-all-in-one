@@ -147,5 +147,10 @@ pub fn text(text: Text) -> &'static str {
         Text::SegmentSetFromPreview => "Lấy từ bản xem trước",
         Text::SegmentSetFromPreviewHint => "Điểm cắt nhanh có thể hơi khác vì được căn theo khung hình chính gần nhất.",
         Text::ToastNamedJobFailedTitle => "Không thể xuất “{0}”",
+        Text::QuitMenu => "Thoát",
+        Text::QuitOneExport => "{0} lượt xuất chưa hoàn tất",
+        Text::QuitMultipleExports => "{0} lượt xuất chưa hoàn tất",
+        Text::QuitKeepExporting => "Tiếp tục xuất",
+        Text::QuitAnyway => "Vẫn thoát",
     }
 }

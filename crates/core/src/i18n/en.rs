@@ -157,5 +157,10 @@ pub fn text(text: Text) -> &'static str {
         Text::SegmentSetFromPreview => "Set from preview",
         Text::SegmentSetFromPreviewHint => "Fast cut may differ slightly because it snaps to the nearest keyframe.",
         Text::ToastNamedJobFailedTitle => "Cannot export “{0}”",
+        Text::QuitMenu => "Quit",
+        Text::QuitOneExport => "{0} export is not finished",
+        Text::QuitMultipleExports => "{0} exports are not finished",
+        Text::QuitKeepExporting => "Keep exporting",
+        Text::QuitAnyway => "Quit anyway",
     }
 }
