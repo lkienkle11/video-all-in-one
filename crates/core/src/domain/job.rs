@@ -33,6 +33,16 @@ pub enum JobState {
     Cancelled,
 }
 
+/// A plain-language category for a job failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    NoPermission,
+    DiskFull,
+    SourceMissing,
+    FolderMissing,
+    Unknown,
+}
+
 /// Whether a job may move from `from` to `to`.
 ///
 /// Allowed: Queued to Running or Cancelled, Running to Succeeded, Failed or
@@ -71,6 +81,7 @@ pub struct Job {
     kind: JobKind,
     state: JobState,
     error: Option<String>,
+    failure_kind: Option<FailureKind>,
 }
 
 impl Job {
@@ -81,16 +92,28 @@ impl Job {
             kind,
             state: JobState::Queued,
             error: None,
+            failure_kind: None,
         }
     }
 
     /// Restores a job read from storage. No validation: the caller vouches for the values.
-    pub fn from_parts(id: JobId, kind: JobKind, state: JobState, error: Option<String>) -> Job {
+    pub fn from_parts(
+        id: JobId,
+        kind: JobKind,
+        state: JobState,
+        error: Option<String>,
+        failure_kind: Option<FailureKind>,
+    ) -> Job {
         Job {
             id,
             kind,
             state,
             error,
+            failure_kind: if state == JobState::Failed {
+                failure_kind
+            } else {
+                None
+            },
         }
     }
 
@@ -114,6 +137,11 @@ impl Job {
         self.error.as_deref()
     }
 
+    /// The category recorded for a failed job, if one is available.
+    pub fn failure_kind(&self) -> Option<FailureKind> {
+        self.failure_kind
+    }
+
     /// Moves the job to `to` when `can_transition` allows it; otherwise leaves the job unchanged.
     ///
     /// A transition to `Failed` keeps `error`. Every other transition clears it, so a
@@ -123,6 +151,16 @@ impl Job {
         to: JobState,
         error: Option<String>,
     ) -> Result<(), InvalidTransition> {
+        self.transition_with_failure_kind(to, error, None)
+    }
+
+    /// Moves the job and keeps both the error detail and kind only for `Failed`.
+    pub fn transition_with_failure_kind(
+        &mut self,
+        to: JobState,
+        error: Option<String>,
+        failure_kind: Option<FailureKind>,
+    ) -> Result<(), InvalidTransition> {
         if !can_transition(self.state, to) {
             return Err(InvalidTransition {
                 from: self.state,
@@ -131,6 +169,11 @@ impl Job {
         }
         self.state = to;
         self.error = if to == JobState::Failed { error } else { None };
+        self.failure_kind = if to == JobState::Failed {
+            failure_kind
+        } else {
+            None
+        };
         Ok(())
     }
 }

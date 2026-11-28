@@ -1,5 +1,43 @@
 use super::*;
+use crate::domain::job::FailureKind;
 use crate::settings::Settings;
+
+#[test]
+fn every_failure_kind_has_plain_text_in_both_languages() {
+    for (kind, english, vietnamese) in [
+        (
+            Some(FailureKind::NoPermission),
+            "You don’t have permission to access a file or folder needed for this export.",
+            "Bạn không có quyền truy cập một tệp hoặc thư mục cần cho lần xuất này.",
+        ),
+        (
+            Some(FailureKind::DiskFull),
+            "There isn’t enough free disk space to export.",
+            "Không đủ dung lượng đĩa để xuất.",
+        ),
+        (
+            Some(FailureKind::SourceMissing),
+            "The source video could not be found.",
+            "Không tìm thấy video nguồn.",
+        ),
+        (
+            Some(FailureKind::FolderMissing),
+            "The output folder could not be found.",
+            "Không tìm thấy thư mục xuất.",
+        ),
+        (
+            Some(FailureKind::Unknown),
+            "Something went wrong. Please try again.",
+            "Đã xảy ra lỗi. Vui lòng thử lại.",
+        ),
+    ] {
+        let text = failure_text(kind);
+        assert!(Text::ALL.contains(&text));
+        assert_eq!(tr(Language::English, text), english);
+        assert_eq!(tr(Language::Vietnamese, text), vietnamese);
+    }
+    assert_eq!(failure_text(None), failure_text(Some(FailureKind::Unknown)));
+}
 
 #[test]
 fn every_text_has_non_empty_english_and_vietnamese() {
@@ -264,6 +302,10 @@ fn index(t: Text) -> usize {
         Text::SourceErrorNotVideo => 115,
         Text::SourceErrorNoVideoStream => 116,
         Text::SourceErrorProbeFailed => 117,
+        Text::ExportFailureNoPermission => 118,
+        Text::ExportFailureDiskFull => 119,
+        Text::ExportFailureSourceMissing => 120,
+        Text::ExportFailureFolderMissing => 121,
     }
 }
 
@@ -277,7 +319,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::SourceErrorProbeFailed);
+    let highest = index(Text::ExportFailureFolderMissing);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

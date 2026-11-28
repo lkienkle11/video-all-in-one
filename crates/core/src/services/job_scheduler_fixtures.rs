@@ -1,6 +1,6 @@
 use super::job_scheduler::{JobScheduler, Limits, NewJob};
 use crate::{
-    domain::job::{Job, JobId, JobKind, JobState},
+    domain::job::{FailureKind, Job, JobId, JobKind, JobState},
     ports::{
         events::{EventSender, JobEvent},
         export_runner::{ExportRunner, RunFailure},
@@ -62,7 +62,13 @@ impl JobStore for MemoryStore {
     fn list(&self) -> Result<Vec<StoredJob>, StoreError> {
         Ok(self.0.lock().unwrap().values().cloned().collect())
     }
-    fn transition(&self, id: JobId, to: JobState, error: Option<&str>) -> Result<(), StoreError> {
+    fn transition_with_failure_kind(
+        &self,
+        id: JobId,
+        to: JobState,
+        error: Option<&str>,
+        failure_kind: Option<FailureKind>,
+    ) -> Result<(), StoreError> {
         let closing = matches!(
             to,
             JobState::Succeeded | JobState::Failed | JobState::Cancelled
@@ -76,7 +82,7 @@ impl JobStore for MemoryStore {
             .get_mut(&id.0)
             .ok_or(StoreError::NotFound(id))?
             .job
-            .transition(to, error.map(str::to_owned))
+            .transition_with_failure_kind(to, error.map(str::to_owned), failure_kind)
             .map_err(StoreError::InvalidTransition)
     }
     fn recover_interrupted(&self) -> Result<Vec<JobId>, StoreError> {
@@ -159,7 +165,10 @@ impl ExportRunner for Runner {
             };
             match outcome {
                 Outcome::Success => Ok(vec![PathBuf::from("finished.mp4")]),
-                Outcome::Error => Err(RunFailure("encoder failed: disk full".into())),
+                Outcome::Error => Err(RunFailure::new(
+                    FailureKind::DiskFull,
+                    "encoder failed: disk full".into(),
+                )),
                 Outcome::Panic => panic!("encoder panicked"),
             }
         })
@@ -170,7 +179,10 @@ impl ExportRunner for Runner {
             JobState::Failed
         );
         if *self.cleanup_error.lock().unwrap() {
-            return Err(RunFailure("temp file is locked".into()));
+            return Err(RunFailure::new(
+                FailureKind::Unknown,
+                "temp file is locked".into(),
+            ));
         }
         self.stale.lock().unwrap().retain(|id| *id != job.id());
         self.cleaned.lock().unwrap().push(job.id());

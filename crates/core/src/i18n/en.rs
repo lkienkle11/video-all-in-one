@@ -135,5 +135,11 @@ pub fn text(text: Text) -> &'static str {
         Text::StartupUnknownDatabase => "The data file in the data folder is not from Video All-in-One. Nothing was changed.",
         Text::StartupOther => "Video All-in-One could not open its data. Your videos and files were not changed.",
         Text::StartupDataFolder => "Data folder: {0}",
+        Text::ExportFailureNoPermission => {
+            "You don’t have permission to access a file or folder needed for this export."
+        }
+        Text::ExportFailureDiskFull => "There isn’t enough free disk space to export.",
+        Text::ExportFailureSourceMissing => "The source video could not be found.",
+        Text::ExportFailureFolderMissing => "The output folder could not be found.",
     }
 }

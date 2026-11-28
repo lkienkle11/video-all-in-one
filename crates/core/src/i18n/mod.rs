@@ -1,5 +1,7 @@
 //! Bilingual UI strings: languages, text keys and the translation lookups.
 
+use crate::domain::job::FailureKind;
+
 mod en;
 mod vi;
 
@@ -150,11 +152,15 @@ pub enum Text {
     SourceErrorNotVideo,
     SourceErrorNoVideoStream,
     SourceErrorProbeFailed,
+    ExportFailureNoPermission,
+    ExportFailureDiskFull,
+    ExportFailureSourceMissing,
+    ExportFailureFolderMissing,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 118] = [
+    pub const ALL: [Text; 122] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -273,7 +279,22 @@ impl Text {
         Text::SourceErrorNotVideo,
         Text::SourceErrorNoVideoStream,
         Text::SourceErrorProbeFailed,
+        Text::ExportFailureNoPermission,
+        Text::ExportFailureDiskFull,
+        Text::ExportFailureSourceMissing,
+        Text::ExportFailureFolderMissing,
     ];
+}
+
+/// Returns the plain-language reason to show for a failed export.
+pub fn failure_text(kind: Option<FailureKind>) -> Text {
+    match kind {
+        Some(FailureKind::NoPermission) => Text::ExportFailureNoPermission,
+        Some(FailureKind::DiskFull) => Text::ExportFailureDiskFull,
+        Some(FailureKind::SourceMissing) => Text::ExportFailureSourceMissing,
+        Some(FailureKind::FolderMissing) => Text::ExportFailureFolderMissing,
+        Some(FailureKind::Unknown) | None => Text::ErrorGeneric,
+    }
 }
 
 /// Returns the raw text for a language, with any `{n}` placeholders unfilled.
