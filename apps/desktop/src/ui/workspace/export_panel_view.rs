@@ -108,7 +108,14 @@ impl Render for ExportPanel {
                                         this.pick_output_folder(window, cx);
                                     })),
                             ),
-                    ),
+                    )
+                    .when_some(self.folder_note, |this, note| {
+                        this.child(
+                            text_node("export-folder-note", tr(language, note))
+                                .text_sm()
+                                .text_color(cx.theme().danger),
+                        )
+                    }),
             )
             .child(field(Text::ExportNameStem, &self.stem, "export-stem"))
             .child(

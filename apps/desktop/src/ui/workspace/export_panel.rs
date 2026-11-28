@@ -6,8 +6,8 @@ use crate::{
     commands::{
         batch::{outcome_message, process_all, BatchError, BatchOutcome},
         export::{
-            default_output_dir, default_stem, error_key, submit_export, ExportCommandError,
-            ExportOptions,
+            default_output_dir_or_videos, default_stem, error_key, recheck_output_folder,
+            submit_export, user_videos_dir, ExportCommandError, ExportOptions,
         },
     },
     state::AppState,
@@ -31,6 +31,7 @@ use gpui_kit::{
     AppContext, Context, Entity, IntoElement, Render, Subscription, Window,
 };
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
@@ -38,7 +39,11 @@ use vaio_core::{
     },
     i18n::{tr, tr_fmt, Language, Text},
 };
+use vaio_media::folder_check::FolderCheck;
 use vaio_platform::file_dialog::pick_folder;
+
+/// How long the folder text must stay unchanged before the folder is checked.
+const CHECK_PAUSE: Duration = Duration::from_millis(300);
 
 enum Status {
     Idle,
@@ -57,6 +62,12 @@ pub(super) struct ExportPanel {
     mode: ExportMode,
     source: Option<PathBuf>,
     status: Status,
+    /// What is wrong with the folder text, shown under the field.
+    folder_note: Option<Text>,
+    /// The folder last found usable; if it vanishes it is created again, with a toast.
+    verified_folder: Option<PathBuf>,
+    /// Counts checks, so the answer to an older check is dropped.
+    check_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
 impl ExportPanel {
@@ -70,9 +81,19 @@ impl ExportPanel {
         let folder = cx.new(|cx| InputState::new(window, cx));
         let stem = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
-            cx.subscribe(&folder, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.save_options(cx);
+            cx.subscribe_in(
+                &folder,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.save_options(cx);
+                        this.check_folder(true, window, cx);
+                    }
+                },
+            ),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.check_folder(false, window, cx);
                 }
             }),
             cx.subscribe(&stem, |this, _, event: &InputEvent, cx| {
@@ -96,6 +117,9 @@ impl ExportPanel {
             mode: ExportMode::Separate,
             source: None,
             status: Status::Idle,
+            folder_note: None,
+            verified_folder: None,
+            check_generation: 0,
             _subscriptions: subscriptions,
         };
         panel.follow_source(window, cx);
@@ -122,7 +146,13 @@ impl ExportPanel {
         let folder = match draft.folder.as_str() {
             "" => selected
                 .as_deref()
-                .and_then(|path| default_output_dir(path, &|candidate| candidate.exists()))
+                .and_then(|path| {
+                    default_output_dir_or_videos(
+                        path,
+                        &|candidate| candidate.exists(),
+                        user_videos_dir().as_deref(),
+                    )
+                })
                 .map(|dir| dir.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             text => text.to_owned(),
@@ -135,6 +165,82 @@ impl ExportPanel {
             .update(cx, |input, cx| input.set_value(folder, window, cx));
         self.stem
             .update(cx, |input, cx| input.set_value(stem, window, cx));
+        cx.notify();
+    }
+
+    /// Checks the folder text, after a short pause when `pause` is set (the user is typing).
+    /// The answer shows under the field; a folder that vanished and was created again says so.
+    fn check_folder(&mut self, pause: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_generation += 1;
+        let generation = self.check_generation;
+        let text = self.folder.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            self.folder_note = None;
+            cx.notify();
+            return;
+        }
+        let runtime = self.state.read(cx).runtime().clone();
+        let path = PathBuf::from(&text);
+        let verified = self.verified_folder.clone();
+        let (check_path, known) = (path.clone(), verified.clone());
+        let task = runtime.spawn(async move {
+            if pause {
+                tokio::time::sleep(CHECK_PAUSE).await;
+            }
+            tokio::task::spawn_blocking(move || {
+                recheck_output_folder(&check_path, known.as_deref())
+            })
+            .await
+            .ok()
+            .flatten()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await.ok().flatten();
+            let _ = this.update_in(cx, |this, window, cx| {
+                if generation == this.check_generation {
+                    this.apply_check(path, verified, result, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_check(
+        &mut self,
+        path: PathBuf,
+        verified: Option<PathBuf>,
+        result: Option<FolderCheck>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(result) = result else {
+            self.folder_note = None;
+            cx.notify();
+            return;
+        };
+        self.folder_note = match &result {
+            FolderCheck::Ready | FolderCheck::Created => None,
+            FolderCheck::NotAbsolute => Some(Text::ExportErrorFolder),
+            FolderCheck::IsAFile => Some(Text::ExportErrorFolderIsFile),
+            FolderCheck::NotWritable => Some(Text::ExportErrorFolderNotWritable),
+            FolderCheck::CannotCreate(_) => Some(Text::ExportErrorFolderCreate),
+        };
+        let usable = matches!(result, FolderCheck::Ready | FolderCheck::Created);
+        self.verified_folder = usable.then(|| path.clone());
+        if result == FolderCheck::Created && verified.as_deref() == Some(path.as_path()) {
+            let language = self.settings.read(cx).language();
+            notify_titled(
+                window,
+                cx,
+                ToastLevel::Info,
+                tr(language, Text::ToastFolderRecreatedTitle),
+                tr_fmt(
+                    language,
+                    Text::ToastFolderRecreatedBody,
+                    &[&path.to_string_lossy()],
+                ),
+            );
+        }
         cx.notify();
     }
 
@@ -265,6 +371,7 @@ impl ExportPanel {
             PathBuf::from(self.folder.read(cx).value().trim()),
             self.stem.read(cx).value().trim().to_owned(),
         );
+        let out_dir = options.out_dir().to_owned();
         self.status = Status::Submitting;
         cx.notify();
         let job = runtime
@@ -277,7 +384,11 @@ impl ExportPanel {
                 .and_then(|result| result);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.status = match result {
-                    Ok(id) => Status::Queued(id),
+                    Ok(id) => {
+                        this.verified_folder = Some(out_dir);
+                        this.folder_note = None;
+                        Status::Queued(id)
+                    }
                     Err(error) => {
                         this.report_failure(Some(Path::new(&name)), &error, window, cx);
                         Status::Idle

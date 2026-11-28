@@ -24,7 +24,7 @@ use vaio_core::{
     update::UpdateState,
 };
 #[cfg(unix)]
-use vaio_desktop::commands::export::default_output_dir;
+use vaio_desktop::commands::export::{default_output_dir, default_output_dir_or_videos};
 use vaio_desktop::{
     state::AppState,
     ui::{settings::SettingsView, workspace::WorkspaceView},
@@ -534,4 +534,160 @@ async fn folder_button_starts_at_the_saved_folder(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+/// A folder inside the harness folder that nobody can write to.
+#[cfg(unix)]
+fn read_only_folder(harness: &Harness, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = harness.dir.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    folder
+}
+
+#[cfg(unix)]
+fn make_writable(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+struct Blank;
+impl gpui_kit::Render for Blank {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+    }
+}
+
+/// Another window takes the focus away and the harness window gets it back.
+fn focus_the_window_again(cx: &mut TestAppContext, harness: &Harness) {
+    cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Blank)).unwrap();
+    });
+    cx.run_until_parked();
+    cx.update_window(harness.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn typing_an_unwritable_folder_shows_a_message_under_the_field(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let folder = read_only_folder(&harness, "locked");
+    type_into(
+        cx,
+        &harness,
+        "export-folder".into(),
+        &folder.to_string_lossy(),
+    );
+    let message = wait_label(cx, &harness, "export-folder-note").await;
+    make_writable(&folder);
+    assert_eq!(
+        message,
+        tr(Language::English, Text::ExportErrorFolderNotWritable)
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn focusing_the_window_again_rechecks_the_folder(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let folder = harness.dir.join("later-locked");
+    std::fs::create_dir_all(&folder).unwrap();
+    type_into(
+        cx,
+        &harness,
+        "export-folder".into(),
+        &folder.to_string_lossy(),
+    );
+    sleep(900).await;
+    cx.run_until_parked();
+    assert_eq!(label_of(cx, &harness, "export-folder-note".into()), None);
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    focus_the_window_again(cx, &harness);
+    let message = wait_label(cx, &harness, "export-folder-note").await;
+    make_writable(&folder);
+    assert_eq!(
+        message,
+        tr(Language::English, Text::ExportErrorFolderNotWritable)
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn export_with_an_unwritable_folder_queues_nothing_and_shows_an_error_toast(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "0", "1");
+    let folder = read_only_folder(&harness, "locked");
+    type_into(
+        cx,
+        &harness,
+        "export-folder".into(),
+        &folder.to_string_lossy(),
+    );
+    click(cx, &harness, "export-button");
+    let message = wait_label(cx, &harness, "toast-message").await;
+    make_writable(&folder);
+    assert_eq!(
+        message,
+        tr(Language::English, Text::ExportErrorFolderNotWritable)
+    );
+    assert!(harness.store.list().unwrap().is_empty());
+}
+
+#[gpui_kit::test]
+async fn recreated_folder_shows_an_info_toast(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    let folder = harness.dir.join("vanishing");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = folder.to_string_lossy().into_owned();
+    type_into(cx, &harness, "export-folder".into(), &text);
+    // Wait for the check after typing to see the folder, then delete it.
+    sleep(900).await;
+    cx.run_until_parked();
+    std::fs::remove_dir(&folder).unwrap();
+    focus_the_window_again(cx, &harness);
+    let message = wait_label(cx, &harness, "toast-message").await;
+    assert_eq!(
+        message,
+        tr_fmt(Language::English, Text::ToastFolderRecreatedBody, &[&text])
+    );
+    assert!(folder.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn default_folder_on_a_read_only_source_drive_falls_back_to_the_user_videos_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let drive = directory("drive");
+    let videos = directory("videos");
+    let source = drive.join("clip.mp4");
+    // A writable source folder keeps the default next to the source.
+    assert_eq!(
+        default_output_dir_or_videos(&source, &|c| c.exists(), Some(&videos)),
+        Some(drive.join("clip-export"))
+    );
+    std::fs::set_permissions(&drive, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let fallback = default_output_dir_or_videos(&source, &|c| c.exists(), Some(&videos));
+    let without_videos = default_output_dir_or_videos(&source, &|c| c.exists(), None);
+    std::fs::set_permissions(&drive, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fallback, Some(videos.join("clip-export")));
+    // With no videos folder to fall back to, the next-to-source default stays.
+    assert_eq!(without_videos, Some(drive.join("clip-export")));
 }

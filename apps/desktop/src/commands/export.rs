@@ -18,7 +18,10 @@ use vaio_core::{
         media_planner::{plan_export, ExportRequest},
     },
 };
-use vaio_media::export_runner::ExportJobPayload;
+use vaio_media::{
+    export_runner::ExportJobPayload,
+    folder_check::{check_output_folder, FolderCheck},
+};
 
 /// How and where the user wants the export written.
 #[derive(Debug, Clone)]
@@ -29,6 +32,10 @@ pub struct ExportOptions {
     stem: String,
 }
 impl ExportOptions {
+    /// The folder the export is written to.
+    pub fn out_dir(&self) -> &Path {
+        &self.out_dir
+    }
     pub fn new(cut: CutMode, mode: ExportMode, out_dir: PathBuf, stem: String) -> Self {
         Self {
             cut,
@@ -56,6 +63,8 @@ pub enum ExportCommandError {
     OutputNotDirectory(PathBuf),
     /// The output folder could not be created.
     OutputCreate(String),
+    /// The output folder exists, or can be made, but this user cannot write in it.
+    OutputNotWritable(PathBuf),
     /// The job inputs could not be encoded.
     Payload(String),
     /// The scheduler or its store refused the job.
@@ -73,6 +82,9 @@ impl fmt::Display for ExportCommandError {
                 write!(f, "output folder is a file: {}", path.display())
             }
             Self::OutputCreate(error) => write!(f, "could not create the output folder: {error}"),
+            Self::OutputNotWritable(path) => {
+                write!(f, "output folder is not writable: {}", path.display())
+            }
             Self::Payload(error) => write!(f, "could not encode the export job: {error}"),
             Self::Submit(error) => write!(f, "could not queue the export job: {error}"),
         }
@@ -89,10 +101,22 @@ impl PlannedExport {
     pub fn into_job(self) -> NewJob {
         self.job
     }
-    /// Creates the output folder; call it only once the whole request is known to be valid.
+    /// Creates the output folder if it is missing and proves it can be written; call it only
+    /// once the whole request is known to be valid.
     pub fn create_out_dir(&self) -> Result<(), ExportCommandError> {
-        std::fs::create_dir_all(&self.out_dir)
-            .map_err(|error| ExportCommandError::OutputCreate(error.to_string()))
+        match check_output_folder(&self.out_dir) {
+            FolderCheck::Ready | FolderCheck::Created => Ok(()),
+            FolderCheck::NotAbsolute => Err(ExportCommandError::Plan(PlanError::NotAbsolute(
+                self.out_dir.clone(),
+            ))),
+            FolderCheck::IsAFile => {
+                Err(ExportCommandError::OutputNotDirectory(self.out_dir.clone()))
+            }
+            FolderCheck::NotWritable => {
+                Err(ExportCommandError::OutputNotWritable(self.out_dir.clone()))
+            }
+            FolderCheck::CannotCreate(error) => Err(ExportCommandError::OutputCreate(error)),
+        }
     }
 }
 
@@ -193,6 +217,7 @@ pub fn error_key(error: &ExportCommandError) -> Text {
         ExportCommandError::Plan(_) => Text::ExportErrorSegments,
         ExportCommandError::OutputNotDirectory(_) => Text::ExportErrorFolderIsFile,
         ExportCommandError::OutputCreate(_) => Text::ExportErrorFolderCreate,
+        ExportCommandError::OutputNotWritable(_) => Text::ExportErrorFolderNotWritable,
         ExportCommandError::Payload(_) | ExportCommandError::Submit(_) => Text::ExportErrorSubmit,
     }
 }
@@ -211,6 +236,45 @@ pub fn default_output_dir(source: &Path, exists: &dyn Fn(&Path) -> bool) -> Opti
             n => parent.join(format!("{stem}-export ({n})")),
         })
         .find(|candidate| !exists(candidate))
+}
+
+/// Like [`default_output_dir`], but when the source's own folder cannot be written (a read-only
+/// drive, say) the new folder goes below `videos` instead. Without a `videos` folder, or when the
+/// source's folder is writable or unknown, it stays next to the source.
+pub fn default_output_dir_or_videos(
+    source: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+    videos: Option<&Path>,
+) -> Option<PathBuf> {
+    let next_to_source = default_output_dir(source, exists)?;
+    let (Some(videos), Some(parent)) = (videos, source.parent()) else {
+        return Some(next_to_source);
+    };
+    // A parent that does not exist is not probed: probing would create it.
+    if !parent.is_dir() || check_output_folder(parent) == FolderCheck::Ready {
+        return Some(next_to_source);
+    }
+    default_output_dir(&videos.join(source.file_name()?), exists).or(Some(next_to_source))
+}
+
+/// The check the panel runs while the user types or comes back to the window. A folder that
+/// does not exist is left alone, so a half-typed path never creates folders; the exception is
+/// `verified`, a folder known to have existed, which is created again. This does file-system
+/// work: call it from a blocking worker.
+pub fn recheck_output_folder(path: &Path, verified: Option<&Path>) -> Option<FolderCheck> {
+    (path.exists() || verified == Some(path)).then(|| check_output_folder(path))
+}
+
+/// The user's own videos folder (`Movies` on macOS), when the system names it and it exists.
+pub fn user_videos_dir() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let folder = if cfg!(target_os = "macos") {
+        "Movies"
+    } else {
+        "Videos"
+    };
+    let path = PathBuf::from(home).join(folder);
+    path.is_dir().then_some(path)
 }
 
 /// The default output name: the source file name without its extension.

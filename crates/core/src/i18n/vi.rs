@@ -140,5 +140,8 @@ pub fn text(text: Text) -> &'static str {
         Text::ToastExportsDoneTitle => "Đã xuất xong {0} video",
         Text::ToastExportDoneBody => "Các tệp nằm trong thư mục đầu ra.",
         Text::ToastSourceFailedTitle => "Không thể mở “{0}”",
+        Text::ExportErrorFolderNotWritable => "Bạn không thể lưu vào thư mục này. Hãy chọn thư mục khác.",
+        Text::ToastFolderRecreatedTitle => "Đã tạo lại thư mục đầu ra",
+        Text::ToastFolderRecreatedBody => "Không tìm thấy “{0}” nên đã tạo lại thư mục này.",
     }
 }

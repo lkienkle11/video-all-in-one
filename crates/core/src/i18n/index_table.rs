@@ -135,5 +135,8 @@ pub(super) fn index(t: Text) -> usize {
         Text::ToastExportsDoneTitle => 128,
         Text::ToastExportDoneBody => 129,
         Text::ToastSourceFailedTitle => 130,
+        Text::ExportErrorFolderNotWritable => 131,
+        Text::ToastFolderRecreatedTitle => 132,
+        Text::ToastFolderRecreatedBody => 133,
     }
 }

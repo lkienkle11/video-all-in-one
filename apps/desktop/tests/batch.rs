@@ -232,3 +232,29 @@ fn batch_skips_a_missing_source_and_reports_it() {
     assert!(message.contains(&tr_fmt(Language::English, Text::ProcessAllQueued, &["1"])));
     assert!(message.contains(&tr_fmt(Language::English, Text::ProcessAllSkipped, &["1"])));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_source_with_an_unwritable_folder_queues_nothing_for_the_whole_batch() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("unwritable");
+    let locked = f.dir.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let mut draft = rows(&[("0", "3")]);
+    draft.folder = locked.to_string_lossy().into_owned();
+    let inputs = [
+        input(&f, "a.mp4", Some(rows(&[("0", "3")]))),
+        input(&f, "b.mp4", Some(draft)),
+    ];
+
+    let error = process_all(&f.scheduler, &inputs).unwrap_err();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(error.source, Some(f.dir.join("b.mp4")));
+    assert!(matches!(
+        error.error,
+        ExportCommandError::OutputNotWritable(_)
+    ));
+    assert!(f.store.list().unwrap().is_empty());
+}
