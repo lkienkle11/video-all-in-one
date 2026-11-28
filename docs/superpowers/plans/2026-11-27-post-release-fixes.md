@@ -26,6 +26,7 @@
 - The save folder is checked when chosen or typed, when the window is focused again, when Export is pressed and right before a queued job starts; a missing folder is created again with an Info toast; no file-system watcher.
 - No programmer terms in user-visible text (banned-terms test, Phase 2b).
 - Window: the minimum size is enforced.
+- Quitting: Cmd+Q and the Quit menu item quit the app; on macOS the red button only closes the window and the Dock icon opens it again; on Windows and Ubuntu closing the last window quits; every quit path asks first when an export is running (Task 2.9a).
 - URL download, notarization, paid signing, log files and report channels are out of scope.
 - Tags, merges, pushes and publishing need the user's permission each time. Version numbers are chosen with the user at release time.
 - Commits follow `CLAUDE.md`: `type(scope): description`, body with Scope, What did, Reviewed, Tested; no AI attribution or co-author trailer.
@@ -43,6 +44,7 @@ Inputs and conditions the spec implies but no obvious task covers; each has a te
 5. The development and production builds installed side by side must keep separate data, names and update behavior (Task 1.8).
 6. A folder that passes the app's write test but is blocked for `ffmpeg.exe` (Windows Controlled folder access) must end in a plain-language failure, not a raw error (Tasks 2.5, 2.7).
 7. Jobs stored by v0.1.0 and v0.2.0 have no failure kind; they must still load and show a sensible row (Task 2.5).
+8. Quitting while an export runs must ask, and "Keep exporting" must leave the export untouched (Task 2.9a).
 
 ---
 
@@ -475,6 +477,36 @@ Branch: `fix/phase-2-normal-app`, from the merged Phase 1.
 - [ ] **Step 4: Run** the tests — expected PASS.
 - [ ] **Step 5: Commit** `fix(desktop): keep the workspace usable at the minimum window size`.
 
+### Task 2.9a: Cmd+Q quits, the Dock icon brings the window back, running exports are protected
+
+Owner's report of 2026-11-28 (macOS): after closing the window with the red button, clicking the Dock icon shows no window until the app is force-quit; Cmd+Q does not quit. Found in the code: `apps/desktop/src` has no application menu, no quit action and no reopen handling; only the updater and the startup error call `cx.quit()`.
+
+**Owner's decision (2026-11-28):** on macOS the red button closes the window and keeps the app running; clicking the Dock icon opens the window again (reopen event). Cmd+Q and the Quit menu item quit the app. On Windows and Ubuntu closing the last window quits the app. Every quit path asks first when an export is running.
+
+**Files:**
+- Create: `apps/desktop/src/quit_guard.rs` (decides whether quitting needs a question), `apps/desktop/src/ui/quit_dialog.rs` (the question)
+- Modify: `apps/desktop/src/main.rs` (quit action, application menu with a Quit item, reopen handler, last-window-closed handler), `apps/desktop/src/lib.rs`, `apps/desktop/src/ui/mod.rs`, `crates/core/src/i18n/*`
+- Test: `apps/desktop/src/quit_guard.rs`, `apps/desktop/tests/quit.rs`
+
+**Interfaces:**
+- Consumes: `AppState::running_job_count(&self) -> usize` (`apps/desktop/src/state.rs:165`).
+- Produces: `pub enum QuitDecision { QuitNow, AskFirst { running: usize } }`, `pub fn quit_decision(running_jobs: usize) -> QuitDecision`, `pub fn closing_last_window_quits() -> bool` (false on macOS, true elsewhere). The builder reads the pinned GPUI source to find how to register a quit action, an application menu, the reopen event and the last-window-closed handler, and records the real names; it never guesses an API.
+
+- [ ] **Step 1: Write the failing tests:** `no_running_jobs_quits_now`, `running_jobs_ask_first_with_the_count`, `closing_the_last_window_does_not_quit_on_macos` (cfg macos), `closing_the_last_window_quits_elsewhere` (cfg not macos), `quit_action_quits_when_nothing_runs`, `quit_action_with_a_running_export_opens_the_question_and_does_not_quit` (Review Focus 8), `answering_stay_keeps_the_app_and_the_export_running` (Review Focus 8), `answering_quit_anyway_quits`, `reopen_opens_a_window_when_none_is_open`, `reopen_does_not_open_a_second_window_when_one_is_open` (if the GPUI test context cannot simulate the macOS reopen event, the builder tests the pure part, "should a window open", and the manual check in Task 2.9b covers the event), `every_quit_text_has_both_language_texts`.
+- [ ] **Step 2: Run** `cargo test -p vaio-desktop --test quit` and `cargo test -p vaio-desktop quit_guard` — expected FAIL.
+- [ ] **Step 3: Implement** `quit_decision`, the question (title names the count of unfinished exports (`running_job_count` counts queued and running jobs), correct singular and plural, for example "1 export is not finished"; buttons "Keep exporting" and "Quit anyway"), the Quit menu item with the platform shortcut, the reopen handler that opens the main window again with the same options as start-up (`main_window_options`), and the last-window-closed handler. Cmd+Q, the menu item and (outside macOS) the window close all go through `quit_decision`.
+- [ ] **Step 4: Run** `cargo test --workspace` — expected PASS. Manual (testers, Task 2.9b): macOS red button then Dock icon shows the window; Cmd+Q quits; with an export running, Cmd+Q shows the question.
+- [ ] **Step 5: Commit** `fix(desktop): quit with Cmd+Q, reopen the window from the Dock, protect running exports`.
+
+### Task 2.9b: Test matrix for Phase 2 (macOS Apple silicon, macOS Intel, Ubuntu, Windows)
+
+**Files:**
+- Modify: `docs/testing/clean-machine-checklist.md` (new Phase 2 rows in each of the four machine sections), `docs/RELEASING.md` (one line: Phase 2 is tested on all four systems)
+
+- [ ] **Step 1: Add rows**, one per machine section: the system file dialog opens with a video filter and the folder dialog opens at the saved folder (2.2, 2.3); a renamed audio file is rejected with a toast (2.1); toasts at the top right, success closes itself, error stays (2.4); a failed export shows the plain reason and "Copy details" (2.5, 2.6); an unwritable and a deleted save folder (2.7); set start and end from the preview (2.8); the window at 960 by 600 (2.9); macOS: red button then Dock icon shows the window, Cmd+Q quits, Cmd+Q with a running export asks; Windows and Ubuntu: closing the window quits, with the question while an export runs (2.9a).
+- [ ] **Step 2: Run** `cargo test --workspace` (a checklist test that counts rows, if one exists, must still pass) — expected PASS.
+- [ ] **Step 3: Commit** `docs: Phase 2 rows in the clean-machine checklist`.
+
 ### Task 2.10: Phase 2 gate
 
 - [ ] **Step 1:** Run the full verification commands of Task 1.11; read the output.
@@ -559,6 +591,12 @@ Branch: `fix/phase-3-sound`. Because the cause is unknown, this phase has a deci
 ### Task 3.2: Fix and guard (written after Task 3.1)
 
 Not specified yet because the cause is not known. The amendment must include: the fix, a packaging check that runs `check-libmpv-audio` in CI on every OS, and the testers' listening check on the four clean machines.
+
+### Task 3.2b: Uninstall and a start-up splash window (owner's notes of 2026-11-28; tasks to be written in detail when Phase 3 starts)
+
+- Uninstall: Windows has `uninstall.exe` and an uninstall entry (NSIS; never tried on a real machine); Ubuntu is removed through the `.deb`; macOS has no mechanism and no guide. No platform offers to delete the user data folder. The amendment adds what is missing for Windows, Ubuntu and macOS (Apple silicon and Intel).
+- Splash window: a small window without a title bar, with the product name and version over a picture, shown before the app window so the user sees that the app is starting (like the IntelliJ IDEA splash).
+- Both start with a measurement: the owner reports that the installed production app took more than 5 s to open; the cause is not proven (hypothesis: the operating system's check of the ad-hoc signed bundle, before `main`). Time a double-click start with a stopwatch on a machine, compare with a notarized app, and only then decide whether a splash helps.
 
 ### Task 3.3: Handoff for Phase 3
 

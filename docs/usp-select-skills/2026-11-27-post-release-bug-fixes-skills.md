@@ -73,3 +73,33 @@
 - ffmpeg
 - rust-async-patterns
 - dispatching-parallel-agents
+
+## PHASE 2 (2026-11-28), STEP 3:
+- using-git-worktrees
+
+## PHASE 2 (2026-11-28), STEP 2 (amend the plan with the owner's macOS notes):
+- writing-plans
+- test-driven-development
+- rust
+- gpui-kit
+- gpui-kit-design-guides
+- structure-codebase
+
+## PHASE 2 (2026-11-28), STEP 2 result:
+- Plan amended after the owner's approval: Task 2.9a (quit and reopen), Task 2.9b (test matrix), Task 3.2b (uninstall, splash), one global constraint, Review Focus 8.
+
+## PHASE 2 (2026-11-28), STEP 4 (execution method chosen by the owner: subagent-driven):
+- subagent-driven-development
+- diff-type-subagents
+- dispatching-parallel-agents
+- test-driven-development
+- rust
+- rust-async-patterns
+- gpui-kit
+- gpui-kit-design-guides
+- gpui-video-timeline
+- durable-local-jobs
+- sqlite
+- media-pipeline-engineering
+- structure-codebase
+- verification-before-completion
