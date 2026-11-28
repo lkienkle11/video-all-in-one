@@ -1,12 +1,12 @@
 //! Reading job rows from SQLite and turning their stored text into domain values.
 
 use rusqlite::Row;
-use vaio_core::domain::job::{Job, JobId, JobKind, JobState};
+use vaio_core::domain::job::{FailureKind, Job, JobId, JobKind, JobState};
 use vaio_core::ports::{StoreError, StoredJob};
 
 /// Selects every job column, in the order `JobRow::read` expects.
 pub(crate) const SELECT_JOBS: &str =
-    "SELECT id, kind, state, error, payload, created_at_ms, updated_at_ms FROM jobs";
+    "SELECT id, kind, state, error, payload, created_at_ms, updated_at_ms, failure_kind FROM jobs";
 
 /// One row of the jobs table, before its kind and state text are parsed.
 pub(crate) struct JobRow {
@@ -17,6 +17,7 @@ pub(crate) struct JobRow {
     pub payload: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    pub failure_kind: Option<String>,
 }
 
 impl JobRow {
@@ -30,6 +31,7 @@ impl JobRow {
             payload: row.get(4)?,
             created_at_ms: row.get(5)?,
             updated_at_ms: row.get(6)?,
+            failure_kind: row.get(7)?,
         })
     }
 
@@ -45,7 +47,13 @@ impl JobRow {
             ))
         })?;
         Ok(StoredJob {
-            job: Job::from_parts(JobId(self.id), kind, state, self.error),
+            job: Job::from_parts(
+                JobId(self.id),
+                kind,
+                state,
+                self.error,
+                self.failure_kind.as_deref().map(parse_failure_kind),
+            ),
             payload: self.payload,
             created_at_ms: self.created_at_ms,
             updated_at_ms: self.updated_at_ms,
@@ -90,5 +98,25 @@ fn parse_state(text: &str) -> Option<JobState> {
         "failed" => Some(JobState::Failed),
         "cancelled" => Some(JobState::Cancelled),
         _ => None,
+    }
+}
+
+pub(crate) fn failure_kind_text(kind: FailureKind) -> &'static str {
+    match kind {
+        FailureKind::NoPermission => "no_permission",
+        FailureKind::DiskFull => "disk_full",
+        FailureKind::SourceMissing => "source_missing",
+        FailureKind::FolderMissing => "folder_missing",
+        FailureKind::Unknown => "unknown",
+    }
+}
+
+fn parse_failure_kind(text: &str) -> FailureKind {
+    match text {
+        "no_permission" => FailureKind::NoPermission,
+        "disk_full" => FailureKind::DiskFull,
+        "source_missing" => FailureKind::SourceMissing,
+        "folder_missing" => FailureKind::FolderMissing,
+        _ => FailureKind::Unknown,
     }
 }

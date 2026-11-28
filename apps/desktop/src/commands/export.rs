@@ -1,6 +1,7 @@
 //! Validates an export request and hands it to the durable job scheduler.
 use std::{
     fmt,
+    fs::File,
     path::{Path, PathBuf},
 };
 use vaio_core::{
@@ -9,6 +10,7 @@ use vaio_core::{
         job::{JobId, JobKind},
         media::MediaInfo,
         segment::{normalize, Segment, SegmentError},
+        source_check::{check_extension, source_error_text, SourceError},
     },
     i18n::Text,
     services::{
@@ -16,7 +18,10 @@ use vaio_core::{
         media_planner::{plan_export, ExportRequest},
     },
 };
-use vaio_media::export_runner::ExportJobPayload;
+use vaio_media::{
+    export_runner::ExportJobPayload,
+    folder_check::{check_output_folder, FolderCheck},
+};
 
 /// How and where the user wants the export written.
 #[derive(Debug, Clone)]
@@ -27,6 +32,10 @@ pub struct ExportOptions {
     stem: String,
 }
 impl ExportOptions {
+    /// The folder the export is written to.
+    pub fn out_dir(&self) -> &Path {
+        &self.out_dir
+    }
     pub fn new(cut: CutMode, mode: ExportMode, out_dir: PathBuf, stem: String) -> Self {
         Self {
             cut,
@@ -42,6 +51,8 @@ impl ExportOptions {
 pub enum ExportCommandError {
     /// No video is selected.
     NoSource,
+    /// The selected source is missing, unreadable, a folder, or not a video.
+    SourceInvalid(SourceError),
     /// The application has no job scheduler.
     SchedulerUnavailable,
     /// The segments are empty, reversed or outside the source.
@@ -52,6 +63,8 @@ pub enum ExportCommandError {
     OutputNotDirectory(PathBuf),
     /// The output folder could not be created.
     OutputCreate(String),
+    /// The output folder exists, or can be made, but this user cannot write in it.
+    OutputNotWritable(PathBuf),
     /// The job inputs could not be encoded.
     Payload(String),
     /// The scheduler or its store refused the job.
@@ -61,6 +74,7 @@ impl fmt::Display for ExportCommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoSource => f.write_str("no video is selected"),
+            Self::SourceInvalid(error) => write!(f, "source is invalid: {error:?}"),
             Self::SchedulerUnavailable => f.write_str("the job scheduler is unavailable"),
             Self::Segments(error) => write!(f, "{error}"),
             Self::Plan(error) => write!(f, "{error}"),
@@ -68,6 +82,9 @@ impl fmt::Display for ExportCommandError {
                 write!(f, "output folder is a file: {}", path.display())
             }
             Self::OutputCreate(error) => write!(f, "could not create the output folder: {error}"),
+            Self::OutputNotWritable(path) => {
+                write!(f, "output folder is not writable: {}", path.display())
+            }
             Self::Payload(error) => write!(f, "could not encode the export job: {error}"),
             Self::Submit(error) => write!(f, "could not queue the export job: {error}"),
         }
@@ -84,10 +101,22 @@ impl PlannedExport {
     pub fn into_job(self) -> NewJob {
         self.job
     }
-    /// Creates the output folder; call it only once the whole request is known to be valid.
+    /// Creates the output folder if it is missing and proves it can be written; call it only
+    /// once the whole request is known to be valid.
     pub fn create_out_dir(&self) -> Result<(), ExportCommandError> {
-        std::fs::create_dir_all(&self.out_dir)
-            .map_err(|error| ExportCommandError::OutputCreate(error.to_string()))
+        match check_output_folder(&self.out_dir) {
+            FolderCheck::Ready | FolderCheck::Created => Ok(()),
+            FolderCheck::NotAbsolute => Err(ExportCommandError::Plan(PlanError::NotAbsolute(
+                self.out_dir.clone(),
+            ))),
+            FolderCheck::IsAFile => {
+                Err(ExportCommandError::OutputNotDirectory(self.out_dir.clone()))
+            }
+            FolderCheck::NotWritable => {
+                Err(ExportCommandError::OutputNotWritable(self.out_dir.clone()))
+            }
+            FolderCheck::CannotCreate(error) => Err(ExportCommandError::OutputCreate(error)),
+        }
     }
 }
 
@@ -142,6 +171,21 @@ pub fn plan_export_job(
     })
 }
 
+/// Re-checks that `path` is an existing, readable video file without probing.
+pub(crate) fn check_source_file(path: &Path) -> Result<(), SourceError> {
+    let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => SourceError::NotFound,
+        _ => SourceError::Unreadable,
+    })?;
+    if !metadata.is_file() {
+        return Err(SourceError::NotAFile);
+    }
+    File::open(path)
+        .map(|_| ())
+        .map_err(|_| SourceError::Unreadable)?;
+    check_extension(path)
+}
+
 /// Queues one export job. This does file-system and database work: call it from a
 /// blocking worker, never from a UI handler.
 pub fn submit_export(
@@ -151,6 +195,7 @@ pub fn submit_export(
     rows: &[Segment],
     options: &ExportOptions,
 ) -> Result<JobId, ExportCommandError> {
+    check_source_file(source).map_err(ExportCommandError::SourceInvalid)?;
     let planned = plan_export_job(source, info, rows, options)?;
     planned.create_out_dir()?;
     scheduler
@@ -162,6 +207,7 @@ pub fn submit_export(
 pub fn error_key(error: &ExportCommandError) -> Text {
     match error {
         ExportCommandError::NoSource => Text::ExportErrorNoSource,
+        ExportCommandError::SourceInvalid(error) => source_error_text(error),
         ExportCommandError::SchedulerUnavailable => Text::ExportErrorUnavailable,
         ExportCommandError::Segments(_) => Text::ExportErrorSegments,
         ExportCommandError::Plan(PlanError::InvalidStem) => Text::ExportErrorStem,
@@ -171,6 +217,7 @@ pub fn error_key(error: &ExportCommandError) -> Text {
         ExportCommandError::Plan(_) => Text::ExportErrorSegments,
         ExportCommandError::OutputNotDirectory(_) => Text::ExportErrorFolderIsFile,
         ExportCommandError::OutputCreate(_) => Text::ExportErrorFolderCreate,
+        ExportCommandError::OutputNotWritable(_) => Text::ExportErrorFolderNotWritable,
         ExportCommandError::Payload(_) | ExportCommandError::Submit(_) => Text::ExportErrorSubmit,
     }
 }
@@ -189,6 +236,45 @@ pub fn default_output_dir(source: &Path, exists: &dyn Fn(&Path) -> bool) -> Opti
             n => parent.join(format!("{stem}-export ({n})")),
         })
         .find(|candidate| !exists(candidate))
+}
+
+/// Like [`default_output_dir`], but when the source's own folder cannot be written (a read-only
+/// drive, say) the new folder goes below `videos` instead. Without a `videos` folder, or when the
+/// source's folder is writable or unknown, it stays next to the source.
+pub fn default_output_dir_or_videos(
+    source: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+    videos: Option<&Path>,
+) -> Option<PathBuf> {
+    let next_to_source = default_output_dir(source, exists)?;
+    let (Some(videos), Some(parent)) = (videos, source.parent()) else {
+        return Some(next_to_source);
+    };
+    // A parent that does not exist is not probed: probing would create it.
+    if !parent.is_dir() || check_output_folder(parent) == FolderCheck::Ready {
+        return Some(next_to_source);
+    }
+    default_output_dir(&videos.join(source.file_name()?), exists).or(Some(next_to_source))
+}
+
+/// The check the panel runs while the user types or comes back to the window. A folder that
+/// does not exist is left alone, so a half-typed path never creates folders; the exception is
+/// `verified`, a folder known to have existed, which is created again. This does file-system
+/// work: call it from a blocking worker.
+pub fn recheck_output_folder(path: &Path, verified: Option<&Path>) -> Option<FolderCheck> {
+    (path.exists() || verified == Some(path)).then(|| check_output_folder(path))
+}
+
+/// The user's own videos folder (`Movies` on macOS), when the system names it and it exists.
+pub fn user_videos_dir() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    let folder = if cfg!(target_os = "macos") {
+        "Movies"
+    } else {
+        "Videos"
+    };
+    let path = PathBuf::from(home).join(folder);
+    path.is_dir().then_some(path)
 }
 
 /// The default output name: the source file name without its extension.

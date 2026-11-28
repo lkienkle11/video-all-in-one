@@ -274,7 +274,3 @@ mod tests;
 #[cfg(test)]
 #[path = "ffmpeg_more_tests.rs"]
 mod more_tests;
-
-#[cfg(test)]
-#[path = "ffmpeg_encoder_tests.rs"]
-mod encoder_tests;

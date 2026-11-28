@@ -1,15 +1,32 @@
 //! Execution and temporary-output cleanup supplied by a media adapter.
-use crate::domain::job::Job;
+use crate::domain::job::{FailureKind, Job};
 use std::{future::Future, path::PathBuf, pin::Pin};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// An actionable adapter error, with credentials and other secrets removed by the adapter.
-pub struct RunFailure(pub String);
+pub struct RunFailure {
+    kind: FailureKind,
+    detail: String,
+}
+
+impl RunFailure {
+    pub fn new(kind: FailureKind, detail: String) -> Self {
+        Self { kind, detail }
+    }
+
+    pub fn kind(&self) -> FailureKind {
+        self.kind
+    }
+
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+}
 
 impl std::fmt::Display for RunFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.detail)
     }
 }
 impl std::error::Error for RunFailure {}

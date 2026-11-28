@@ -1,8 +1,12 @@
 //! Durable queue orchestration; events answer which state, how far, and why a job failed.
 
-use crate::domain::job::{InvalidTransition, Job, JobId, JobKind, JobState};
+use crate::domain::job::{FailureKind, InvalidTransition, Job, JobId, JobKind, JobState};
 use crate::ports::events::JobEvent;
-use crate::ports::{events::EventSender, export_runner::ExportRunner, JobStore, StoreError};
+use crate::ports::{
+    events::EventSender,
+    export_runner::{ExportRunner, RunFailure},
+    JobStore, StoreError,
+};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
@@ -307,8 +311,11 @@ impl Queue {
             .await;
         let failure = match outcome {
             Ok(Ok(_outputs)) => None,
-            Ok(Err(error)) => Some(error.to_string()),
-            Err(error) => Some(format!("runner task failed: {error}")),
+            Ok(Err(error)) => Some(error),
+            Err(error) => Some(RunFailure::new(
+                FailureKind::Unknown,
+                format!("runner task failed: {error}"),
+            )),
         };
         let queue = self.clone();
         spawn_blocking(move || {
@@ -320,12 +327,17 @@ impl Queue {
             } else {
                 JobState::Succeeded
             };
-            queue.store.transition(id, state, failure.as_deref())?;
+            queue.store.transition_with_failure_kind(
+                id,
+                state,
+                failure.as_ref().map(RunFailure::detail),
+                failure.as_ref().map(RunFailure::kind),
+            )?;
             active.remove(&id);
             queue.events.send(JobEvent::StateChanged(id, state));
             if state == JobState::Failed {
-                if let Some(message) = failure {
-                    queue.events.send(JobEvent::Failed(id, message));
+                if let Some(error) = failure {
+                    queue.events.send(JobEvent::Failed(id, error.to_string()));
                 }
             }
             Ok(())

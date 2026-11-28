@@ -20,17 +20,6 @@ fn user_version(path: &Path) -> i64 {
         .expect("read the schema version")
 }
 
-/// The shipped first migration followed by a second one that adds a column.
-fn two_versions() -> [Migration; 2] {
-    [
-        MIGRATIONS[0],
-        Migration {
-            version: 2,
-            sql: "ALTER TABLE jobs ADD COLUMN note TEXT",
-        },
-    ]
-}
-
 /// Creates a schema-1 database at `path` holding one job.
 fn seed_v1_with_job(path: &Path) {
     let database = Database::open_with(path, &MIGRATIONS[..1], clock_1000).expect("create v1");
@@ -39,11 +28,11 @@ fn seed_v1_with_job(path: &Path) {
 }
 
 #[test]
-fn fresh_database_has_schema_version_1() {
+fn fresh_database_has_schema_version_2() {
     let dir = TempDir::new("fresh");
     Database::open(&dir.database()).expect("open a new database");
-    assert_eq!(SUPPORTED_SCHEMA, 1);
-    assert_eq!(user_version(&dir.database()), 1);
+    assert_eq!(SUPPORTED_SCHEMA, 2);
+    assert_eq!(user_version(&dir.database()), 2);
 }
 
 #[test]
@@ -59,6 +48,50 @@ fn reopen_keeps_jobs() {
     let jobs = store.list().expect("list the jobs");
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].job.id(), id);
+}
+
+#[test]
+fn database_with_jobs_from_v0_1_0_opens_after_the_migration() {
+    let dir = TempDir::new("export-migration");
+    let path = dir.database();
+    seed_v1_with_job(&path);
+
+    let store = SqliteJobStore::new(Database::open(&path).expect("migrate the v0.1.0 database"));
+    let jobs = store.list().expect("read the migrated jobs");
+
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].job.id().0, 1);
+    assert_eq!(jobs[0].job.kind(), JobKind::Download);
+    assert_eq!(jobs[0].payload, "{}");
+    assert_eq!(jobs[0].created_at_ms, 1000);
+    assert_eq!(jobs[0].updated_at_ms, 1000);
+    assert_eq!(user_version(&path), 2);
+}
+
+#[test]
+fn old_failed_job_loads_with_no_kind_and_a_generic_reason() {
+    use vaio_core::{
+        domain::job::{JobId, JobState},
+        i18n::{failure_text, Text},
+    };
+
+    let dir = TempDir::new("legacy-failure");
+    let path = dir.database();
+    seed_v1_with_job(&path);
+    Connection::open(&path)
+        .expect("open the v0.1.0 database")
+        .execute(
+            "UPDATE jobs SET state = 'failed', error = 'legacy error detail' WHERE id = 1",
+            [],
+        )
+        .expect("record a failure using the v0.1.0 schema");
+
+    let store = SqliteJobStore::new(Database::open(&path).expect("migrate the v0.1.0 database"));
+    let job = store.get(JobId(1)).expect("read the old failed job").job;
+    assert_eq!(job.state(), JobState::Failed);
+    assert_eq!(job.error(), Some("legacy error detail"));
+    assert_eq!(job.failure_kind(), None);
+    assert_eq!(failure_text(job.failure_kind()), Text::ErrorGeneric);
 }
 
 #[test]
@@ -80,7 +113,7 @@ fn newer_schema_is_refused_and_untouched() {
         err,
         StorageError::SchemaTooNew {
             found: 9,
-            supported: 1
+            supported: 2
         }
     );
     assert_eq!(fs::read(&path).expect("read the file again"), before);
@@ -94,7 +127,7 @@ fn migration_makes_a_backup_first() {
     let path = dir.database();
     seed_v1_with_job(&path);
 
-    Database::open_with(&path, &two_versions(), clock_1000).expect("migrate to v2");
+    Database::open_with(&path, MIGRATIONS, clock_1000).expect("migrate to v2");
 
     assert_eq!(user_version(&path), 2);
     let backup = append_suffix(&path, ".bak-v1");
@@ -107,7 +140,7 @@ fn migration_makes_a_backup_first() {
     assert_eq!(copied_jobs, 1);
 
     let live = SqliteJobStore::new(
-        Database::open_with(&path, &two_versions(), clock_1000).expect("reopen the live file"),
+        Database::open_with(&path, MIGRATIONS, clock_1000).expect("reopen the live file"),
     );
     assert_eq!(live.list().expect("list the live jobs").len(), 1);
 }
@@ -120,7 +153,7 @@ fn backup_name_never_overwrites_an_existing_backup() {
     let existing = append_suffix(&path, ".bak-v1");
     fs::write(&existing, b"old backup").expect("write an existing backup");
 
-    Database::open_with(&path, &two_versions(), clock_1000).expect("migrate to v2");
+    Database::open_with(&path, MIGRATIONS, clock_1000).expect("migrate to v2");
 
     assert_eq!(
         fs::read(&existing).expect("read the old backup"),
@@ -148,9 +181,14 @@ fn failed_migration_rolls_back_and_keeps_the_version() {
 
     assert!(matches!(err, StorageError::Sqlite(_)));
     assert_eq!(user_version(&path), 1);
-    let store = SqliteJobStore::new(
-        Database::open_with(&path, &MIGRATIONS[..1], clock_1000).expect("reopen at v1"),
-    );
+    let database = Database::open_with(&path, &MIGRATIONS[..1], clock_1000).expect("reopen at v1");
+    let jobs: i64 = database
+        .connection()
+        .query_row("SELECT count(*) FROM jobs", [], |row| row.get(0))
+        .expect("count the jobs after rollback");
+    assert_eq!(jobs, 1);
+    drop(database);
+    let store = SqliteJobStore::new(Database::open(&path).expect("migrate after rollback"));
     assert_eq!(store.list().expect("list the jobs").len(), 1);
 }
 

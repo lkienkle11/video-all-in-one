@@ -2,8 +2,8 @@
 use crate::{
     commands::{
         export::{
-            default_output_dir, default_stem, error_key, plan_export_job, ExportCommandError,
-            ExportOptions,
+            check_source_file, default_output_dir, default_stem, error_key, plan_export_job,
+            ExportCommandError, ExportOptions,
         },
         segment_rows::check_row,
     },
@@ -65,6 +65,10 @@ pub fn process_all(
             skipped += 1;
             continue;
         };
+        if check_source_file(&input.path).is_err() {
+            skipped += 1;
+            continue;
+        }
         let out_dir = if draft.folder.trim().is_empty() {
             default_output_dir(&input.path, &|candidate| {
                 candidate.exists() || taken.iter().any(|dir| dir == candidate)

@@ -1,17 +1,20 @@
 //! Cut mode, export mode, output location and the Export command.
+#[path = "export_panel_folder.rs"]
+mod folder;
+#[path = "export_panel_view.rs"]
+mod view;
 use super::segment_editor::{text_node, SegmentEditor};
 use crate::{
     commands::{
-        batch::{failure_message, outcome_message, process_all, BatchError, BatchOutcome},
-        export::{
-            default_output_dir, default_stem, error_key, submit_export, ExportCommandError,
-            ExportOptions,
-        },
+        batch::{outcome_message, process_all, BatchError, BatchOutcome},
+        export::{default_stem, error_key, submit_export, ExportCommandError, ExportOptions},
     },
     state::AppState,
     ui::{
         missing_tools::ensure_tools,
         settings::{label, SettingsView},
+        toast::{notify_titled, ToastLevel},
+        workspace::file_name,
     },
 };
 use gpui_kit::TestSupportExt;
@@ -20,28 +23,27 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, StyledExt,
+        ActiveTheme, Disableable, IconName, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
+    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
         job::JobId,
     },
-    i18n::{tr, tr_fmt, Text},
+    i18n::{tr, tr_fmt, Language, Text},
 };
+use vaio_platform::file_dialog::pick_folder;
 
 enum Status {
     Idle,
     Submitting,
     Queued(JobId),
-    Failed(ExportCommandError),
     Batch(BatchOutcome),
-    BatchFailed(BatchError),
 }
 
 pub(super) struct ExportPanel {
@@ -54,6 +56,13 @@ pub(super) struct ExportPanel {
     mode: ExportMode,
     source: Option<PathBuf>,
     status: Status,
+    /// What is wrong with the folder text, shown under the field.
+    folder_note: Option<Text>,
+    /// The folder last found usable; if it vanishes it is created again, with a toast.
+    verified_folder: Option<PathBuf>,
+    /// Counts checks, so the answer to an older check is dropped.
+    check_generation: u64,
+    default_folder_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 impl ExportPanel {
@@ -67,9 +76,22 @@ impl ExportPanel {
         let folder = cx.new(|cx| InputState::new(window, cx));
         let stem = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
-            cx.subscribe(&folder, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.save_options(cx);
+            cx.subscribe_in(
+                &folder,
+                window,
+                |this, folder, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        if !folder.read(cx).value().is_empty() {
+                            this.default_folder_task = None;
+                        }
+                        this.save_options(cx);
+                        this.check_folder(true, window, cx);
+                    }
+                },
+            ),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.check_folder(false, window, cx);
                 }
             }),
             cx.subscribe(&stem, |this, _, event: &InputEvent, cx| {
@@ -93,6 +115,10 @@ impl ExportPanel {
             mode: ExportMode::Separate,
             source: None,
             status: Status::Idle,
+            folder_note: None,
+            verified_folder: None,
+            check_generation: 0,
+            default_folder_task: None,
             _subscriptions: subscriptions,
         };
         panel.follow_source(window, cx);
@@ -108,6 +134,9 @@ impl ExportPanel {
         }
         self.source = selected.clone();
         self.status = Status::Idle;
+        self.default_folder_task = None;
+        self.check_generation += 1;
+        self.folder_note = None;
         // The source's own draft wins; otherwise it starts from the defaults.
         let draft = selected
             .as_deref()
@@ -115,24 +144,43 @@ impl ExportPanel {
             .unwrap_or_default();
         self.cut = draft.cut;
         self.mode = draft.mode;
-        // A stat per candidate name; the planner re-checks before anything is written.
-        let folder = match draft.folder.as_str() {
-            "" => selected
-                .as_deref()
-                .and_then(|path| default_output_dir(path, &|candidate| candidate.exists()))
-                .map(|dir| dir.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            text => text.to_owned(),
-        };
+        let default_source = selected.filter(|_| draft.folder.is_empty());
         let stem = match draft.stem.as_str() {
-            "" => selected.as_deref().map(default_stem).unwrap_or_default(),
+            "" => self.source.as_deref().map(default_stem).unwrap_or_default(),
             text => text.to_owned(),
         };
         self.folder
-            .update(cx, |input, cx| input.set_value(folder, window, cx));
+            .update(cx, |input, cx| input.set_value(draft.folder, window, cx));
         self.stem
             .update(cx, |input, cx| input.set_value(stem, window, cx));
+        if let Some(source) = default_source {
+            self.load_default_folder(source, window, cx);
+        }
         cx.notify();
+    }
+
+    /// Returns the trimmed folder input text as the file dialog's starting directory.
+    pub(super) fn folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        let text = self.folder.read(cx).value();
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    }
+
+    fn pick_output_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start_dir = self.folder_start_dir(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(folder) = pick_folder(start_dir.as_deref()).await {
+                let value = folder.to_string_lossy().into_owned();
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.default_folder_task = None;
+                    this.folder
+                        .update(cx, |input, cx| input.set_value(value, window, cx));
+                    this.save_options(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Keeps the chosen options as the draft of the selected source, for Process All.
@@ -160,8 +208,7 @@ impl ExportPanel {
         }
         let state = self.state.read(cx);
         let Some(scheduler) = state.scheduler().cloned() else {
-            self.status = Status::Failed(ExportCommandError::SchedulerUnavailable);
-            cx.notify();
+            self.report_failure(None, &ExportCommandError::SchedulerUnavailable, window, cx);
             return;
         };
         let inputs = state.batch_inputs();
@@ -169,7 +216,7 @@ impl ExportPanel {
         self.status = Status::Submitting;
         cx.notify();
         let job = runtime.spawn_blocking(move || process_all(&scheduler, &inputs));
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = job
                 .await
                 .map_err(|error| BatchError {
@@ -177,15 +224,42 @@ impl ExportPanel {
                     error: ExportCommandError::Submit(error.to_string()),
                 })
                 .and_then(|result| result);
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.status = match result {
                     Ok(outcome) => Status::Batch(outcome),
-                    Err(error) => Status::BatchFailed(error),
+                    Err(error) => {
+                        this.report_failure(error.source.as_deref(), &error.error, window, cx);
+                        Status::Idle
+                    }
                 };
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Tells the user what failed as an error toast; the panel shows no inline error.
+    fn report_failure(
+        &mut self,
+        source: Option<&Path>,
+        error: &ExportCommandError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let language: Language = self.settings.read(cx).language();
+        let title = match source {
+            Some(path) => tr_fmt(language, Text::ToastExportFailedTitle, &[&file_name(path)]),
+            None => tr(language, Text::ToastBatchFailedTitle).to_owned(),
+        };
+        notify_titled(
+            window,
+            cx,
+            ToastLevel::Error,
+            title,
+            tr(language, error_key(error)),
+        );
+        self.status = Status::Idle;
+        cx.notify();
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -197,16 +271,15 @@ impl ExportPanel {
         };
         let state = self.state.read(cx);
         let Some(source) = state.selected() else {
-            self.status = Status::Failed(ExportCommandError::NoSource);
-            cx.notify();
+            self.report_failure(None, &ExportCommandError::NoSource, window, cx);
             return;
         };
         let Some(scheduler) = state.scheduler().cloned() else {
-            self.status = Status::Failed(ExportCommandError::SchedulerUnavailable);
-            cx.notify();
+            self.report_failure(None, &ExportCommandError::SchedulerUnavailable, window, cx);
             return;
         };
         let (path, info) = (source.path().to_owned(), source.info().clone());
+        let path_for_toast = path.clone();
         let runtime = state.runtime().clone();
         let options = ExportOptions::new(
             self.cut,
@@ -214,153 +287,32 @@ impl ExportPanel {
             PathBuf::from(self.folder.read(cx).value().trim()),
             self.stem.read(cx).value().trim().to_owned(),
         );
+        let out_dir = options.out_dir().to_owned();
         self.status = Status::Submitting;
         cx.notify();
         let job = runtime
             .spawn_blocking(move || submit_export(&scheduler, &path, &info, &rows, &options));
-        cx.spawn(async move |this, cx| {
+        let name = file_name(&path_for_toast);
+        cx.spawn_in(window, async move |this, cx| {
             let result = job
                 .await
                 .map_err(|error| ExportCommandError::Submit(error.to_string()))
                 .and_then(|result| result);
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.status = match result {
-                    Ok(id) => Status::Queued(id),
-                    Err(error) => Status::Failed(error),
+                    Ok(id) => {
+                        this.verified_folder = Some(out_dir);
+                        this.folder_note = None;
+                        Status::Queued(id)
+                    }
+                    Err(error) => {
+                        this.report_failure(Some(Path::new(&name)), &error, window, cx);
+                        Status::Idle
+                    }
                 };
                 cx.notify();
             });
         })
         .detach();
-    }
-}
-
-impl Render for ExportPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = self.settings.read(cx).language();
-        let submitting = matches!(self.status, Status::Submitting);
-        let can_export = self.editor.read(cx).segments(cx).is_some() && !submitting;
-        let can_process_all = !submitting && {
-            let state = self.state.read(cx);
-            state.scheduler().is_some() && state.batch_ready()
-        };
-        let hint = match self.cut {
-            CutMode::Fast => Text::ExportCutFastHint,
-            CutMode::Precise => Text::ExportCutPreciseHint,
-        };
-        let field = |text: Text, input: &Entity<InputState>, id: &'static str| {
-            div()
-                .v_flex()
-                .gap_1()
-                .child(div().text_sm().child(tr(language, text)))
-                .child(Input::new(input).id(id))
-        };
-        div()
-            .id("export-panel")
-            .test_support()
-            .v_flex()
-            .gap_2()
-            .child(label("export-title", tr(language, Text::ExportTitle)).font_semibold())
-            .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .child(
-                        Radio::new("export-cut-fast")
-                            .label(tr(language, Text::ExportCutFast))
-                            .checked(self.cut == CutMode::Fast)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.cut = CutMode::Fast;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Radio::new("export-cut-precise")
-                            .label(tr(language, Text::ExportCutPrecise))
-                            .checked(self.cut == CutMode::Precise)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.cut = CutMode::Precise;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        text_node("export-cut-hint", tr(language, hint))
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .child(
-                        Radio::new("export-mode-separate")
-                            .label(tr(language, Text::ExportModeSeparate))
-                            .checked(self.mode == ExportMode::Separate)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.mode = ExportMode::Separate;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Radio::new("export-mode-merged")
-                            .label(tr(language, Text::ExportModeMerged))
-                            .checked(self.mode == ExportMode::Merged)
-                            .on_change(cx.listener(|this, _, _, cx| {
-                                this.mode = ExportMode::Merged;
-                                this.save_options(cx);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(field(
-                Text::ExportOutputFolder,
-                &self.folder,
-                "export-folder",
-            ))
-            .child(field(Text::ExportNameStem, &self.stem, "export-stem"))
-            .child(
-                Button::new("export-button")
-                    .primary()
-                    .label(tr(language, Text::ExportButton))
-                    .disabled(!can_export)
-                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-            )
-            .child(
-                Button::new("process-all-button")
-                    .label(tr(language, Text::ProcessAllButton))
-                    .disabled(!can_process_all)
-                    .on_click(cx.listener(|this, _, window, cx| this.process_all(window, cx))),
-            )
-            .child(match &self.status {
-                Status::Idle => div().into_any_element(),
-                Status::Submitting => {
-                    text_node("export-status", tr(language, Text::ExportSubmitting))
-                        .into_any_element()
-                }
-                Status::Queued(id) => text_node(
-                    "export-status",
-                    tr_fmt(language, Text::ExportQueued, &[&id.0.to_string()]),
-                )
-                .into_any_element(),
-                Status::Batch(outcome) => {
-                    text_node("batch-status", outcome_message(language, outcome)).into_any_element()
-                }
-                Status::BatchFailed(error) => text_node(
-                    SharedString::from("batch-error"),
-                    failure_message(language, error),
-                )
-                .text_color(cx.theme().danger)
-                .into_any_element(),
-                Status::Failed(error) => text_node(
-                    SharedString::from("export-error"),
-                    tr(language, error_key(error)),
-                )
-                .text_color(cx.theme().danger)
-                .into_any_element(),
-            })
     }
 }

@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
-        job::{Job, JobId, JobKind, JobState},
+        job::{FailureKind, Job, JobId, JobKind, JobState},
     },
     ports::{export_runner::ExportRunner, JobStore, StoreError, StoredJob},
 };
@@ -34,7 +34,13 @@ impl JobStore for Stored {
     fn list(&self) -> Result<Vec<StoredJob>, StoreError> {
         unreachable!()
     }
-    fn transition(&self, _: JobId, _: JobState, _: Option<&str>) -> Result<(), StoreError> {
+    fn transition_with_failure_kind(
+        &self,
+        _: JobId,
+        _: JobState,
+        _: Option<&str>,
+        _: Option<FailureKind>,
+    ) -> Result<(), StoreError> {
         unreachable!()
     }
     fn recover_interrupted(&self) -> Result<Vec<JobId>, StoreError> {
@@ -63,6 +69,54 @@ fn tools() -> FfmpegPaths {
         ffprobe: "ffprobe".into(),
     }
 }
+
+mod export_runner {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+    use vaio_media::export_runner::classify_io_error;
+
+    #[test]
+    fn permission_denied_io_error_is_no_permission() {
+        assert_eq!(
+            classify_io_error(&Error::from(ErrorKind::PermissionDenied)),
+            FailureKind::NoPermission
+        );
+    }
+
+    #[test]
+    fn disk_full_io_error_is_disk_full() {
+        assert_eq!(
+            classify_io_error(&Error::from(ErrorKind::StorageFull)),
+            FailureKind::DiskFull
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_source_is_source_missing() {
+        let fixture = Fixture::new();
+        let mut payload = fixture.payload(CutMode::Fast, ExportMode::Separate, "missing");
+        payload.source = fixture.dir.join("missing.mp4");
+        let (runner, job) = runner(payload.to_json().unwrap());
+        let failure = runner
+            .run(
+                &job,
+                &mut |_| panic!("missing source made progress"),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.kind(), FailureKind::SourceMissing);
+    }
+
+    #[test]
+    fn unrecognized_error_is_unknown() {
+        assert_eq!(
+            classify_io_error(&Error::from(ErrorKind::BrokenPipe)),
+            FailureKind::Unknown
+        );
+    }
+}
+
 struct Fixture {
     dir: PathBuf,
     source: PathBuf,
@@ -203,7 +257,7 @@ async fn bad_payload_is_a_readable_failure() {
             )
             .await
             .unwrap_err();
-        assert!(failure.0.contains("export job payload"), "{failure}");
+        assert!(failure.detail().contains("export job payload"), "{failure}");
     }
 }
 
@@ -307,5 +361,42 @@ async fn precise_export_fails_with_a_plain_reason_when_the_ffmpeg_has_no_h264_en
         .run(&job, &mut |_| {}, CancellationToken::new())
         .await
         .unwrap_err();
-    assert_eq!(failure.0, "this FFmpeg has no H.264 encoder");
+    assert_eq!(failure.detail(), "this FFmpeg has no H.264 encoder");
+}
+
+#[tokio::test]
+async fn queued_job_whose_folder_was_deleted_recreates_it_before_starting() {
+    let f = Fixture::new();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "recreated");
+    payload.out_dir = f.dir.join("deleted-later");
+    fs::create_dir(&payload.out_dir).unwrap();
+    let (runner, job) = runner(payload.to_json().unwrap());
+    fs::remove_dir(&payload.out_dir).unwrap();
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(outputs, vec![payload.out_dir.join("recreated.mp4")]);
+    assert!(outputs[0].exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn queued_job_whose_folder_became_read_only_fails_with_no_permission() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "locked");
+    payload.out_dir = f.dir.join("locked-later");
+    fs::create_dir(&payload.out_dir).unwrap();
+    let (runner, job) = runner(payload.to_json().unwrap());
+    fs::set_permissions(&payload.out_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = runner
+        .run(
+            &job,
+            &mut |_| panic!("a locked folder made progress"),
+            CancellationToken::new(),
+        )
+        .await;
+    fs::set_permissions(&payload.out_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.unwrap_err().kind(), FailureKind::NoPermission);
 }
