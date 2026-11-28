@@ -144,11 +144,17 @@ pub enum Text {
     UpdateAfterJobs,
     UpdateNowStop,
     UpdateWaitingForJobs,
+    SourceErrorNotFound,
+    SourceErrorNotAFile,
+    SourceErrorUnreadable,
+    SourceErrorNotVideo,
+    SourceErrorNoVideoStream,
+    SourceErrorProbeFailed,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 112] = [
+    pub const ALL: [Text; 118] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -261,6 +267,12 @@ impl Text {
         Text::UpdateAfterJobs,
         Text::UpdateNowStop,
         Text::UpdateWaitingForJobs,
+        Text::SourceErrorNotFound,
+        Text::SourceErrorNotAFile,
+        Text::SourceErrorUnreadable,
+        Text::SourceErrorNotVideo,
+        Text::SourceErrorNoVideoStream,
+        Text::SourceErrorProbeFailed,
     ];
 }
 
