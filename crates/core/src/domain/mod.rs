@@ -1,5 +1,6 @@
 //! Domain model: media timestamps and the job lifecycle.
 
+pub mod audio_report;
 pub mod export;
 pub mod job;
 pub mod media;

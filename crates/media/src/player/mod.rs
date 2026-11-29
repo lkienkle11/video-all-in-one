@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vaio_core::{
-    domain::{media::MediaInfo, time::TimeMs},
+    domain::{audio_report::AudioReport, media::MediaInfo, time::TimeMs},
     ports::player::{Frame, PlayerError, VideoPlayer},
 };
 
@@ -181,6 +181,19 @@ impl VideoPlayer for MpvPlayer {
         self.info.as_ref()?;
         let rendered = self.renderer.latest().ok()??;
         Frame::new(self.width, self.height, rendered.rgba, self.position())
+    }
+
+    fn audio_report(&self) -> Option<AudioReport> {
+        self.info.as_ref()?;
+        let text = |name: &str| self.mpv.get_property::<String>(name).ok();
+        Some(AudioReport {
+            codec: text("audio-codec-name"),
+            params: text("audio-params/samplerate")
+                .zip(text("audio-params/hr-channels"))
+                .map(|(rate, layout)| format!("{rate} Hz {layout}")),
+            output: text("current-ao"),
+            device: text("audio-device"),
+        })
     }
 }
 

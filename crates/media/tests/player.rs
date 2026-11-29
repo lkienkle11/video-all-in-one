@@ -179,3 +179,22 @@ fn dropping_the_player_stops_the_render_thread() {
         "render thread still owns its frame slot"
     );
 }
+
+#[test]
+fn audio_report_of_a_fixture_with_sound_names_a_decoder() {
+    let mut player = player();
+    player.load(fixture()).unwrap();
+    player.play();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let report = loop {
+        let report = player.audio_report().expect("mpv player reports audio");
+        if report.codec.is_some() || Instant::now() >= deadline {
+            break report;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    player.pause();
+    assert!(report.codec.is_some(), "{report:?}");
+    assert_eq!(report.output.as_deref(), Some("null"), "{report:?}");
+    assert!(report.params.is_some(), "{report:?}");
+}
