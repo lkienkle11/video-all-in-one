@@ -213,8 +213,10 @@ impl ExportRunner for FfmpegExportRunner {
         let payload = Self::payload(self.store.as_ref(), job.id())?;
         // The port is synchronous; the scheduler invokes cleanup on a blocking worker.
         let tools = self.tools.get();
-        let output = Command::new(&tools.ffprobe)
-            .args(ffprobe_args(&payload.source).map_err(failure)?)
+        let mut command = Command::new(&tools.ffprobe);
+        command.args(ffprobe_args(&payload.source).map_err(failure)?);
+        crate::process_runner::hide_console(&mut command);
+        let output = command
             .output()
             .map_err(|error| RunFailure::new(classify_io_error(&error), error.to_string()))?;
         if !output.status.success() || !output.stderr.is_empty() {

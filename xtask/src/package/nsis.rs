@@ -263,7 +263,7 @@ pub(super) fn installer_script(
     lines.push("Function .onInstFailed\n  StrCmp $UpdateBackup 1 0 faileddone\n  FileClose $R2\n  StrCpy $UpdateRestoreFailed 0\n  StrCpy $UpdateRestoreNote \"The previous app version was restored.\"\n  StrCmp $UpdateWriting 1 0 failedrestore".into());
     // Remove only the known new payload before restoring, including newly added files.
     lines.extend(payload_deletes);
-    lines.push(manifest_loop("restore", &backup_manifest, "  ${GetParent} \"$INSTDIR\\$R3\" $R8\n  CreateDirectory \"$R8\"\n  ClearErrors\n  CopyFiles /SILENT /FILESONLY \"$INSTDIR\\.previous\\$R3\" \"$R8\"\n  IfErrors 0 +2\n  StrCpy $UpdateFailure \"$UpdateFailure; restoring $R3 also failed\"\n  StrCpy $UpdateRestoreFailed 1"));
+    lines.push(manifest_loop("restore", &backup_manifest, "  ${GetParent} \"$INSTDIR\\$R3\" $R8\n  CreateDirectory \"$R8\"\n  ClearErrors\n  CopyFiles /SILENT /FILESONLY \"$INSTDIR\\.previous\\$R3\" \"$R8\"\n  IfErrors 0 +3\n  StrCpy $UpdateFailure \"$UpdateFailure; restoring $R3 also failed\"\n  StrCpy $UpdateRestoreFailed 1"));
     lines.push(format!("  restoredone:\n  ClearErrors\n  CopyFiles /SILENT /FILESONLY \"{backup_manifest}\" \"$INSTDIR\"\n  IfErrors 0 +3\n  StrCpy $UpdateFailure \"$UpdateFailure; restoring the install manifest also failed\"\n  StrCpy $UpdateRestoreFailed 1\n  StrCmp $UpdateRestoreFailed 1 reporterror"));
     // A restore with no error leaves the backup redundant, and a leftover backup would block every retry.
     lines.push(manifest_loop("cleanup", &backup_manifest, cleanup_body));

@@ -42,7 +42,7 @@ impl std::error::Error for AnalyzeError {
 }
 
 /// Checks that the path is an existing, readable file.
-fn check_source(path: &Path) -> Result<(), SourceError> {
+pub fn check_source(path: &Path) -> Result<(), SourceError> {
     let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => SourceError::NotFound,
         _ => SourceError::Unreadable,
