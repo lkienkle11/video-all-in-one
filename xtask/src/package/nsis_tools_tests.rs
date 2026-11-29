@@ -150,3 +150,22 @@ fn a_restore_without_error_skips_both_failure_lines() {
         "no error must skip both failure lines, but lands on {landing:?}"
     );
 }
+
+#[test]
+fn the_development_installer_compresses_fast_and_the_production_one_small() {
+    let script = |channel| {
+        installer_script(
+            channel,
+            "1.2.3",
+            Path::new("installer.exe"),
+            Path::new("stage"),
+            &["video-all-in-one.exe".into()],
+            Path::new("icon.ico"),
+        )
+        .unwrap()
+    };
+    assert!(script(Channel::Production).contains("SetCompressor /SOLID lzma"));
+    let development = script(Channel::Development);
+    assert!(development.contains("SetCompressor zlib"), "{development}");
+    assert!(!development.contains("lzma"), "{development}");
+}
