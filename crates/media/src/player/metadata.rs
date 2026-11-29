@@ -30,8 +30,8 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
                     codec: mpv
                         .get_property(&format!("{prefix}/codec"))
                         .map_err(backend)?,
-                    width: dimension(mpv, &format!("{prefix}/demux-w"))?,
-                    height: dimension(mpv, &format!("{prefix}/demux-h"))?,
+                    width: picture_size(mpv, &format!("{prefix}/demux-w"), "video-params/w")?,
+                    height: picture_size(mpv, &format!("{prefix}/demux-h"), "video-params/h")?,
                 });
             }
             "audio" => info.audio.push(AudioStream {
@@ -48,4 +48,10 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
 
 fn dimension(mpv: &Mpv, name: &str) -> Result<u32, PlayerError> {
     u32::try_from(mpv.get_property::<i64>(name).map_err(backend)?).map_err(backend)
+}
+
+/// The picture size from the demuxer, or from the decoded picture when the demuxer gives none
+/// (MPEG-4 part 2 in MP4 does not). The first frame has been decoded when this runs.
+fn picture_size(mpv: &Mpv, from_demuxer: &str, from_decoder: &str) -> Result<u32, PlayerError> {
+    dimension(mpv, from_demuxer).or_else(|_| dimension(mpv, from_decoder))
 }

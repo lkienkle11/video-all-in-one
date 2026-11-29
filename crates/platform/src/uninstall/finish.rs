@@ -197,13 +197,13 @@ mod tests {
 
     #[test]
     fn parse_reads_the_pid_and_the_data_folder_or_a_dash() {
-        let with = parse(&os(&["--finish-uninstall", "4321", "/d/app.videoallinone"]))
+        // An absolute path on every system: the parser refuses a relative one.
+        let folder = std::env::temp_dir().join("app.videoallinone");
+        let argument = folder.to_string_lossy().into_owned();
+        let with = parse(&os(&["--finish-uninstall", "4321", &argument]))
             .unwrap()
             .unwrap();
-        assert_eq!(
-            (with.pid, with.data),
-            (4321, Some(PathBuf::from("/d/app.videoallinone")))
-        );
+        assert_eq!((with.pid, with.data), (4321, Some(folder)));
         let without = parse(&os(&["--finish-uninstall", "4321", "-"]))
             .unwrap()
             .unwrap();

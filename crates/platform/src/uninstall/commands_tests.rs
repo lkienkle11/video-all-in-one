@@ -1,11 +1,12 @@
+#[cfg(unix)]
 use super::checked_data_dir;
 use super::commands::*;
 use crate::channel::Channel;
+#[cfg(unix)]
 use crate::paths::data_dir;
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::{ffi::OsString, path::Path};
 
 fn args(spec: &CommandSpec) -> Vec<String> {
     spec.args

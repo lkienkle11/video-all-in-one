@@ -198,3 +198,23 @@ fn audio_report_of_a_fixture_with_sound_names_a_decoder() {
     assert_eq!(report.output.as_deref(), Some("null"), "{report:?}");
     assert!(report.params.is_some(), "{report:?}");
 }
+
+/// A clip whose demuxer does not report the picture size (MPEG-4 part 2 in MP4 is one).
+#[test]
+fn a_video_whose_demuxer_gives_no_picture_size_still_loads_with_the_decoded_size() {
+    let path = std::env::temp_dir().join(format!("vaio-mpeg4-{}.mp4", std::process::id()));
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=320x240:rate=25")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+        .args(["-t", "2", "-c:v", "mpeg4", "-c:a", "aac"])
+        .arg(&path)
+        .output()
+        .expect("generate fixture with ffmpeg");
+    assert!(output.status.success());
+    let mut player = player();
+    let info = player.load(&path).unwrap();
+    let video = info.video.unwrap();
+    assert_eq!((video.width, video.height), (320, 240));
+    std::fs::remove_file(&path).ok();
+}
