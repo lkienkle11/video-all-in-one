@@ -2,7 +2,10 @@
 
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode};
 use std::{path::PathBuf, sync::Arc, time::Instant};
-use tokio::{runtime::Runtime, sync::mpsc};
+use tokio::{
+    runtime::{Handle, Runtime},
+    sync::mpsc,
+};
 use vaio_core::i18n::{tr, Language, Text};
 use vaio_core::{
     domain::tool::Tool,
@@ -50,14 +53,6 @@ fn main() {
             return;
         }
     };
-    let state = match initialize(&runtime, channel) {
-        Ok(state) => state,
-        Err(failure) => {
-            eprintln!("Failed to open application data: {}", failure.message());
-            startup_error::show(failure, channel);
-            return;
-        }
-    };
     let app = gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .with_quit_mode(QuitMode::Explicit);
@@ -66,48 +61,81 @@ fn main() {
             open_main_window(cx);
         }
     });
+    let handle = runtime.handle().clone();
     app.run(move |cx| {
         gpui_kit::init(cx);
-        let state = cx.new(|_| state);
-        cx.set_global(MainWindow {
-            channel,
-            state: state.clone(),
-        });
-        let store = AppView::settings_store(channel);
-        register_quit_action(
-            state,
-            open_main_window,
-            move || store.read().language.unwrap_or(Language::English),
-            |cx| cx.quit(),
-            cx,
-        );
-        if closing_last_window_quits() {
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.dispatch_action(&Quit);
-                }
-            })
-            .detach();
-        }
-        // The splash covers the start-up of this process only; it stays at least a second and
-        // closes when the main window is open. A reopen from the Dock never shows it.
-        let splash = splash::open_splash(
+        // The splash opens first and the app data is opened behind it, so the customer sees the
+        // start-up from the first moment this process can draw. A reopen from the Dock never
+        // shows it.
+        splash::begin_startup(
             cx,
             channel,
             AppView::settings_store(channel).read().language,
+            move || initialize(&handle, channel),
+            move |cx, result, splash, shown| match result {
+                Ok(state) => finish_start(cx, state, channel, splash, shown),
+                Err(failure) => {
+                    eprintln!("Failed to open application data: {}", failure.message());
+                    let opened = startup_error::open_in(cx, failure, channel);
+                    if let Some(splash) = splash {
+                        let _ = splash.update(cx, |_, window, _| window.remove_window());
+                    }
+                    if opened {
+                        cx.on_window_closed(|cx, _| {
+                            if cx.windows().is_empty() {
+                                cx.quit();
+                            }
+                        })
+                        .detach();
+                    } else {
+                        cx.quit();
+                    }
+                }
+            },
         );
-        let shown = Instant::now();
-        if open_main_window(cx).is_none() {
-            if let Some(splash) = splash {
-                let _ = splash.update(cx, |_, window, _| window.remove_window());
-            }
-            cx.quit();
-        } else if let Some(splash) = splash {
-            splash::close_after_minimum(cx, splash, shown.elapsed());
-        }
     });
     // Keep the runtime alive until GPUI has released the workspace and its workers.
     drop(runtime);
+}
+
+/// The app data is open: register the global state and the quit behavior, open the main window
+/// and let the splash go once it has been visible long enough.
+fn finish_start(
+    cx: &mut App,
+    state: AppState,
+    channel: Channel,
+    splash: Option<AnyWindowHandle>,
+    shown: Instant,
+) {
+    let state = cx.new(|_| state);
+    cx.set_global(MainWindow {
+        channel,
+        state: state.clone(),
+    });
+    let store = AppView::settings_store(channel);
+    register_quit_action(
+        state,
+        open_main_window,
+        move || store.read().language.unwrap_or(Language::English),
+        |cx| cx.quit(),
+        cx,
+    );
+    if closing_last_window_quits() {
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.dispatch_action(&Quit);
+            }
+        })
+        .detach();
+    }
+    if open_main_window(cx).is_none() {
+        if let Some(splash) = splash {
+            let _ = splash.update(cx, |_, window, _| window.remove_window());
+        }
+        cx.quit();
+    } else if let Some(splash) = splash {
+        splash::close_after_minimum(cx, splash, shown.elapsed());
+    }
 }
 
 struct MainWindow {
@@ -162,7 +190,7 @@ fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
     }
 }
 
-fn initialize(runtime: &Runtime, channel: Channel) -> Result<AppState, StartupFailure> {
+fn initialize(runtime: &Handle, channel: Channel) -> Result<AppState, StartupFailure> {
     let base = vaio_desktop::app::data_base()
         .ok_or_else(|| StartupFailure::other(None, "no absolute application data directory"))?;
     let directory = data_dir(channel, &base);
@@ -216,7 +244,7 @@ fn initialize(runtime: &Runtime, channel: Channel) -> Result<AppState, StartupFa
             .await
             .map_err(|error| StartupFailure::other(None, error.to_string()))?
             .map_err(|error| StartupFailure::other(Some(list_folder), error.to_string()))?;
-        let mut state = AppState::new(runtime.handle().clone(), None, receiver)
+        let mut state = AppState::new(runtime.clone(), None, receiver)
             .with_scheduler(scheduler)
             .with_job_store(store)
             .with_tool_search(tools, ToolSearch::from_env());

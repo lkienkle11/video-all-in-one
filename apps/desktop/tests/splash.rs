@@ -1,8 +1,9 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{px, size, AppContext, Bounds, TestAppContext, WindowKind};
 use std::time::Duration;
+use std::{cell::RefCell, rc::Rc, sync::mpsc};
 use vaio_core::i18n::Language;
-use vaio_desktop::splash::{close_after_minimum, open_splash, splash_options};
+use vaio_desktop::splash::{begin_startup, close_after_minimum, open_splash, splash_options};
 use vaio_platform::channel::Channel;
 
 #[test]
@@ -95,4 +96,43 @@ fn a_slow_start_closes_the_splash_at_once(cx: &mut TestAppContext) {
     cx.update(|cx| close_after_minimum(cx, handle, Duration::from_secs(3)));
     cx.run_until_parked();
     assert!(cx.update(|cx| !cx.windows().contains(&handle)));
+}
+
+#[gpui_kit::test]
+fn the_splash_is_open_before_the_start_up_work_has_finished(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (release, wait) = mpsc::channel::<()>();
+    let done: Rc<RefCell<Vec<(u32, bool)>>> = Rc::default();
+    let seen = done.clone();
+    cx.update(|cx| {
+        begin_startup(
+            cx,
+            Channel::Production,
+            Some(Language::English),
+            move || {
+                // The work stays unfinished until the test lets it go.
+                wait.recv().unwrap();
+                7_u32
+            },
+            move |cx, value, splash, _shown| {
+                seen.borrow_mut().push((value, splash.is_some()));
+                if let Some(splash) = splash {
+                    let _ = splash.update(cx, |_, window, _| window.remove_window());
+                }
+            },
+        )
+    });
+    // The work has not finished, yet the splash is already on screen and nothing was started.
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    assert!(done.borrow().is_empty());
+    release.send(()).unwrap();
+    cx.executor().allow_parking();
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if !done.borrow().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(*done.borrow(), [(7, true)]);
 }

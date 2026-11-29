@@ -1,6 +1,7 @@
 //! The small window shown while the app starts.
 //!
-//! It runs inside the app, so it can only cover the time after the program has started. It stays
+//! It runs inside the app, so it can only cover the time after the program has started (the
+//! app data is opened while it is on screen; see `begin_startup`). It stays
 //! visible for at least `SPLASH_MIN_VISIBLE` so that it never looks like a flash (owner decision,
 //! 2026-11-29); when start-up takes longer, it closes as soon as the main window is open.
 
@@ -12,7 +13,10 @@ use gpui_kit::{
     px, size, AnyWindowHandle, App, Bounds, Context, Image, ImageFormat, IntoElement, Render,
     Window, WindowBounds, WindowKind, WindowOptions,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use vaio_core::i18n::{tr, tr_fmt, Language, Text};
 use vaio_platform::channel::Channel;
 
@@ -62,6 +66,35 @@ pub fn open_splash(
             None
         }
     }
+}
+
+/// Start-up in the right order: the splash opens first, `work` (opening the app data) runs on its
+/// own thread so the splash can paint, and `ready` runs on the interface thread when `work` is
+/// done. `ready` receives the splash and the moment it was shown, to pass to
+/// `close_after_minimum` once the main window is open.
+pub fn begin_startup<T: Send + 'static>(
+    cx: &mut App,
+    channel: Channel,
+    language: Option<Language>,
+    work: impl FnOnce() -> T + Send + 'static,
+    ready: impl FnOnce(&mut App, T, Option<AnyWindowHandle>, Instant) + 'static,
+) {
+    let splash = open_splash(cx, channel, language);
+    let shown = Instant::now();
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    cx.spawn(async move |cx| match receiver.await {
+        Ok(value) => {
+            cx.update(|cx| ready(cx, value, splash, shown));
+        }
+        Err(_) => {
+            eprintln!("The start-up work stopped without a result");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
 }
 
 /// Closes `splash` once it has been visible for the minimum time; `visible_for` is how long it
