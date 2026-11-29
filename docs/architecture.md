@@ -48,7 +48,7 @@ crates/media/src/ffmpeg | Derives planned durations and owns exclusive output pu
 crates/media/src/player | Implements the VideoPlayer port with libmpv: a software render bridge, its render thread, stream metadata and the player type.
 crates/media/src/process_runner | Owns native process-tree cleanup and bounded, secret-redacted subprocess output decoding.
 crates/platform | Provides operating system integration and external tool resolution.
-crates/platform/src/uninstall | TODO
+crates/platform/src/uninstall | Guards the folder an uninstall may delete as the app's data, and finishes an uninstall after the app has exited.
 crates/platform/src/update | Fetches updates over HTTPS, stages and verifies artifacts, and installs or reveals them with per-OS commands and macOS bundle rollback.
 crates/platform/src/update/steps | Holds the tested install building blocks: private verified file copies, the root-side Linux package step, macOS bundle path rules and update crash recovery.
 crates/storage | Implements persistent storage for application data.
