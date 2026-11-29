@@ -226,11 +226,17 @@ fn batch_skips_a_missing_source_and_reports_it() {
     let outcome = process_all(&f.scheduler, &inputs).unwrap();
 
     assert_eq!(outcome.jobs.len(), 1);
-    assert_eq!(outcome.skipped, 1);
+    // A video that is gone is not "without segments": it is named on its own.
+    assert_eq!(outcome.skipped, 0);
+    assert_eq!(outcome.unavailable, [f.dir.join("missing.mp4")]);
     assert_eq!(f.store.list().unwrap().len(), 1);
     let message = outcome_message(Language::English, &outcome);
     assert!(message.contains(&tr_fmt(Language::English, Text::ProcessAllQueued, &["1"])));
-    assert!(message.contains(&tr_fmt(Language::English, Text::ProcessAllSkipped, &["1"])));
+    assert!(
+        message.contains("missing.mp4"),
+        "the missing video is not named: {message}"
+    );
+    assert!(!message.contains("without segments"), "{message}");
 }
 
 #[cfg(unix)]

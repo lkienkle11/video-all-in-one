@@ -299,3 +299,37 @@ fn update_states(cx: &mut TestAppContext, language: Language) {
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn copy_diagnostics_button_puts_the_text_on_the_clipboard_and_shows_a_toast(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (handle, _dir) = open(cx, Channel::Production);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-copy-diagnostics").label(),
+            Some("Copy information for support")
+        );
+        window.click("settings-copy-diagnostics", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(copied.contains(env!("CARGO_PKG_VERSION")), "{copied}");
+        assert!(copied.contains("no video loaded"), "{copied}");
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toast-message").label(),
+            Some("Copied. Paste it into your message to us.")
+        );
+    })
+    .unwrap();
+}

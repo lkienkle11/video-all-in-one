@@ -18,13 +18,13 @@ fn every_failure_kind_has_plain_text_in_both_languages() {
         ),
         (
             Some(FailureKind::SourceMissing),
-            "The source video could not be found.",
-            "Không tìm thấy video nguồn.",
+            "The original video could not be found.",
+            "Không tìm thấy video gốc.",
         ),
         (
             Some(FailureKind::FolderMissing),
-            "The output folder could not be found.",
-            "Không tìm thấy thư mục xuất.",
+            "The save folder could not be found.",
+            "Không tìm thấy thư mục lưu.",
         ),
         (
             Some(FailureKind::Unknown),
@@ -59,7 +59,7 @@ fn every_new_text_exists_in_both_languages() {
     for (text, english, vietnamese) in [
         (
             Text::UpdateJobsRunning,
-            "{0} exports are still running. Updating now stops them.",
+            "{0} exports are still going. Updating now stops them.",
             "Đang có {0} lần xuất chưa xong. Cập nhật ngay sẽ dừng chúng.",
         ),
         (
@@ -84,7 +84,7 @@ fn every_new_text_exists_in_both_languages() {
     }
     assert_eq!(
         tr_fmt(Language::English, Text::UpdateJobsRunning, &["3"]),
-        "3 exports are still running. Updating now stops them."
+        "3 exports are still going. Updating now stops them."
     );
     assert_eq!(
         tr_fmt(Language::Vietnamese, Text::UpdateJobsRunning, &["3"]),
@@ -191,7 +191,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::QuitAnyway);
+    let highest = index(Text::ProcessAllUnavailable);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,
@@ -263,4 +263,90 @@ fn every_startup_text_exists_in_both_languages() {
             "{text:?} has no Vietnamese text"
         );
     }
+}
+
+// Programmer terms that must not reach a customer. The owner approved this list together with
+// the wording table (docs/superpowers/specs/2026-11-29-copy-review-table.md, section C).
+/// English terms, matched as whole words, ignoring case.
+const BANNED_TERMS_EN: &[&str] = &[
+    "inspector",
+    "container",
+    "keyframe",
+    "codec",
+    "re-encode",
+    "re-encodes",
+    "re-encoding",
+    "absolute path",
+    "control character",
+    "queue",
+    "queued",
+    "job",
+    "jobs",
+    "source",
+    "sources",
+    "output folder",
+    "seek",
+];
+
+/// Vietnamese terms, matched anywhere in the text, ignoring case.
+const BANNED_TERMS_VI: &[&str] = &[
+    "đường dẫn tuyệt đối",
+    "khung hình chính",
+    "mã hóa",
+    "ký tự điều khiển",
+    "hàng đợi",
+    "tác vụ",
+    "thư mục xuất",
+    "thư mục đầu ra",
+    "container",
+    "codec",
+    "inspector",
+    "keyframe",
+];
+
+fn contains_word(text: &str, term: &str) -> bool {
+    let (text, term) = (text.to_lowercase(), term.to_lowercase());
+    text.match_indices(&term).any(|(start, found)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + found.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
+fn banned_uses(language: Language, terms: &[&str], whole_words: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    for text in Text::ALL {
+        let line = tr(language, text);
+        for term in terms {
+            let hit = if whole_words {
+                contains_word(line, term)
+            } else {
+                line.to_lowercase().contains(&term.to_lowercase())
+            };
+            if hit {
+                found.push(format!("{text:?} uses “{term}”: {line}"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn no_english_text_contains_a_banned_term() {
+    let found = banned_uses(Language::English, BANNED_TERMS_EN, true);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn no_vietnamese_text_contains_a_banned_term() {
+    let found = banned_uses(Language::Vietnamese, BANNED_TERMS_VI, false);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn the_banned_term_matcher_respects_word_boundaries() {
+    assert!(contains_word("Open the job queue", "queue"));
+    assert!(contains_word("Re-encodes the video", "re-encodes"));
+    assert!(!contains_word("Sourced locally", "source"));
+    assert!(!contains_word("Unqueued", "queue"));
 }

@@ -3,7 +3,7 @@ use crate::{
     state::AppState,
     ui::{
         language_modal::LanguageModal, missing_tools::ensure_tools, settings::SettingsView,
-        update_error::show_update_error, workspace::WorkspaceView,
+        uninstall, update_error::show_update_error, workspace::WorkspaceView,
     },
     update_wiring::{UpdateController, UpdateSetup},
 };
@@ -14,6 +14,8 @@ use vaio_platform::{channel::Channel, paths::data_dir, settings_store::SettingsS
 
 pub struct AppView {
     workspace: Entity<WorkspaceView>,
+    settings: Entity<SettingsView>,
+    channel: Channel,
 }
 
 impl AppView {
@@ -103,8 +105,31 @@ impl AppView {
                 LanguageModal::open(settings, window, cx)
             });
         }
-        let workspace = cx.new(|cx| WorkspaceView::new(state, settings, window, cx));
-        Self { workspace }
+        let workspace = cx.new(|cx| WorkspaceView::new(state, settings.clone(), window, cx));
+        Self {
+            workspace,
+            settings,
+            channel,
+        }
+    }
+
+    /// Shows the Uninstall button in Settings. Only the real application calls this; the
+    /// windows of tests never offer an uninstall.
+    pub fn enable_uninstall(&mut self, state: Entity<AppState>, cx: &mut Context<Self>) {
+        let channel = self.channel;
+        let handler = Rc::new(move |language, window: &mut Window, cx: &mut App| {
+            let running = state.read(cx).running_job_count();
+            uninstall::open(
+                window,
+                cx,
+                language,
+                running,
+                uninstall::real_runner(channel),
+                |cx| cx.quit(),
+            );
+        });
+        self.settings
+            .update(cx, |settings, cx| settings.set_uninstall(handler, cx));
     }
 
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {

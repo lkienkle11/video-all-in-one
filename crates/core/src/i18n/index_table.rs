@@ -147,5 +147,17 @@ pub(super) fn index(t: Text) -> usize {
         Text::QuitMultipleExports => 140,
         Text::QuitKeepExporting => 141,
         Text::QuitAnyway => 142,
+        Text::SettingsCopyDiagnostics => 143,
+        Text::SettingsDiagnosticsCopied => 144,
+        Text::UninstallTitle => 145,
+        Text::UninstallButton => 146,
+        Text::UninstallConfirm => 147,
+        Text::UninstallCancel => 148,
+        Text::UninstallConfirmBody => 149,
+        Text::UninstallDeleteData => 150,
+        Text::UninstallRunningJobs => 151,
+        Text::UninstallFailed => 152,
+        Text::SplashStarting => 153,
+        Text::ProcessAllUnavailable => 154,
     }
 }

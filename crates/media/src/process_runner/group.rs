@@ -1,5 +1,11 @@
 //! Native process-tree ownership. All runner FFI stays in this module.
 
+/// Windows process creation flag: start a console program without a console window. The app is
+/// a GUI program, so without it every FFmpeg or FFprobe run would open a black window, and closing
+/// that window would kill the export.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[cfg(unix)]
 pub(super) struct Group {
     pid: Option<libc::pid_t>,
@@ -65,8 +71,9 @@ pub(super) struct Group {
 
 #[cfg(windows)]
 impl Group {
-    pub(super) fn prepare(_: &mut tokio::process::Command) -> std::io::Result<Self> {
+    pub(super) fn prepare(command: &mut tokio::process::Command) -> std::io::Result<Self> {
         use windows_sys::Win32::System::JobObjects::*;
+        command.creation_flags(CREATE_NO_WINDOW);
         // SAFETY: null security attributes/name request a private unnamed job.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
@@ -143,5 +150,35 @@ pub fn is_dead(pid: i32) -> bool {
     unsafe {
         libc::kill(pid, 0) == -1
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_console_flag_is_the_windows_create_no_window_value() {
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+    }
+
+    /// The Windows build cannot be run here, so the places that start FFmpeg and FFprobe are
+    /// checked by reading them: each must hide the console of its child.
+    #[test]
+    fn every_place_that_starts_a_media_program_hides_its_console() {
+        let group = include_str!("group.rs");
+        let windows_prepare = group
+            .split("impl Group {")
+            .nth(2)
+            .expect("the Windows Group impl");
+        assert!(
+            windows_prepare.contains("creation_flags(CREATE_NO_WINDOW)"),
+            "the async runner must pass CREATE_NO_WINDOW"
+        );
+        let export_runner = include_str!("../export_runner.rs");
+        assert!(
+            export_runner.contains("hide_console(&mut command)"),
+            "the cleanup probe must hide its console"
+        );
     }
 }

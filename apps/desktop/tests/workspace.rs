@@ -292,6 +292,29 @@ async fn adding_a_non_media_file_shows_a_localized_error_toast(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+async fn adding_a_video_that_is_gone_says_it_was_not_found(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open(cx, Language::English);
+    let path = directory("gone").join("missing.mp4");
+    let _ = std::fs::remove_file(&path);
+    assert!(cx
+        .update_window(handle, |_, window, cx| view
+            .update(cx, |view, cx| view.add_source_path(path, window, cx)))
+        .unwrap()
+        .await
+        .is_err());
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toast-message").label(),
+            Some("The file was not found. It may have been moved or deleted.")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
     let (handle, _, tx) = open(cx, Language::English);
     for event in [
@@ -326,7 +349,7 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         let row = window.find("job-7");
         let label = row.label().unwrap();
         assert!(
-            label.contains("Queued") && label.contains("0%") && !label.contains("disk full"),
+            label.contains("Waiting") && label.contains("0%") && !label.contains("disk full"),
             "{label}"
         );
         assert!(window.try_find("job-7-copy-details").is_none());
@@ -437,14 +460,14 @@ fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         for (id, text) in [
-            ("sources-title", "Nguồn"),
+            ("sources-title", "Video của bạn"),
             ("preview-title", "Xem trước"),
-            ("inspector-title", "Thông tin"),
+            ("inspector-title", "Chi tiết"),
             ("timeline-title", "Dòng thời gian"),
             ("preview-empty", "Thêm tệp để xem trước"),
-            ("queue-title", "Hàng đợi"),
-            ("sources-empty", "Chưa có tệp"),
-            ("inspector-empty", "Chọn một tệp để xem thông tin"),
+            ("queue-title", "Danh sách xuất"),
+            ("sources-empty", "Chưa có video"),
+            ("inspector-empty", "Chọn một video để xem chi tiết"),
             ("timeline-empty", "Chưa có đoạn video"),
         ] {
             assert_eq!(window.find(id).label(), Some(text), "{id}");
@@ -970,4 +993,24 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+#[test]
+fn only_running_jobs_are_stopped_when_the_app_quits() {
+    use vaio_core::{domain::job::JobId, ports::events::JobEvent};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = vaio_desktop::state::AppState::new(runtime.handle().clone(), None, receiver);
+    for (id, job) in [
+        (1, JobState::Running),
+        (2, JobState::Queued),
+        (3, JobState::Succeeded),
+        (4, JobState::Failed),
+        (5, JobState::Running),
+    ] {
+        state.apply_event(JobEvent::StateChanged(JobId(id), job));
+    }
+    // Queued exports stay queued so they start again next time; running ones must be stopped,
+    // because the process exit does not run the code that kills FFmpeg.
+    assert_eq!(state.running_job_ids(), [JobId(1), JobId(5)]);
 }

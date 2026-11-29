@@ -56,3 +56,12 @@ fn info_plist_names_the_production_app_and_its_minimum_system() {
 fn info_plist_escapes_text_it_embeds() {
     assert!(info_plist(Channel::Production, "1.0.0<&>", "13.0").contains("1.0.0&lt;&amp;&gt;"));
 }
+
+#[test]
+fn info_plist_explains_why_the_app_talks_to_finder_for_the_uninstall() {
+    let plist = info_plist(Channel::Production, "0.1.0", "13.0");
+    assert!(
+        plist.contains("<key>NSAppleEventsUsageDescription</key>"),
+        "missing in\n{plist}"
+    );
+}

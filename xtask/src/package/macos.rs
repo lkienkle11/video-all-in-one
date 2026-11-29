@@ -35,6 +35,13 @@ pub(super) fn info_plist(channel: Channel, version: &str, minimum_system: &str) 
         ("CFBundleVersion", version),
         ("LSMinimumSystemVersion", xml_escape(minimum_system)),
         ("NSPrincipalClass", "NSApplication".to_string()),
+        // Uninstalling asks Finder to move the app to the Trash; without this text macOS can
+        // refuse the request without showing a prompt.
+        (
+            "NSAppleEventsUsageDescription",
+            "Video All-in-One asks Finder to move itself to the Trash when you uninstall it."
+                .to_string(),
+        ),
     ];
     let mut text = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n",

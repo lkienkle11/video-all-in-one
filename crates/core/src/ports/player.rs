@@ -1,6 +1,7 @@
 //! The port the preview area needs from a video player. Adapters (libmpv in the media crate)
 //! implement it; the core only sees decoded frames and times.
 
+use crate::domain::audio_report::AudioReport;
 use crate::domain::media::MediaInfo;
 use crate::domain::time::TimeMs;
 use std::path::Path;
@@ -66,4 +67,8 @@ pub trait VideoPlayer {
     fn position(&self) -> TimeMs;
     /// The latest decoded picture, or `None` before a file is loaded or before the first frame.
     fn current_frame(&self) -> Option<Frame>;
+    /// What the player knows about the sound of the loaded file, or `None` when it cannot tell.
+    fn audio_report(&self) -> Option<AudioReport> {
+        None
+    }
 }

@@ -71,6 +71,8 @@ pub(super) fn desktop_entry(channel: Channel) -> String {
         format!("Exec=/usr/bin/{binary_name}"),
         "Terminal=false".to_string(),
         format!("Icon={binary_name}"),
+        // The window's app id; the desktop shell matches the window to this entry (dock icon).
+        format!("StartupWMClass={}", channel.identifier()),
         "Categories=AudioVideo;Video;".to_string(),
     ]
     .join("\n")

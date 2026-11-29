@@ -317,6 +317,7 @@ fn dev_package_uses_the_dev_identifier_name_and_icon() {
         "Name=Video All-in-One (Dev)",
         "Exec=/usr/bin/video-all-in-one-dev",
         "Icon=video-all-in-one-dev",
+        "StartupWMClass=app.videoallinone.dev",
     ] {
         assert!(entry.lines().any(|l| l == line), "missing {line}\n{entry}");
     }

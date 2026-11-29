@@ -3,6 +3,42 @@
 All notable changes to Video All-in-One are written here, newest first. Every version has an
 English part and a Vietnamese part; the update dialog and the GitHub Release show them.
 
+## 0.4.0
+
+### English
+
+This version makes the app's wording plain, adds a way to uninstall from Settings, opens a start-up window at once, and fixes problems found in review of 0.2.0 and 0.3.0.
+
+- Texts use everyday words: "Your videos", "Details", "Exports", "Save folder" instead of programmer terms such as queue, job, container or keyframe.
+- The app opens a start-up window straight away and keeps it for at least one second, so there is no empty wait while the app prepares its data. If start-up fails, the error window opens inside the running app.
+- Settings can uninstall the app, optionally with its data. A helper finishes the removal after the app has quit, and it refuses any folder that is not the app's own data folder. If it fails, it leaves a file named video-all-in-one-uninstall.log in the temporary folder with the reason.
+- The preview reports its audio decoder and output, and "Copy support information" includes the audio state, to help find silent playback.
+- Windows: media programs no longer flash a console window. The update rollback no longer reports a failure when the old files were restored correctly, so later updates are not blocked.
+- Installing an update from Settings now waits for running exports instead of stopping them.
+- Ubuntu: the app icon is matched to the window in the dock.
+- Adding a video that has been deleted says it was not found, instead of saying it may be damaged. "Process all" names the videos it skipped because they cannot be found or read.
+- The export toast counts only this session: one new failure names its video and reason even when old failures are in the history.
+- macOS: quitting with Cmd+Q asks the running exports to stop first.
+
+Known limits: on macOS, quitting from the Dock menu or logging out does not ask about running exports. Sound, uninstall and the start-up window have not been run on every system by the developer; they are in the tester checklist.
+
+### Tiếng Việt
+
+Bản này đổi câu chữ trong ứng dụng sang lời nói thường ngày, thêm việc gỡ ứng dụng từ Cài đặt, mở cửa sổ khởi động ngay, và sửa các lỗi tìm thấy khi rà lại bản 0.2.0 và 0.3.0.
+
+- Văn bản dùng từ quen thuộc: "Video của bạn", "Chi tiết", "Danh sách xuất", "Thư mục lưu" thay cho các từ lập trình như hàng đợi, tác vụ, container hay khung hình chính.
+- Ứng dụng mở cửa sổ khởi động ngay và giữ ít nhất một giây, nên không còn khoảng chờ trống khi ứng dụng chuẩn bị dữ liệu. Nếu khởi động lỗi, cửa sổ báo lỗi mở ngay trong ứng dụng đang chạy.
+- Cài đặt có thể gỡ ứng dụng, có thể kèm dữ liệu. Một tiến trình phụ hoàn tất việc xóa sau khi ứng dụng đã thoát, và từ chối mọi thư mục không phải thư mục dữ liệu của ứng dụng. Nếu lỗi, nó để lại tệp video-all-in-one-uninstall.log trong thư mục tạm kèm lý do.
+- Phần xem trước báo bộ giải mã và đầu ra âm thanh, và "Sao chép thông tin hỗ trợ" gồm cả trạng thái âm thanh, để dễ tìm lỗi phát không có tiếng.
+- Windows: các chương trình xử lý media không còn nháy cửa sổ console. Việc hoàn tác khi cập nhật không còn báo lỗi sai khi tệp cũ đã được khôi phục đúng, nên các lần cập nhật sau không bị chặn.
+- Cài bản cập nhật từ Cài đặt nay chờ các lần xuất đang chạy thay vì dừng chúng.
+- Ubuntu: biểu tượng ứng dụng khớp với cửa sổ trên dock.
+- Thêm một video đã bị xóa báo là không tìm thấy, thay vì báo có thể bị hỏng. "Xử lý tất cả" nêu tên các video bị bỏ qua vì không tìm thấy hoặc không đọc được.
+- Thông báo xuất chỉ đếm trong phiên này: một lỗi mới nêu tên video và lý do, kể cả khi lịch sử có các lỗi cũ.
+- macOS: thoát bằng Cmd+Q sẽ yêu cầu các lần xuất đang chạy dừng trước.
+
+Hạn chế đã biết: trên macOS, thoát từ menu Dock hoặc khi đăng xuất không hỏi về các lần xuất đang chạy. Âm thanh, việc gỡ cài đặt và cửa sổ khởi động chưa được nhà phát triển chạy trên mọi hệ; chúng nằm trong danh sách kiểm tra của người thử.
+
 ## 0.3.0
 
 ### English

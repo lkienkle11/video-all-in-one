@@ -209,6 +209,12 @@ impl UpdateController {
             UpdateCommand::Install => Step::Install,
             UpdateCommand::Later => return,
         };
+        // Installing quits the app and stops running exports, so from Settings it waits for them
+        // (the start-up dialog is where the customer may choose to stop them).
+        if step == Step::Install && self.running_jobs(cx) > 0 {
+            self.wait_for_jobs(Step::Install, window, cx);
+            return;
+        }
         self.run(step, false, window, cx);
     }
 
@@ -323,7 +329,7 @@ impl UpdateController {
             move |choice, window, cx| {
                 this.cancel_wait(cx);
                 match choice {
-                    UpdateChoice::AfterJobs => this.wait_for_jobs(window, cx),
+                    UpdateChoice::AfterJobs => this.wait_for_jobs(Step::Download, window, cx),
                     UpdateChoice::Now => this.run(Step::Download, true, window, cx),
                     UpdateChoice::Later => {}
                 }
@@ -345,12 +351,22 @@ impl UpdateController {
         }
     }
 
-    fn wait_for_jobs(self: &Rc<Self>, window: &mut Window, cx: &mut App) {
+    /// Exports that are queued or running.
+    fn running_jobs(&self, cx: &App) -> usize {
+        self.state
+            .upgrade()
+            .map_or(0, |state| state.read(cx).running_job_count())
+    }
+
+    /// Waits until no export is queued or running, then runs `step` (a download is followed by the
+    /// install, an install runs on its own).
+    fn wait_for_jobs(self: &Rc<Self>, step: Step, window: &mut Window, cx: &mut App) {
         let Some(state) = self.state.upgrade() else {
             return;
         };
+        let then_install = step == Step::Download;
         if state.read(cx).running_job_count() == 0 {
-            self.run(Step::Download, true, window, cx);
+            self.run(step, then_install, window, cx);
             return;
         }
         let this = Rc::downgrade(self);
@@ -361,7 +377,7 @@ impl UpdateController {
             };
             if state.read(cx).running_job_count() == 0 {
                 let _ = window.update(cx, |_, window, cx| {
-                    this.run(Step::Download, true, window, cx);
+                    this.run(step, then_install, window, cx);
                 });
             }
         }));

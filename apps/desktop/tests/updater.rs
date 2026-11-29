@@ -546,7 +546,7 @@ async fn now_installs_at_once_even_with_running_work(cx: &mut TestAppContext) {
     .await;
     assert_eq!(
         label(cx, &app, "update-jobs-running").as_deref(),
-        Some("1 exports are still running. Updating now stops them.")
+        Some("1 exports are still going. Updating now stops them.")
     );
     click(cx, &app, "update-now");
     wait_until(cx, "the install", |_| has(&app.states, "Installed")).await;
@@ -604,4 +604,46 @@ fn finish_job(
         })
     });
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn installing_from_settings_waits_for_running_exports_instead_of_stopping_them(
+    cx: &mut TestAppContext,
+) {
+    use vaio_core::domain::job::JobState::*;
+    cx.executor().allow_parking();
+    let (dir, fake) = (directory(), Fake::new("1.1.0"));
+    let app = open_with_jobs(
+        cx,
+        &dir.0,
+        Channel::Production,
+        Language::English,
+        recording(&fake, &dir.0, KEY),
+        &[Running],
+    );
+    wait_until(cx, "the update dialog", |cx| {
+        label(cx, &app, "update-now").is_some()
+    })
+    .await;
+    click(cx, &app, "update-later");
+    click(cx, &app, "workspace-settings");
+    // The first press downloads; the update is then ready to install.
+    click(cx, &app, "update-action");
+    wait_until(cx, "the download", |_| has(&app.states, "Ready")).await;
+    assert_eq!(fake.installs.load(Ordering::SeqCst), 0);
+    // Installing quits the app, which stops the running export: it must wait instead.
+    click(cx, &app, "update-action");
+    cx.run_until_parked();
+    assert_eq!(
+        fake.installs.load(Ordering::SeqCst),
+        0,
+        "the install must not start while an export is running"
+    );
+    assert_eq!(
+        label(cx, &app, "update-state").as_deref(),
+        Some("Waiting for the exports to finish…")
+    );
+    finish_job(cx, &app, 0, Succeeded);
+    wait_until(cx, "the install", |_| has(&app.states, "Installed")).await;
+    assert_eq!(fake.installs.load(Ordering::SeqCst), 1);
 }

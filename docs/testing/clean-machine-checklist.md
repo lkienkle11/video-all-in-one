@@ -1,6 +1,6 @@
 # Clean machine tester checklist
 
-Handoff file of this phase: .context/<date>-phase-<name>-handoff.md
+Handoff file of this phase: .context/<date>-phase-2b-3-handoff.md (this build carries the open Phase 1, 2, 2b and 3 rows in one round)
 
 Use a clean machine or virtual machine for the operating system you are checking. Record the app build and machine details in the handoff file. For each item, mark Pass, Fail or Not run and add a note when useful.
 
@@ -34,7 +34,15 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 2.9 | Use the app window at 960 x 600. | The window fits at that size and its controls remain usable. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2.9a | Close the window with the red button, reopen it from the Dock, then quit with Cmd+Q. Repeat Cmd+Q during an export. | The Dock icon shows the window again; Cmd+Q quits when idle and asks before quitting during an export. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2b | Read every screen and report any wording that is unclear. | Unclear wording is recorded in the handoff. | [ ] Pass [ ] Fail [ ] Not run — Note: |
-| 3 | Play a video in the preview and listen. | Preview sound plays clearly. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3 | Play a video that has sound in the preview and listen. If it is silent, open Settings, choose “Copy information for support” and paste the text into the note. | Preview sound plays clearly. If silent, the pasted text names the sound decoder and output. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | In Settings choose “Uninstall Video All-in-One…” with the box “Also delete my settings and export list” OFF, then confirm. | The app closes and moves the app to the Trash. The data folder `~/Library/Application Support/app.videoallinone` is still there. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Install again, open the app, choose “Uninstall Video All-in-One…”, tick the box and confirm. | The app closes, the app is removed and the data folder `~/Library/Application Support/app.videoallinone` is gone. Your own videos and exported files are untouched. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. Opening the window again from the Dock after closing it with the red button does not show the splash again. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start a long Precise-cut export, quit with Cmd+Q and “Quit anyway”, then open Activity Monitor and search “ffmpeg”. | No ffmpeg process remains after a few seconds. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start an export and choose Quit from the Dock icon (right-click, Quit). Known limit: the app may quit without asking. | Write down whether it asked. Either way no ffmpeg process should remain. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 
 ## macOS Intel
 
@@ -66,7 +74,15 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 2.9 | Use the app window at 960 x 600. | The window fits at that size and its controls remain usable. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2.9a | Close the window with the red button, reopen it from the Dock, then quit with Cmd+Q. Repeat Cmd+Q during an export. | The Dock icon shows the window again; Cmd+Q quits when idle and asks before quitting during an export. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2b | Read every screen and report any wording that is unclear. | Unclear wording is recorded in the handoff. | [ ] Pass [ ] Fail [ ] Not run — Note: |
-| 3 | Play a video in the preview and listen. | Preview sound plays clearly. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3 | Play a video that has sound in the preview and listen. If it is silent, open Settings, choose “Copy information for support” and paste the text into the note. | Preview sound plays clearly. If silent, the pasted text names the sound decoder and output. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | In Settings choose “Uninstall Video All-in-One…” with the box “Also delete my settings and export list” OFF, then confirm. | The app closes and moves the app to the Trash. The data folder `~/Library/Application Support/app.videoallinone` is still there. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Install again, open the app, choose “Uninstall Video All-in-One…”, tick the box and confirm. | The app closes, the app is removed and the data folder `~/Library/Application Support/app.videoallinone` is gone. Your own videos and exported files are untouched. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. Opening the window again from the Dock after closing it with the red button does not show the splash again. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start a long Precise-cut export, quit with Cmd+Q and “Quit anyway”, then open Activity Monitor and search “ffmpeg”. | No ffmpeg process remains after a few seconds. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start an export and choose Quit from the Dock icon (right-click, Quit). Known limit: the app may quit without asking. | Write down whether it asked. Either way no ffmpeg process should remain. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 
 ## Windows 10 or later
 
@@ -101,7 +117,15 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 2.9 | Use the app window at 960 x 600. | The window fits at that size and its controls remain usable. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2.9a | Close the window. Repeat while an export is running. | Closing quits when idle and asks before quitting during an export. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2b | Read every screen and report any wording that is unclear. | Unclear wording is recorded in the handoff. | [ ] Pass [ ] Fail [ ] Not run — Note: |
-| 3 | Play a video in the preview and listen. | Preview sound plays clearly. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3 | Play a video that has sound in the preview and listen. If it is silent, open Settings, choose “Copy information for support” and paste the text into the note. | Preview sound plays clearly. If silent, the pasted text names the sound decoder and output. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | In Settings choose “Uninstall Video All-in-One…” with the box “Also delete my settings and export list” OFF, then confirm. | The app closes and runs the uninstaller without a window and removes the app from Settings > Apps. The data folder `%APPDATA%\app.videoallinone` is still there. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Install again, open the app, choose “Uninstall Video All-in-One…”, tick the box and confirm. | The app closes, the app is removed and the data folder `%APPDATA%\app.videoallinone` is gone. Your own videos and exported files are untouched. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Add a video and run an export. | No black console window opens at any time (for adding the video, exporting or cleaning up). | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | After a failed update (the app says the last update did not finish), update again. | The second update is not blocked; the folder `.previous` in the install folder is gone after a restore. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 
 ## Ubuntu 22.04
 
@@ -133,4 +157,11 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 2.9 | Use the app window at 960 x 600. | The window fits at that size and its controls remain usable. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2.9a | Close the window. Repeat while an export is running. | Closing quits when idle and asks before quitting during an export. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 2b | Read every screen and report any wording that is unclear. | Unclear wording is recorded in the handoff. | [ ] Pass [ ] Fail [ ] Not run — Note: |
-| 3 | Play a video in the preview and listen. | Preview sound plays clearly. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3 | Play a video that has sound in the preview and listen. If it is silent, open Settings, choose “Copy information for support” and paste the text into the note. | Preview sound plays clearly. If silent, the pasted text names the sound decoder and output. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | In Settings choose “Uninstall Video All-in-One…” with the box “Also delete my settings and export list” OFF, then confirm. | The app closes and asks for your password, then removes the package (check with `dpkg -l video-all-in-one`). The data folder `~/.local/share/app.videoallinone` is still there. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Install again, open the app, choose “Uninstall Video All-in-One…”, tick the box and confirm. | The app closes, the app is removed and the data folder `~/.local/share/app.videoallinone` is gone. Your own videos and exported files are untouched. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Open the app and look at the dock or taskbar icon. | The window shows the app icon, not a generic one. | [ ] Pass [ ] Fail [ ] Not run — Note: |

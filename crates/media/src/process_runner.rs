@@ -6,6 +6,17 @@ use tokio_util::sync::CancellationToken;
 mod group;
 mod output;
 
+/// Keeps a child program of this GUI app from opening a console window (Windows only).
+pub fn hide_console(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(group::CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 use output::{Output, Secrets};
 
 /// An executable and its literal arguments; no shell is involved.

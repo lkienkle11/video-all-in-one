@@ -111,3 +111,42 @@ fn every_jump_target_exists_in_its_own_function_or_section() {
         }
     }
 }
+
+/// A restore with no error must not set the "restore failed" flag. `IfErrors 0 +N` skips N-1
+/// instructions when there is no error; with two lines to skip it must be `+3`, otherwise it lands
+/// on the second line and every restored file looks like a failure (the backup then stays and
+/// blocks the next update).
+#[test]
+fn a_restore_without_error_skips_both_failure_lines() {
+    let script = installer_script(
+        Channel::Production,
+        "1.2.3",
+        Path::new("installer.exe"),
+        Path::new("stage"),
+        &[
+            "video-all-in-one.exe".into(),
+            "libmpv-2.dll".into(),
+            "third-party\\SOURCES.txt".into(),
+        ],
+        Path::new("icon.ico"),
+    )
+    .unwrap();
+    let failure = &script[at(&script, "Function .onInstFailed")..];
+    let lines: Vec<&str> = failure.lines().map(str::trim).collect();
+    let note = lines
+        .iter()
+        .position(|l| l.contains("restoring $R3 also failed"))
+        .expect("the per-file restore failure line");
+    let guard = lines[note - 1];
+    let jump: usize = guard
+        .strip_prefix("IfErrors 0 +")
+        .unwrap_or_else(|| panic!("unexpected guard {guard:?}"))
+        .parse()
+        .unwrap();
+    let landing = lines[note - 1 + jump];
+    assert!(
+        !landing.starts_with("StrCpy $UpdateRestoreFailed 1")
+            && !landing.starts_with("StrCpy $UpdateFailure"),
+        "no error must skip both failure lines, but lands on {landing:?}"
+    );
+}

@@ -2,6 +2,7 @@
 //! needs) from pinned sources, and packs the result. Release packages bundle only this build:
 //! the system libmpv of an Ubuntu is too old (22.04) and Homebrew's builds are GPL.
 
+mod audio_check;
 mod fetch;
 mod inspect;
 mod layout;
@@ -36,6 +37,14 @@ pub enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Plays a fixture with sound through the libmpv in DIR (silent output) and fails when no audio
+    /// decoder starts. Needs no speaker.
+    CheckAudio {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long)]
+        fixture: PathBuf,
+    },
     /// Packs a finished build folder into a `.tar.gz` and prints its SHA-256.
     Pack {
         #[arg(long)]
@@ -49,6 +58,7 @@ pub enum Command {
 pub fn run(command: Command) -> Result<()> {
     match command {
         Command::Build { target, out } => build(target, &out),
+        Command::CheckAudio { dir, fixture } => audio_check::run(&dir, &fixture),
         Command::Pack { dir, out } => {
             let hash = pack::pack(&dir, &out)?;
             let name = out

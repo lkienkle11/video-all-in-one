@@ -1,9 +1,13 @@
 //! Language and update settings.
 
+use crate::{
+    diagnostics::{diagnostics_text, last_audio},
+    ui::toast::{notify, ToastLevel},
+};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{button::Button, radio::Radio, ActiveTheme, StyledExt};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, App, Context, IntoElement, Render, SharedString, Window};
+use gpui_kit::{div, App, ClipboardItem, Context, IntoElement, Render, SharedString, Window};
 use std::rc::Rc;
 use vaio_core::{
     i18n::{tr, tr_fmt, Language, Text},
@@ -21,6 +25,8 @@ pub enum UpdateCommand {
 }
 
 type UpdateCallback = Rc<dyn Fn(UpdateCommand, &mut Window, &mut App)>;
+/// Opens the uninstall confirmation; set only by the real app.
+pub(crate) type UninstallHandler = Rc<dyn Fn(Language, &mut Window, &mut App)>;
 
 pub struct SettingsView {
     store: SettingsStore,
@@ -31,6 +37,7 @@ pub struct SettingsView {
     save_failed: bool,
     updates_unavailable: bool,
     update_waiting: bool,
+    uninstall: Option<UninstallHandler>,
 }
 impl SettingsView {
     /// Creates a view of caller-supplied update state. No update I/O is started.
@@ -51,7 +58,13 @@ impl SettingsView {
             save_failed: false,
             updates_unavailable: false,
             update_waiting: false,
+            uninstall: None,
         }
+    }
+    /// Shows the Uninstall button; without a handler the section is hidden.
+    pub(crate) fn set_uninstall(&mut self, handler: UninstallHandler, cx: &mut Context<Self>) {
+        self.uninstall = Some(handler);
+        cx.notify();
     }
     pub fn set_update_state(&mut self, state: UpdateState, cx: &mut Context<Self>) {
         self.state = state;
@@ -257,6 +270,31 @@ impl Render for SettingsView {
             .when(self.channel.updates_enabled(), |this| {
                 this.child(self.update_section(language))
             })
+            .when_some(self.uninstall.clone(), |this, uninstall| {
+                this.child(
+                    Button::new("settings-uninstall")
+                        .label(tr(language, Text::UninstallButton))
+                        .on_click(move |_, window, cx| uninstall(language, window, cx)),
+                )
+            })
+            .child(
+                Button::new("settings-copy-diagnostics")
+                    .label(tr(language, Text::SettingsCopyDiagnostics))
+                    .on_click(move |_, window, cx| {
+                        let text = diagnostics_text(
+                            env!("CARGO_PKG_VERSION"),
+                            std::env::consts::OS,
+                            last_audio().as_ref(),
+                        );
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        notify(
+                            window,
+                            cx,
+                            ToastLevel::Success,
+                            tr(language, Text::SettingsDiagnosticsCopied),
+                        );
+                    }),
+            )
     }
 }
 

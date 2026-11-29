@@ -31,6 +31,8 @@ pub struct BatchOutcome {
     pub jobs: Vec<JobId>,
     /// How many sources had no valid segment row and were left out.
     pub skipped: usize,
+    /// Sources left out because their file is gone or cannot be read, in source order.
+    pub unavailable: Vec<PathBuf>,
 }
 
 /// Why nothing was queued.
@@ -49,6 +51,7 @@ pub fn process_all(
 ) -> Result<BatchOutcome, BatchError> {
     let mut planned = Vec::new();
     let mut skipped = 0;
+    let mut unavailable = Vec::new();
     // Folders chosen by this batch, so two sources never share a default folder.
     let mut taken: Vec<PathBuf> = Vec::new();
     for input in inputs {
@@ -66,7 +69,7 @@ pub fn process_all(
             continue;
         };
         if check_source_file(&input.path).is_err() {
-            skipped += 1;
+            unavailable.push(input.path.clone());
             continue;
         }
         let out_dir = if draft.folder.trim().is_empty() {
@@ -104,7 +107,11 @@ pub fn process_all(
             source: None,
             error: ExportCommandError::Submit(error.to_string()),
         })?;
-    Ok(BatchOutcome { jobs, skipped })
+    Ok(BatchOutcome {
+        jobs,
+        skipped,
+        unavailable,
+    })
 }
 
 /// The rows of the draft that parse and fit inside the source; the others are left out.
@@ -126,6 +133,22 @@ pub fn outcome_message(language: Language, outcome: &BatchOutcome) -> String {
     if outcome.skipped > 0 {
         let skipped = outcome.skipped.to_string();
         parts.push(tr_fmt(language, Text::ProcessAllSkipped, &[&skipped]));
+    }
+    if !outcome.unavailable.is_empty() {
+        let names: Vec<String> = outcome
+            .unavailable
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.to_string_lossy().into_owned())
+            })
+            .collect();
+        parts.push(tr_fmt(
+            language,
+            Text::ProcessAllUnavailable,
+            &[&names.join(", ")],
+        ));
     }
     parts.join(" ")
 }

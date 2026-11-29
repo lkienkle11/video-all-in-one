@@ -81,33 +81,44 @@ impl StartupFailure {
 
 /// Shows the error window and returns when the customer closes the app.
 pub fn show(failure: StartupFailure, channel: Channel) {
-    let language = failure.language();
-    let problem = failure.problem();
-    let folder = failure.data_folder.clone();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            let options = WindowOptions {
-                titlebar: Some(TitlebarOptions {
-                    title: Some(tr(language, Text::AppTitle).into()),
-                    ..Default::default()
-                }),
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    Default::default(),
-                    size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)),
-                ))),
-                is_resizable: false,
-                app_id: Some(channel.identifier().to_owned()),
-                ..Default::default()
-            };
-            if let Err(error) = gpui_kit::open_window(options, cx, move |_, cx| {
-                cx.new(|_| StartupErrorView::new(problem, language, folder, |cx| cx.quit()))
-            }) {
-                eprintln!("Failed to open the startup error window: {error:#}");
+            if !open_in(cx, failure, channel) {
                 cx.quit();
             }
         });
+}
+
+/// Opens the error window inside a running app; `false` when the window could not be opened.
+/// The Close button quits the app.
+pub fn open_in(cx: &mut App, failure: StartupFailure, channel: Channel) -> bool {
+    let language = failure.language();
+    let problem = failure.problem();
+    let folder = failure.data_folder.clone();
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(tr(language, Text::AppTitle).into()),
+            ..Default::default()
+        }),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            Default::default(),
+            size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)),
+        ))),
+        is_resizable: false,
+        app_id: Some(channel.identifier().to_owned()),
+        ..Default::default()
+    };
+    match gpui_kit::open_window(options, cx, move |_, cx| {
+        cx.new(|_| StartupErrorView::new(problem, language, folder, |cx| cx.quit()))
+    }) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("Failed to open the startup error window: {error:#}");
+            false
+        }
+    }
 }
 
 /// The title, one or two sentences, the data folder and a Close button.

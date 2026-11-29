@@ -103,3 +103,81 @@
 - media-pipeline-engineering
 - structure-codebase
 - verification-before-completion
+
+## PHASE 2b + 3 (2026-11-29), CHOOSEN SKILLS FOR THIS TASK (one release for both, owner request 2026-11-29)
+- using-superpowers --- Step 0, workflow order and gates
+- select-skills-usp --- record skills and get confirmation before each step
+- diff-type-subagents --- delegate research, tasks and review to workers of other vendors; orchestrator reviews
+- brainstorming --- Step 1, scope of Phase 2b (plain wording) and Phase 3 (uninstall, splash window, sound), one combined release
+- web-research --- uninstall on macOS/Windows/Ubuntu, splash window in GPUI, audio playback in GPUI (research before design)
+- systematic-debugging --- sound bug: reproduce first, then find root cause
+- business-analyst --- plain-language wording rules and acceptance criteria
+- gpui-kit --- splash window, dialogs, texts in the GPUI UI
+- gpui-kit-design-guides --- interface copy, splash window design
+- gpui-video-timeline --- preview audio playback
+- media-pipeline-engineering --- audio path of preview and export
+- rust --- Rust crates changes
+- rust-async-patterns --- audio and start-up work off the UI thread
+- durable-local-jobs --- job texts and error reasons wording
+- sqlite --- only if uninstall "delete user data" touches jobs.db
+- security-and-hardening --- uninstall deletes files: path guards
+- ffmpeg --- audio checks of the pipeline
+- structure-codebase --- where splash, uninstall, sound and wording code belong
+- writing-plans --- Step 2
+- using-git-worktrees --- Step 3, isolated branch
+- subagent-driven-development --- Step 4, execution option
+- executing-plans --- Step 4, execution option
+- dispatching-parallel-agents --- parallel groups under diff-type-subagents
+- test-driven-development --- Step 4
+- verification-before-completion --- Step 5
+- requesting-code-review --- Step 6
+- receiving-code-review --- Step 6, reviewer findings
+- finishing-a-development-branch --- Step 7
+
+## PHASE 2b + 3 (2026-11-29), STEP 1:
+- brainstorming
+- web-research
+- systematic-debugging
+- business-analyst
+- structure-codebase
+
+## PHASE 2b + 3 (2026-11-29), STEP 2 (spec approved by the owner; write the plan):
+- writing-plans
+- test-driven-development
+- rust
+- gpui-kit
+- gpui-kit-design-guides
+- structure-codebase
+- security-and-hardening
+- media-pipeline-engineering
+- ffmpeg
+- sqlite
+
+## PHASE 2b + 3 (2026-11-29), STEP 2 result:
+- Plan written: docs/superpowers/plans/2026-11-29-phase-2b-3.md (12 tasks). Owner approved the plan and chose NATIVE execution (executing-plans, no workers; diff-type-subagents not used for execution).
+
+## PHASE 2b + 3 (2026-11-29), STEP 3:
+- using-git-worktrees
+
+## PHASE 2b + 3 (2026-11-29), STEP 3 result:
+- Owner skipped using-git-worktrees and used this checkout: fetch --prune ok, main already equal to origin/main (fdc19cb, pull had nothing to do), local branch `main` renamed to `fix/phase-2b-3-wording-sound-uninstall`. No worktree created.
+
+## PHASE 2b + 3 (2026-11-29), STEP 4 (native execution chosen by the owner):
+- executing-plans
+- test-driven-development
+- rust
+- gpui-kit
+- gpui-kit-design-guides
+- security-and-hardening
+- media-pipeline-engineering
+- ffmpeg
+- sqlite
+- structure-codebase
+- verification-before-completion
+
+## PHASE 2b + 3 (2026-11-29), STEP 4 (added after the owner said the list was missing items):
+- systematic-debugging --- Task 4 and 3: a CI audio check failure or a red test gets a root cause before any fix
+- rust-async-patterns --- Tasks 7 and 9: waiting for the app process to exit, splash timer, no blocking of the UI thread
+- gpui-video-timeline --- Task 5: preview.rs stores the audio report after load and first Play
+- durable-local-jobs --- Task 8: uninstall while exports are running
+- web-research --- Tasks 4, 7 and 9: official docs for NSIS silent uninstall, Finder move to Trash, GPUI window options, mpv audio properties

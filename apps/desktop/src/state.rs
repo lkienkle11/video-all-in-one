@@ -181,6 +181,23 @@ impl AppState {
             .filter(|job| matches!(job.state(), Some(JobState::Queued | JobState::Running)))
             .count()
     }
+    /// The exports that are running right now (not the queued ones).
+    pub fn running_job_ids(&self) -> Vec<JobId> {
+        self.jobs
+            .iter()
+            .filter(|job| job.state() == Some(JobState::Running))
+            .map(|job| job.id())
+            .collect()
+    }
+    /// Asks every running export to stop. The app calls this when it quits, because ending the
+    /// process does not run the code that would stop FFmpeg.
+    pub fn cancel_running_jobs(&self) {
+        if let Some(scheduler) = &self.scheduler {
+            for id in self.running_job_ids() {
+                scheduler.cancel(id);
+            }
+        }
+    }
     pub fn selected(&self) -> Option<&Source> {
         self.sources
             .iter()
