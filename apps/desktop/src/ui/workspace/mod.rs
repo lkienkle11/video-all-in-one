@@ -13,17 +13,20 @@ use gpui_kit::{
     prelude::*,
     px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        job::JobState,
+        job::{JobId, JobState},
         media::MediaInfo,
         source_check::{check_extension, check_media, source_error_text},
     },
     i18n::{failure_text, tr, tr_fmt, Language, Text},
 };
-use vaio_media::analysis::analyze_source;
+use vaio_media::analysis::{analyze_source, check_source, AnalyzeError};
 use vaio_platform::file_dialog::pick_video_files;
 
 mod export_panel;
@@ -43,6 +46,10 @@ pub struct WorkspaceView {
     export: Entity<export_panel::ExportPanel>,
     queue_collapsed_override: Option<bool>,
     /// How many failed and finished jobs the toasts have already reported.
+    /// Jobs that had already failed or finished when the window opened: history, never reported.
+    old_failed: HashSet<JobId>,
+    old_finished: HashSet<JobId>,
+    /// How many failures and successes of this session already had a toast.
     reported_failed: usize,
     reported_finished: usize,
     cancel: CancellationToken,
@@ -95,7 +102,7 @@ impl WorkspaceView {
         ];
         state.update(cx, |state, cx| state.observe_jobs(cx));
         // Jobs from earlier runs are already in the state; only new results get a toast.
-        let (reported_failed, reported_finished) = job_result_counts(&state, cx);
+        let (old_failed, old_finished) = job_results(&state, cx);
         Self {
             state,
             settings,
@@ -103,8 +110,10 @@ impl WorkspaceView {
             editor,
             export,
             queue_collapsed_override: None,
-            reported_failed,
-            reported_finished,
+            old_failed,
+            old_finished,
+            reported_failed: 0,
+            reported_finished: 0,
             cancel: CancellationToken::new(),
             _subscriptions: subscriptions,
         }
@@ -136,10 +145,23 @@ impl WorkspaceView {
         let source = path.clone();
         let analysis = state.runtime().spawn(async move {
             let probe_failed = |message: String| (message, Text::SourceErrorProbeFailed);
+            // The file itself is checked first, so a missing or unreadable file is named as such
+            // and not blamed on FFprobe.
+            check_source(&source).map_err(|error| {
+                let reason = source_error_text(&error);
+                (tr(language, reason).to_owned(), reason)
+            })?;
             let tools = tools.ok_or_else(|| probe_failed("FFprobe is unavailable".to_owned()))?;
-            let info = analyze_source(&source, &tools, cancel)
-                .await
-                .map_err(|error| probe_failed(error.to_string()))?;
+            let info =
+                analyze_source(&source, &tools, cancel)
+                    .await
+                    .map_err(|error| match error {
+                        AnalyzeError::Source(error) => {
+                            let reason = source_error_text(&error);
+                            (tr(language, reason).to_owned(), reason)
+                        }
+                        other => probe_failed(other.to_string()),
+                    })?;
             check_media(&info).map_err(|error| {
                 let reason = source_error_text(&error);
                 (tr(language, reason).to_owned(), reason)
@@ -188,17 +210,16 @@ impl WorkspaceView {
             tr(language, reason),
         );
     }
-    /// Reports finished and failed jobs as one toast per kind; a burst replaces the same toast.
+    /// Reports the jobs that failed or finished in this session, as one toast per kind; a burst
+    /// replaces the same toast and counts up. Jobs from earlier runs are never counted.
     fn report_job_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (failed, finished) = job_result_counts(&self.state, cx);
+        let (failed, finished) = job_results(&self.state, cx);
         let language = self.language(cx);
-        if failed > self.reported_failed {
-            let (title, body) = if failed == 1 {
+        let session_failed: Vec<JobId> = failed.difference(&self.old_failed).copied().collect();
+        if session_failed.len() > self.reported_failed {
+            let (title, body) = if let [only] = session_failed.as_slice() {
                 let state = self.state.read(cx);
-                let row = state
-                    .jobs()
-                    .iter()
-                    .find(|row| row.state() == Some(JobState::Failed));
+                let row = state.jobs().iter().find(|row| row.id() == *only);
                 (
                     row.and_then(|row| row.video_name())
                         .map(|name| tr_fmt(language, Text::ToastNamedJobFailedTitle, &[name]))
@@ -210,20 +231,26 @@ impl WorkspaceView {
                 )
             } else {
                 (
-                    tr_fmt(language, Text::ToastJobsFailedTitle, &[&failed.to_string()]),
+                    tr_fmt(
+                        language,
+                        Text::ToastJobsFailedTitle,
+                        &[&session_failed.len().to_string()],
+                    ),
                     tr(language, Text::ToastSeeQueue),
                 )
             };
             notify_grouped::<FailedExports>(window, cx, ToastLevel::Error, title, body);
         }
-        if finished > self.reported_finished {
-            let title = if finished == 1 {
+        self.reported_failed = session_failed.len();
+        let session_finished = finished.difference(&self.old_finished).count();
+        if session_finished > self.reported_finished {
+            let title = if session_finished == 1 {
                 tr(language, Text::ToastExportDoneTitle).to_owned()
             } else {
                 tr_fmt(
                     language,
                     Text::ToastExportsDoneTitle,
-                    &[&finished.to_string()],
+                    &[&session_finished.to_string()],
                 )
             };
             notify_grouped::<FinishedExports>(
@@ -234,8 +261,7 @@ impl WorkspaceView {
                 tr(language, Text::ToastExportDoneBody),
             );
         }
-        self.reported_failed = failed;
-        self.reported_finished = finished;
+        self.reported_finished = session_finished;
     }
     fn open_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
@@ -349,13 +375,14 @@ pub(crate) fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-/// How many jobs of the state have failed and how many have finished.
-fn job_result_counts(state: &Entity<AppState>, cx: &gpui_kit::App) -> (usize, usize) {
+/// The ids of the jobs of the state that have failed and of those that have finished.
+fn job_results(state: &Entity<AppState>, cx: &gpui_kit::App) -> (HashSet<JobId>, HashSet<JobId>) {
     let jobs = state.read(cx).jobs();
-    let count = |wanted| {
+    let ids = |wanted| {
         jobs.iter()
             .filter(|job| job.state() == Some(wanted))
-            .count()
+            .map(|job| job.id())
+            .collect::<HashSet<_>>()
     };
-    (count(JobState::Failed), count(JobState::Succeeded))
+    (ids(JobState::Failed), ids(JobState::Succeeded))
 }

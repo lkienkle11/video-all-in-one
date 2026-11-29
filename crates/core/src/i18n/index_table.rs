@@ -158,5 +158,6 @@ pub(super) fn index(t: Text) -> usize {
         Text::UninstallRunningJobs => 151,
         Text::UninstallFailed => 152,
         Text::SplashStarting => 153,
+        Text::ProcessAllUnavailable => 154,
     }
 }

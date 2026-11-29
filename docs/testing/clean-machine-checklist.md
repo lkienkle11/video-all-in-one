@@ -40,6 +40,9 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. Opening the window again from the Dock after closing it with the red button does not show the splash again. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start a long Precise-cut export, quit with Cmd+Q and “Quit anyway”, then open Activity Monitor and search “ffmpeg”. | No ffmpeg process remains after a few seconds. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start an export and choose Quit from the Dock icon (right-click, Quit). Known limit: the app may quit without asking. | Write down whether it asked. Either way no ffmpeg process should remain. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 
 ## macOS Intel
 
@@ -77,6 +80,9 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. Opening the window again from the Dock after closing it with the red button does not show the splash again. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start a long Precise-cut export, quit with Cmd+Q and “Quit anyway”, then open Activity Monitor and search “ffmpeg”. | No ffmpeg process remains after a few seconds. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Start an export and choose Quit from the Dock icon (right-click, Quit). Known limit: the app may quit without asking. | Write down whether it asked. Either way no ffmpeg process should remain. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 
 ## Windows 10 or later
 
@@ -117,6 +123,9 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Add a video and run an export. | No black console window opens at any time (for adding the video, exporting or cleaning up). | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | After a failed update (the app says the last update did not finish), update again. | The second update is not blocked; the folder `.previous` in the install folder is gone after a restore. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 
 ## Ubuntu 22.04
 
@@ -154,3 +163,5 @@ Use a clean machine or virtual machine for the operating system you are checking
 | 3.2b | Start an export, then choose “Uninstall Video All-in-One…”. Press “Keep the app”, then try again and confirm. | The window names the running exports. “Keep the app” changes nothing; confirming stops them and uninstalls. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | Start the app and watch the opening. | A small window with the app icon, the name and the version shows for about one second, then the main window opens. | [ ] Pass [ ] Fail [ ] Not run — Note: |
 | 3.2b | With a stopwatch, time the first start after install, then a second start, from double-click to a usable window. Write both times in the note. | Times recorded. If the first start is much slower, the delay happens before the app begins and the splash cannot cover it. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | With an update available, press Later in the start-up window, start an export, then in Settings press Download and then Install. | The app waits (“Waiting for the exports to finish…”) and does not stop the export; it installs after the export ends. | [ ] Pass [ ] Fail [ ] Not run — Note: |
+| Review | Open the app and look at the dock or taskbar icon. | The window shows the app icon, not a generic one. | [ ] Pass [ ] Fail [ ] Not run — Note: |

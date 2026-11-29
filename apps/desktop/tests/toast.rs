@@ -525,3 +525,71 @@ fn old_failed_and_finished_jobs_do_not_toast_when_the_window_opens(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(toast_count(cx, &harness), 0);
 }
+
+#[gpui_kit::test]
+fn one_new_failure_is_named_even_when_an_old_failed_job_is_in_the_history(cx: &mut TestAppContext) {
+    use vaio_core::domain::{
+        export::{CutMode, ExportMode},
+        job::{FailureKind, Job, JobKind},
+    };
+    use vaio_core::ports::storage::StoredJob;
+    use vaio_media::export_runner::ExportJobPayload;
+    // A job that failed in an earlier run is already in the history when the window opens.
+    let harness = open_with(cx, Language::English, |state| {
+        state.apply_event(JobEvent::StateChanged(JobId(1), JobState::Failed));
+    });
+    let stored = StoredJob {
+        job: Job::from_parts(
+            JobId(77),
+            JobKind::Cut,
+            JobState::Failed,
+            Some("disk full".into()),
+            Some(FailureKind::DiskFull),
+        ),
+        payload: ExportJobPayload {
+            source: "/tmp/Family.mp4".into(),
+            segments: vec![(0, 1000)],
+            cut: CutMode::Fast,
+            export: ExportMode::Separate,
+            out_dir: "/tmp".into(),
+            stem: "Family".into(),
+        }
+        .to_json()
+        .unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    };
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.apply_stored_job(&stored);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        label(cx, &harness, "toast-title").as_deref(),
+        Some("Cannot export “Family.mp4”"),
+        "the old failure must not turn this into a count"
+    );
+}
+
+#[gpui_kit::test]
+fn one_new_success_says_one_export_finished_even_after_earlier_successes(cx: &mut TestAppContext) {
+    let harness = open_with(cx, Language::English, |state| {
+        state.apply_event(JobEvent::StateChanged(JobId(1), JobState::Succeeded));
+    });
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.apply_event(JobEvent::StateChanged(JobId(2), JobState::Succeeded));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        label(cx, &harness, "toast-title").as_deref(),
+        Some(tr(
+            Language::English,
+            vaio_core::i18n::Text::ToastExportDoneTitle
+        ))
+    );
+}

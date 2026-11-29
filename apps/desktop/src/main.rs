@@ -1,7 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode};
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     runtime::{Handle, Runtime},
     sync::mpsc,
@@ -112,6 +116,14 @@ fn finish_start(
         channel,
         state: state.clone(),
     });
+    // Ending the process does not run the code that stops FFmpeg (on macOS the quit calls
+    // `exit`), so running exports are asked to stop first, with a moment for the stop signal.
+    let quitting = state.clone();
+    cx.on_app_quit(move |cx| {
+        quitting.read(cx).cancel_running_jobs();
+        cx.background_executor().timer(Duration::from_millis(500))
+    })
+    .detach();
     let store = AppView::settings_store(channel);
     register_quit_action(
         state,

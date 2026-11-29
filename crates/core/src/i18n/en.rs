@@ -167,5 +167,6 @@ pub fn text(text: Text) -> &'static str {
         Text::UninstallRunningJobs => "{0} exports are still going. Uninstalling stops them.",
         Text::UninstallFailed => "Couldn’t start the uninstall. Nothing was removed.",
         Text::SplashStarting => "Starting…",
+        Text::ProcessAllUnavailable => "Skipped because the video can’t be found or read: {0}",
     }
 }
