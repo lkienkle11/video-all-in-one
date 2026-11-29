@@ -158,7 +158,12 @@ pub(super) fn installer_script(
         format!("Name \"{app_name}\""),
         format!("OutFile {}", quote(&output.display().to_string())?),
         format!("InstallDir \"$LOCALAPPDATA\\Programs\\{app_name}\""),
-        "SetCompressor /SOLID lzma".into(),
+        // Release: smallest. Development (testers only): packed faster, which shortens the run.
+        match channel {
+            Channel::Production => "SetCompressor /SOLID lzma",
+            Channel::Development => "SetCompressor zlib",
+        }
+        .into(),
         format!("Icon {}", quote(&icon.display().to_string())?),
         format!("UninstallIcon {}", quote(&icon.display().to_string())?),
         "Page directory".into(),
