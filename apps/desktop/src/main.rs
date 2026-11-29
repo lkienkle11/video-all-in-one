@@ -31,6 +31,15 @@ fn main() {
         std::process::exit(code);
     }
     let channel = Channel::current();
+    // The helper of an uninstall: it waits for the app that started it, deletes its data when
+    // asked, removes the app and never opens a window.
+    if let Some(code) = vaio_platform::uninstall::handle_finish_uninstall(
+        std::env::args_os().skip(1),
+        channel,
+        vaio_desktop::app::data_base().as_deref(),
+    ) {
+        std::process::exit(code);
+    }
     let runtime = match Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
