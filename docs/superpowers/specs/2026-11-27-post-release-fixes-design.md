@@ -2,7 +2,7 @@
 
 **Tóm tắt (tiếng Việt):** Sau khi v0.1.0 và v0.2.0 tới tay khách và đội tester, họ báo nhiều lỗi khiến app không dùng được như một app cho khách phổ thông: thiếu FFmpeg, Windows mở qua cmd, mất icon, không có hộp thoại chọn file/thư mục, không lọc video, không có toast, giao diện không co giãn, không có giới hạn cửa sổ, mất âm thanh, không có bản dev. Tài liệu này chốt nguyên nhân (đã đọc mã), phân loại lỗi nào sửa được bằng mã, lỗi nào cần tiền hoặc cần tái hiện, và chia việc sửa thành ba pha. Nguyên tắc chính: khách cài trên máy sạch thì dùng được ngay, không phải làm gì kỹ thuật.
 
-Status: draft, waiting for the user's approval. Nothing in this document has been built.
+Status: executed in part (updated 2026-11-29). Phase 1 (v0.2.0) and Phase 2 (v0.3.0) are released; Phase 2b and Phase 3 are built on branch `fix/phase-2b-3-wording-sound-uninstall` and not released yet.
 
 ## Intent and why
 

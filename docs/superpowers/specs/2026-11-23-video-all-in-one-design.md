@@ -1,6 +1,6 @@
 # Video All-in-One - product and four-sprint design
 
-Date: 2026-11-23. Status: draft, waiting for the user's approval.
+Date: 2026-11-23. Status: approved and in progress (updated 2026-11-29). Sprint 1 and 2 content is released; Sprints 3 and 4 have not started. Current progress is tracked in `docs/sprint-process.md`.
 
 **Tóm tắt (tiếng Việt):** Video All-in-One là app desktop Rust-native (GPUI, không WebView) để tải, cắt, bỏ đoạn, ghép và xuất video. Sprint 1 làm khung phát hành và tự cập nhật trước, để mọi bản sau đều tới tay người dùng. Sprint 2 làm nền media, hàng đợi job bền vững và cắt video local. Sprint 3 làm tải online, bỏ đoạn và timeline trực quan. Sprint 4 làm project, Smart Paste, Batch và đóng gói v1.0.0.
 

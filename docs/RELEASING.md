@@ -40,7 +40,7 @@ So both can be installed side by side with separate settings and data.
 - **Tag and release:** the dev release is the pre-release `dev-vX.Y.Z` (title `Video All-in-One X.Y.Z (development build)`), created by the `sign and publish` job after the production release. The tag is `dev-vX.Y.Z` and not `vX.Y.Z-dev` because the workflow runs on every pushed tag `v*`; a tag starting with `v` would start it again. It is created with `--prerelease --latest=false`, so it is never the "latest" release: `releases/latest/download/latest.json` keeps pointing at the production release. It has no `latest.json`.
 - **`latest-json` and signing ignore every `-dev-` file.** The production release never contains one, and `--require` still fails when a production artifact is missing even if its dev file exists.
 - **How testers install it:** open the Releases page, pick the pre-release `dev-vX.Y.Z`, download the file for the OS (`.dmg`, `.exe` or `.deb`) and install it by hand like any first install (see "First-run warnings"). It does not update itself: to get a newer dev build, install the next `dev-v...` pre-release.
-- **Verify** (not yet run on a real release): a manual `workflow_dispatch` run builds both sets of artifacts and publishes nothing; after a real release check that `dev-vX.Y.Z` is a pre-release with four files and that `releases/latest/download/latest.json` still resolves to the production release.
+- **Verify** (the pre-releases `dev-v0.2.0` and `dev-v0.3.0` exist; the four-file and "latest" checks were not recorded in a handoff, so repeat them on the next release): a manual `workflow_dispatch` run builds both sets of artifacts and publishes nothing; after a real release check that `dev-vX.Y.Z` is a pre-release with four files and that `releases/latest/download/latest.json` still resolves to the production release.
 
 ## One-time setup
 
@@ -128,7 +128,7 @@ The package licence scan refuses FFmpeg builds configured with `--enable-gpl`, `
 
 Precise cut chooses an H.264 encoder offered by FFmpeg in this order: `libopenh264`, then `libx264`, then `h264_mf` on Windows, then `h264_videotoolbox` on macOS.
 
-**Windows FFmpeg:** the release workflow downloads the verified BtbN LGPL shared zip from the release `ffmpeg-win-1` of this repository (copied there once, SHA-256 pinned in `release.yml`), and passes it to the packager with `--tools`; its DLLs go in `bin` only. The patent duties of OpenH264 are accepted by the project owner (decision of 2026-11-27: use it and release). **NOT YET DONE:** the release `ffmpeg-win-1` must be created (needs the owner's permission to publish); until then the Windows build fails at the download. The universal macOS DMG is also not yet done; the current packages have separate Apple silicon and Intel DMGs.
+**Windows FFmpeg:** the release workflow downloads the verified BtbN LGPL shared zip from the release `ffmpeg-win-1` of this repository (copied there once, SHA-256 pinned in `release.yml`), and passes it to the packager with `--tools`; its DLLs go in `bin` only. The patent duties of OpenH264 are accepted by the project owner (decision of 2026-11-27: use it and release). The release `ffmpeg-win-1` exists and the Windows build uses it. The macOS DMG is universal (`cargo xtask universal`, made with `lipo` from the two per-CPU DMGs); the update zips stay per CPU.
 
 ## App icons
 
