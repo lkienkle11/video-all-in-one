@@ -4,6 +4,7 @@ pub mod modal;
 pub(crate) mod quit_dialog;
 pub mod settings;
 pub mod toast;
+pub mod uninstall;
 pub mod update_dialog;
 pub mod update_error;
 pub mod workspace;

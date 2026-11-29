@@ -164,5 +164,13 @@ pub fn text(text: Text) -> &'static str {
         Text::QuitAnyway => "Quit anyway",
         Text::SettingsCopyDiagnostics => "Copy information for support",
         Text::SettingsDiagnosticsCopied => "Copied. Paste it into your message to us.",
+        Text::UninstallTitle => "Remove Video All-in-One",
+        Text::UninstallButton => "Uninstall Video All-in-One…",
+        Text::UninstallConfirm => "Uninstall",
+        Text::UninstallCancel => "Keep the app",
+        Text::UninstallConfirmBody => "Video All-in-One will close and be removed from this computer. Your videos and exported files are not touched.",
+        Text::UninstallDeleteData => "Also delete my settings and export list",
+        Text::UninstallRunningJobs => "{0} exports are still going. Uninstalling stops them.",
+        Text::UninstallFailed => "Couldn’t start the uninstall. Nothing was removed.",
     }
 }

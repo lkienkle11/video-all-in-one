@@ -154,5 +154,13 @@ pub fn text(text: Text) -> &'static str {
         Text::QuitAnyway => "Vẫn thoát",
         Text::SettingsCopyDiagnostics => "Sao chép thông tin để nhờ hỗ trợ",
         Text::SettingsDiagnosticsCopied => "Đã sao chép. Hãy dán vào tin nhắn gửi cho chúng tôi.",
+        Text::UninstallTitle => "Gỡ Video All-in-One",
+        Text::UninstallButton => "Gỡ cài đặt Video All-in-One…",
+        Text::UninstallConfirm => "Gỡ cài đặt",
+        Text::UninstallCancel => "Giữ lại ứng dụng",
+        Text::UninstallConfirmBody => "Video All-in-One sẽ đóng và được gỡ khỏi máy tính này. Video và các tệp bạn đã xuất sẽ không bị đụng tới.",
+        Text::UninstallDeleteData => "Xóa luôn cài đặt và danh sách xuất của tôi",
+        Text::UninstallRunningJobs => "Đang có {0} lượt xuất chưa xong. Gỡ cài đặt sẽ dừng chúng.",
+        Text::UninstallFailed => "Không thể bắt đầu gỡ cài đặt. Chưa có gì bị xóa.",
     }
 }

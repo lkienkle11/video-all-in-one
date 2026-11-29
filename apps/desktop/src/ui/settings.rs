@@ -25,6 +25,8 @@ pub enum UpdateCommand {
 }
 
 type UpdateCallback = Rc<dyn Fn(UpdateCommand, &mut Window, &mut App)>;
+/// Opens the uninstall confirmation; set only by the real app.
+pub(crate) type UninstallHandler = Rc<dyn Fn(Language, &mut Window, &mut App)>;
 
 pub struct SettingsView {
     store: SettingsStore,
@@ -35,6 +37,7 @@ pub struct SettingsView {
     save_failed: bool,
     updates_unavailable: bool,
     update_waiting: bool,
+    uninstall: Option<UninstallHandler>,
 }
 impl SettingsView {
     /// Creates a view of caller-supplied update state. No update I/O is started.
@@ -55,7 +58,13 @@ impl SettingsView {
             save_failed: false,
             updates_unavailable: false,
             update_waiting: false,
+            uninstall: None,
         }
+    }
+    /// Shows the Uninstall button; without a handler the section is hidden.
+    pub(crate) fn set_uninstall(&mut self, handler: UninstallHandler, cx: &mut Context<Self>) {
+        self.uninstall = Some(handler);
+        cx.notify();
     }
     pub fn set_update_state(&mut self, state: UpdateState, cx: &mut Context<Self>) {
         self.state = state;
@@ -260,6 +269,13 @@ impl Render for SettingsView {
             ))
             .when(self.channel.updates_enabled(), |this| {
                 this.child(self.update_section(language))
+            })
+            .when_some(self.uninstall.clone(), |this, uninstall| {
+                this.child(
+                    Button::new("settings-uninstall")
+                        .label(tr(language, Text::UninstallButton))
+                        .on_click(move |_, window, cx| uninstall(language, window, cx)),
+                )
             })
             .child(
                 Button::new("settings-copy-diagnostics")

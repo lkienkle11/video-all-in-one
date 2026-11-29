@@ -127,7 +127,17 @@ fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
             None => UpdateSetup::disabled(),
         };
         cx.new(|cx| {
-            AppView::with_updates(store, channel, state, updates, |cx| cx.quit(), window, cx)
+            let mut view = AppView::with_updates(
+                store,
+                channel,
+                state.clone(),
+                updates,
+                |cx| cx.quit(),
+                window,
+                cx,
+            );
+            view.enable_uninstall(state, cx);
+            view
         })
     }) {
         Ok((window, _)) => Some(window),
