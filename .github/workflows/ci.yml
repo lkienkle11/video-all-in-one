@@ -173,6 +173,7 @@ jobs:
           & $libexe.FullName "/def:$dir\mpv.def" /name:libmpv-2.dll "/out:$dir\mpv.lib" /MACHINE:X64
           if ($LASTEXITCODE -ne 0) { throw 'lib.exe failed' }
           "RUSTFLAGS=-L native=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "LIBMPV_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
       - name: Format
@@ -193,6 +194,18 @@ jobs:
       - name: Test (without the desktop window tests)
         if: matrix.task == 'test' && matrix.target == 'macos-intel'
         run: cargo test --locked --workspace --exclude vaio-desktop --no-fail-fast
+
+      # The packaged libmpv must decode the sound of a video. It plays a generated clip with the
+      # silent audio output, so the runner needs no speaker (docs/RELEASING.md, "Sound check").
+      - name: Check that the packaged libmpv decodes audio
+        if: matrix.task == 'test'
+        shell: bash
+        run: |
+          clip="$RUNNER_TEMP/sound-check.mp4"
+          ffmpeg -v error -nostdin -y -f lavfi -i testsrc2=size=320x240:rate=25 \
+            -f lavfi -i sine=frequency=440:sample_rate=48000 -t 3 \
+            -c:v mpeg4 -c:a aac "$clip"
+          cargo xtask libmpv check-audio --dir "$LIBMPV_DIR" --fixture "$clip"
 
       - name: Language share
         if: matrix.task == 'lint' || matrix.target == 'macos-apple-silicon'
