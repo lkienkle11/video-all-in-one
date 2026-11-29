@@ -2,7 +2,9 @@
 
 **Tóm tắt (tiếng Việt):** Bảng này liệt kê các câu chữ trong app còn dùng thuật ngữ lập trình ("Container", "keyframe", "job #", "hàng đợi", "tác vụ", "mã hóa lại", "đường dẫn tuyệt đối"...) và đề xuất câu thay thế dễ hiểu, cả tiếng Anh và tiếng Việt. Cột "Đoán?" đánh dấu `guess` khi tôi không chắc cách dùng từ. Chưa có gì được áp dụng vào mã; chủ dự án duyệt hoặc sửa bảng rồi mới sang Task 2.
 
-Status: **waiting for the owner's approval.** Nothing in `crates/core/src/i18n` is changed by this file.
+Status: **approved by the owner on 2026-11-29** ("áp dụng đi", applying the table as written) and applied in Task 2.
+
+Added while applying (the banned-term test found the same words): `ExportFailureSourceMissing` is now “The original video could not be found.” / “Không tìm thấy video gốc.”, and `ExportFailureFolderMissing` is “The save folder could not be found.” / “Không tìm thấy thư mục lưu.”.
 
 Source: every `Text` arm of `crates/core/src/i18n/en.rs` and `vi.rs` (about 170 keys), read on 2026-11-29. One term, one replacement, used everywhere: **queue / job / task** becomes **export list / export**; **output folder** becomes **save folder** (the word the Browse dialog already uses); **source** becomes **video**.
 

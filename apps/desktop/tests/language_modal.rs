@@ -135,7 +135,7 @@ fn failed_language_save_keeps_modal_open(cx: &mut TestAppContext) {
             Some("Couldn’t save your language. Try again.")
         );
         assert!(window.find("language-modal-body").visible());
-        assert_eq!(window.find("sources-title").label(), Some("Sources"));
+        assert_eq!(window.find("sources-title").label(), Some("Your videos"));
     })
     .unwrap();
     assert!(dir.join("settings.json").is_dir());

@@ -326,7 +326,7 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         let row = window.find("job-7");
         let label = row.label().unwrap();
         assert!(
-            label.contains("Queued") && label.contains("0%") && !label.contains("disk full"),
+            label.contains("Waiting") && label.contains("0%") && !label.contains("disk full"),
             "{label}"
         );
         assert!(window.try_find("job-7-copy-details").is_none());
@@ -437,14 +437,14 @@ fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         for (id, text) in [
-            ("sources-title", "Nguồn"),
+            ("sources-title", "Video của bạn"),
             ("preview-title", "Xem trước"),
-            ("inspector-title", "Thông tin"),
+            ("inspector-title", "Chi tiết"),
             ("timeline-title", "Dòng thời gian"),
             ("preview-empty", "Thêm tệp để xem trước"),
-            ("queue-title", "Hàng đợi"),
-            ("sources-empty", "Chưa có tệp"),
-            ("inspector-empty", "Chọn một tệp để xem thông tin"),
+            ("queue-title", "Danh sách xuất"),
+            ("sources-empty", "Chưa có video"),
+            ("inspector-empty", "Chọn một video để xem chi tiết"),
             ("timeline-empty", "Chưa có đoạn video"),
         ] {
             assert_eq!(window.find(id).label(), Some(text), "{id}");

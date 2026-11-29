@@ -135,7 +135,7 @@ fn dialog_for_jobs(cx: &mut TestAppContext, running: usize) {
     for (language, warning, after, now, later) in [
         (
             Language::English,
-            "3 exports are still running. Updating now stops them.",
+            "3 exports are still going. Updating now stops them.",
             "Update after they finish",
             "Update now and stop them",
             "Later",

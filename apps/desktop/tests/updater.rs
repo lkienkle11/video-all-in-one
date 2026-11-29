@@ -546,7 +546,7 @@ async fn now_installs_at_once_even_with_running_work(cx: &mut TestAppContext) {
     .await;
     assert_eq!(
         label(cx, &app, "update-jobs-running").as_deref(),
-        Some("1 exports are still running. Updating now stops them.")
+        Some("1 exports are still going. Updating now stops them.")
     );
     click(cx, &app, "update-now");
     wait_until(cx, "the install", |_| has(&app.states, "Installed")).await;
