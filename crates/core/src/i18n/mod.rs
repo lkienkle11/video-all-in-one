@@ -188,6 +188,7 @@ pub enum Text {
     UninstallDeleteData,
     UninstallRunningJobs,
     UninstallFailed,
+    SplashStarting,
 }
 
 /// Returns the plain-language reason to show for a failed export.

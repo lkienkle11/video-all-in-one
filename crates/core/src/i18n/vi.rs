@@ -162,5 +162,6 @@ pub fn text(text: Text) -> &'static str {
         Text::UninstallDeleteData => "Xóa luôn cài đặt và danh sách xuất của tôi",
         Text::UninstallRunningJobs => "Đang có {0} lượt xuất chưa xong. Gỡ cài đặt sẽ dừng chúng.",
         Text::UninstallFailed => "Không thể bắt đầu gỡ cài đặt. Chưa có gì bị xóa.",
+        Text::SplashStarting => "Đang khởi động…",
     }
 }

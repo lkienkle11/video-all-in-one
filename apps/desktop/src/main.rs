@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::i18n::{tr, Language, Text};
 use vaio_core::{
@@ -14,6 +14,7 @@ use vaio_desktop::quit_guard::{
     closing_last_window_quits, confirm_window_close, register_quit_action, should_open_on_reopen,
     Quit,
 };
+use vaio_desktop::splash;
 use vaio_desktop::startup_error::{self, StartupFailure};
 use vaio_desktop::state::{AppState, ToolSearch};
 use vaio_desktop::update_wiring::UpdateSetup;
@@ -88,8 +89,21 @@ fn main() {
             })
             .detach();
         }
+        // The splash covers the start-up of this process only; it stays at least a second and
+        // closes when the main window is open. A reopen from the Dock never shows it.
+        let splash = splash::open_splash(
+            cx,
+            channel,
+            AppView::settings_store(channel).read().language,
+        );
+        let shown = Instant::now();
         if open_main_window(cx).is_none() {
+            if let Some(splash) = splash {
+                let _ = splash.update(cx, |_, window, _| window.remove_window());
+            }
             cx.quit();
+        } else if let Some(splash) = splash {
+            splash::close_after_minimum(cx, splash, shown.elapsed());
         }
     });
     // Keep the runtime alive until GPUI has released the workspace and its workers.

@@ -172,5 +172,6 @@ pub fn text(text: Text) -> &'static str {
         Text::UninstallDeleteData => "Also delete my settings and export list",
         Text::UninstallRunningJobs => "{0} exports are still going. Uninstalling stops them.",
         Text::UninstallFailed => "Couldn’t start the uninstall. Nothing was removed.",
+        Text::SplashStarting => "Starting…",
     }
 }
