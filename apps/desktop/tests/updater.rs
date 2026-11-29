@@ -508,11 +508,13 @@ async fn after_jobs_waits_until_no_job_is_running_then_installs(cx: &mut TestApp
     .await;
     click(cx, &app, "update-after-jobs");
     click(cx, &app, "workspace-settings");
+    // The state changes on a background task: wait for it instead of reading it at once (on a slow
+    // runner the notes were still shown, which made this test fail now and then).
+    wait_until(cx, "the waiting state", |cx| {
+        label(cx, &app, "update-state").as_deref() == Some("Waiting for the exports to finish…")
+    })
+    .await;
     assert_eq!(label(cx, &app, "update-notes"), None);
-    assert_eq!(
-        label(cx, &app, "update-state").as_deref(),
-        Some("Waiting for the exports to finish…")
-    );
     assert_eq!(fake.downloads.load(Ordering::SeqCst), 0);
     assert_eq!(fake.installs.load(Ordering::SeqCst), 0);
     finish_job(cx, &app, 0, Succeeded);
