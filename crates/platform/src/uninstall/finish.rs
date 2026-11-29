@@ -112,10 +112,21 @@ pub fn handle_finish_uninstall(
     match run(&request, channel, base) {
         Ok(()) => Some(0),
         Err(error) => {
+            // The app has quit, so nobody reads stderr; leave a file the customer can send.
+            record_failure(&std::env::temp_dir(), &error.to_string());
             eprintln!("{error}");
             Some(1)
         }
     }
+}
+
+/// Name of the file (in the temporary folder) that tells why an uninstall did not finish.
+pub const FAILURE_LOG: &str = "video-all-in-one-uninstall.log";
+
+/// Writes the reason an uninstall stopped after the app had quit. Best effort: a failure to write
+/// the file changes nothing.
+fn record_failure(dir: &Path, message: &str) {
+    let _ = fs::write(dir.join(FAILURE_LOG), format!("{message}\n"));
 }
 
 fn run(
@@ -270,5 +281,14 @@ mod tests {
         assert!(result.is_err());
         assert!(data.join("jobs.db").exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_failed_uninstall_leaves_a_file_with_the_reason() {
+        let (dir, _) = base_with_data();
+        record_failure(&dir, "the removal step exited with 1");
+        let text = fs::read_to_string(dir.join(FAILURE_LOG)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(text.contains("the removal step exited with 1"), "{text}");
     }
 }

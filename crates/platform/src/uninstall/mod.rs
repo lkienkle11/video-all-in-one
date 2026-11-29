@@ -2,6 +2,8 @@
 //! helper that finishes the job after the app has exited.
 
 pub mod commands;
+#[cfg(test)]
+mod commands_tests;
 pub mod finish;
 pub mod guard;
 
