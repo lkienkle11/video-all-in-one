@@ -1,5 +1,6 @@
 pub mod app;
 pub mod commands;
+pub mod diagnostics;
 pub mod quit_guard;
 pub mod startup_error;
 pub mod state;

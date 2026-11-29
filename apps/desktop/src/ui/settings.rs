@@ -1,9 +1,13 @@
 //! Language and update settings.
 
+use crate::{
+    diagnostics::{diagnostics_text, last_audio},
+    ui::toast::{notify, ToastLevel},
+};
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{button::Button, radio::Radio, ActiveTheme, StyledExt};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, App, Context, IntoElement, Render, SharedString, Window};
+use gpui_kit::{div, App, ClipboardItem, Context, IntoElement, Render, SharedString, Window};
 use std::rc::Rc;
 use vaio_core::{
     i18n::{tr, tr_fmt, Language, Text},
@@ -257,6 +261,24 @@ impl Render for SettingsView {
             .when(self.channel.updates_enabled(), |this| {
                 this.child(self.update_section(language))
             })
+            .child(
+                Button::new("settings-copy-diagnostics")
+                    .label(tr(language, Text::SettingsCopyDiagnostics))
+                    .on_click(move |_, window, cx| {
+                        let text = diagnostics_text(
+                            env!("CARGO_PKG_VERSION"),
+                            std::env::consts::OS,
+                            last_audio().as_ref(),
+                        );
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        notify(
+                            window,
+                            cx,
+                            ToastLevel::Success,
+                            tr(language, Text::SettingsDiagnosticsCopied),
+                        );
+                    }),
+            )
     }
 }
 

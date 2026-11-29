@@ -162,5 +162,7 @@ pub fn text(text: Text) -> &'static str {
         Text::QuitMultipleExports => "{0} exports are not finished",
         Text::QuitKeepExporting => "Keep exporting",
         Text::QuitAnyway => "Quit anyway",
+        Text::SettingsCopyDiagnostics => "Copy information for support",
+        Text::SettingsDiagnosticsCopied => "Copied. Paste it into your message to us.",
     }
 }

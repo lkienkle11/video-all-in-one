@@ -1,4 +1,5 @@
 //! Retains preview controls; native calls and bitmap conversion run on a Tokio blocking worker.
+use crate::diagnostics::record_audio;
 use crate::ui::settings::{label, SettingsView};
 use gpui_kit::{
     component::{
@@ -14,7 +15,7 @@ use gpui_kit::{
 use std::{
     path::PathBuf,
     sync::{mpsc, Arc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{runtime::Handle, sync::watch};
 use vaio_core::{
@@ -259,7 +260,21 @@ fn playback(
         ..Snapshot::default()
     };
     let mut pixels: Option<Arc<[u8]>> = None;
+    if let Some(report) = player.audio_report() {
+        record_audio(report);
+    }
+    // The decoder and the output start with playback, so the report is read again after Play
+    // until a decoder is named (at most 3 seconds) and kept for "Copy information for support".
+    let mut waiting_for_audio: Option<Instant> = None;
     loop {
+        if let Some(since) = waiting_for_audio {
+            if let Some(report) = player.audio_report() {
+                if report.codec.is_some() || since.elapsed() > Duration::from_secs(3) {
+                    record_audio(report);
+                    waiting_for_audio = None;
+                }
+            }
+        }
         if let Some(frame) = player.current_frame() {
             if !pixels
                 .as_ref()
@@ -285,6 +300,7 @@ fn playback(
                     snapshot.playing = !snapshot.playing;
                     if snapshot.playing {
                         player.play();
+                        waiting_for_audio = Some(Instant::now());
                     } else {
                         player.pause();
                     }

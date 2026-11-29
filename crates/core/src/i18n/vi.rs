@@ -152,5 +152,7 @@ pub fn text(text: Text) -> &'static str {
         Text::QuitMultipleExports => "{0} lượt xuất chưa hoàn tất",
         Text::QuitKeepExporting => "Tiếp tục xuất",
         Text::QuitAnyway => "Vẫn thoát",
+        Text::SettingsCopyDiagnostics => "Sao chép thông tin để nhờ hỗ trợ",
+        Text::SettingsDiagnosticsCopied => "Đã sao chép. Hãy dán vào tin nhắn gửi cho chúng tôi.",
     }
 }

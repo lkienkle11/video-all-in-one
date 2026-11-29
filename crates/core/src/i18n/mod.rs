@@ -177,11 +177,13 @@ pub enum Text {
     QuitMultipleExports,
     QuitKeepExporting,
     QuitAnyway,
+    SettingsCopyDiagnostics,
+    SettingsDiagnosticsCopied,
 }
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 143] = [
+    pub const ALL: [Text; 145] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -325,6 +327,8 @@ impl Text {
         Text::QuitMultipleExports,
         Text::QuitKeepExporting,
         Text::QuitAnyway,
+        Text::SettingsCopyDiagnostics,
+        Text::SettingsDiagnosticsCopied,
     ];
 }
 

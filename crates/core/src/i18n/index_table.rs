@@ -147,5 +147,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::QuitMultipleExports => 140,
         Text::QuitKeepExporting => 141,
         Text::QuitAnyway => 142,
+        Text::SettingsCopyDiagnostics => 143,
+        Text::SettingsDiagnosticsCopied => 144,
     }
 }
