@@ -1,45 +1,41 @@
 # diff-type-subagents
 
-Delegate work to AI agents of different vendors (CLI agents installed on your machine, or your host's own subagent mechanism). The agent session you are talking to stays the orchestrator: it plans the split, writes each worker's brief, checks every result and reviews the whole branch. The rules are in `SKILL.md`; this page is the short guide for people.
+For each step of work (code, docs, writing, spec, plan, design, mockup, research, review) it asks who does it, then delegates to AI agents of the same or another vendor, or keeps it in the chat, with review. The session you talk to (Claude Code, Codex, Antigravity, Gemini CLI or another agent reading `SKILL.md`) orchestrates; workers are any agent CLI with an adapter, or the host's subagents. Needs `python3` and `git`.
+
+## Install
+Copy this folder to your agent's skills folder, e.g. `~/.claude/skills/` (Claude Code) or `.agents/skills/` in a project (Codex, Antigravity).
 
 ## Commands
-
 | Type | When |
 |---|---|
-| `/diff-type-subagents` | Normal use. Uses your saved configuration and checks that it still fits this machine. If there is no configuration yet, it starts `setup`. |
-| `/diff-type-subagents setup` | First time on a machine. It checks what the machine offers, asks about the few settings that have no default, asks which agent CLIs you have, and (with your permission, which you can remember) tests each one. Every file it writes is shown to you as a diff first. |
-| `/diff-type-subagents reset` | Configure again from the start, for example after changing computer, operating system or the set of installed agents. It first moves your old configuration to `~/.claude/diff-type-subagents.bak-<YYYY-MM-DD-HHMM>/` (nothing is deleted), then runs `setup`. It refuses to run while any delegated run, or any folder or branch the skill made, is still unsettled in any topic of this project; the configuration is shared by every project on this machine, so make sure nothing is running in another project either. |
-| `/diff-type-subagents target: opencode, minimax` | Use only these CLIs as workers for this run. A CLI new to your configuration is tested first; one already verified is only re-checked; the other CLIs are ignored. The host's own subagents are included only if you write `host` in the list, for example `target: host, opencode`. |
+| `/diff-type-subagents` | normal use; scans the machine the first time |
+| `... setup` | choose and test vendors and models again |
+| `... target: a, b` | only these vendors |
+| `... I installed: a, b` | scan again |
 
-`/diff-type-subagents I installed: a, b` tells the skill that these CLIs exist (it is not a filter). On a machine that already has a configuration, `setup` works like `reset`. You never edit a configuration file by hand to get started.
+## Ask in every session (optional)
+An agent loads a skill only when a request matches. To ask in every session of a project, add to `CLAUDE.md`, `AGENTS.md` or your rules file:
 
-## Where your configuration lives
+```text
+Before any step that produces or changes something (code, docs, writing, spec, plan, design, mockup, research), use the diff-type-subagents skill and ask me who does it.
+```
 
-In `~/.claude/diff-type-subagents/`, outside any project, so it is shared by every repository on this machine and is never committed:
+## Language and settings
+Tables are English or Vietnamese: `machine.py lang vi|en` (or tell your agent). Settings live on your machine, never in a project: `~/.claude/diff-type-subagents/`, else `~/.diff-type-subagents/` (`~` is `%USERPROFILE%` on Windows); `DTA_HOME` overrides.
 
-- `policy.md`: your settings (which models are forbidden, fallback order, quota limits, how many runs at once, and so on), what the machine offers, and a first line `Configured for: <hostname> | <operating system and shell> | <date>`.
-- `models.md`: what was verified on this machine about each CLI (models, what each can do, how to start it, how to list its sessions).
+## Adapters
+`scripts/vendors.json` ships codex, claude, agy and gemini. Their flags were read from `--help` (codex, claude, gemini) or official docs only (agy) on 2026-12-04, without a signed-in account: the probe on your machine decides whether a model works. Add others in your own `vendors.json` (template in `references/templates/`).
 
-If the first line no longer matches the machine (you copied the folder, restored a backup, or changed computer), the skill asks you once whether to reconfigure, keep the configuration and update the line, or cancel. It changes nothing before you answer.
+## What the scripts enforce
+Only signed-in vendors can be picked; only probed and confirmed models are planned, only for proven work; no plan without your answer on who does each step; every writing task needs another vendor's review (or your words to skip); no approval before you pick a strategy; drafts stay outside the project until you say where; design and mockups pass only on your words; workers start only with script-built commands; a failure allows only the matching backup; workers stop at their time limit; changes outside allowed paths are caught; worktrees are managed by script, never forced, never into the default branch; bypass flags are refused unless you allowed that flag for that repository.
 
-The skill folder itself holds only the rules and blank starting files (`references/templates/`).
+## What they cannot do
+Force the agent to run them, or to ask about a step it never puts in a topic; judge taste or see a rendered design; verify that a quoted approval is real; see writes to git-ignored paths; judge review quality; confirm a worker session is visible; enforce `policy.md`.
 
-## Fewer questions
+## Optional hook (Claude Code only)
+Blocks bypass flags you have not granted, and makes Claude Code ask before `git push/merge/rebase/reset --hard`, before granting a flag, and when a worker CLI starts around `dta.py`. In `~/.claude/settings.json`, with the skill's real path:
 
-The skill asks its questions in one list, once per topic, and only the ones it cannot already answer from your configuration, your command or the files of the topic. Every question has a default, and one reply ("accept the defaults") answers the whole list, except the questions about running a test of an agent, creating folders and branches, and choosing where agents write: those you always answer in words.
-
-For a few questions (running the test of a new agent CLI, whether to use an independent reviewer, which kinds of mechanical edit may follow a change) you can answer "yes and remember". The answer is saved on this machine only, in your `policy.md`, after you confirm its diff. Say "forget <name>" to remove one, or use `reset`, which clears all of them.
-
-Some things are always asked, whatever you saved: anything that cannot be undone or touches real data, writing outside the folders the approved plan names, merging into your own branch, merging into your main branch (the skill never does that itself), pushing, changing a worker after you approved the table (moving to a backup worker already listed in it is only reported), and the approval of the plan itself.
-
-## Parallel work
-
-Tasks that cannot touch each other (they share no file and do not depend on each other) are split into separate workspaces. Inside a workspace, tasks that run at the same time each get their own folder, and tasks that run alone use the workspace folder. Finished work is merged back step by step: each task into its workspace as it finishes, and at the end, only if you say yes, each workspace into your branch. If a merge conflicts, only that workspace stops, the skill undoes the half-done merge, and asks you to resolve it or give that workspace up.
-
-How many runs go at once is capped by `Parallel limit` in your `policy.md` (3 by default) and by your quota, however many workspaces there are; the skill shows the number when it asks, and you can name another one.
-
-The skill asks you before it creates any workspace folder or branch for this work, every time (the answer is never remembered), and never merges into your main branch by itself. The configuration folder, the probe folders and its own records under the handoff folder (made as soon as the work has a name) are not project files. At the end it asks whether to merge the workspaces into your branch, and then whether to remove the folders and branches it made. It keeps them unless you say yes, and it never removes your own branch, your own folders, or anything with unmerged or uncommitted work.
-
-## Safe by default
-
-Workers are read-only unless you allow writing, and then only in a branch or worktree you allow (never while your own working tree has uncommitted changes). The skill never installs anything and never uses a flag that skips an agent's permission checks.
+```json
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "command": "python3 \"$HOME/.claude/skills/diff-type-subagents/scripts/guard_hook.py\""}]}]}}
+```

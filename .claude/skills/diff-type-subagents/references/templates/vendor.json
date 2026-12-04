@@ -1,0 +1,24 @@
+{
+  "mycli": {
+    "family": "company-name",
+    "binary": "mycli",
+    "version": ["--version"],
+    "login": ["auth", "status"],
+    "login_hint": "mycli auth login",
+    "sessions": "mycli sessions list",
+    "list": {"argv": ["models"], "parser": "lines"},
+    "argv": ["{bin}", "run", "--model", "{model}", "{effort}", "{mode}", "{web}", "{special}", "{prompt}"],
+    "effort": ["--effort", "{effort}"],
+    "efforts": ["low", "medium", "high"],
+    "modes": {"read": ["--read-only"], "write": ["--workspace-write"]},
+    "web": {"args": ["--search"]},
+    "review": {
+      "name": "mycli review",
+      "argv": ["{bin}", "review", "{target}", "--model", "{model}", "{effort}", "{special}"],
+      "target_uncommitted": ["--uncommitted"],
+      "target_base": ["--base", "{base}"]
+    },
+    "special_candidates": [{"flags": ["--flag-that-skips-approvals"], "gives": "what it removes"}],
+    "verified": "date, version, and where each field was read (--help or official docs)"
+  }
+}
