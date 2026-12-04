@@ -1,0 +1,88 @@
+{
+  "codex": {
+    "family": "openai",
+    "binary": "codex",
+    "version": ["--version"],
+    "login": ["login", "status"],
+    "login_hint": "codex login",
+    "sessions": "codex resume --all --include-non-interactive",
+    "list": {"argv": ["debug", "models"], "parser": "codex-json", "fallback": ["debug", "models", "--bundled"]},
+    "list_note": "the list prints even when signed out: it proves nothing",
+    "argv": ["{bin}", "{global}", "exec", "--skip-git-repo-check", "-m", "{model}", "{effort}", "{mode}", "{special}", "{prompt}"],
+    "effort": ["-c", "model_reasoning_effort={effort}"],
+    "efforts": ["low", "medium", "high", "xhigh"],
+    "modes": {"read": ["--sandbox", "read-only"], "write": ["--sandbox", "workspace-write"]},
+    "web": {"global": ["--search"], "note": "--search must come BEFORE 'exec'"},
+    "review": {
+      "name": "codex exec review",
+      "argv": ["{bin}", "exec", "review", "{target}", "-m", "{model}", "{effort}", "{special}"],
+      "target_uncommitted": ["--uncommitted"],
+      "target_base": ["--base", "{base}"]
+    },
+    "special_candidates": [
+      {"flags": ["--dangerously-bypass-approvals-and-sandbox"], "gives": "removes the sandbox and every permission prompt"}
+    ],
+    "verified": "2026-12-04, codex-cli 0.174.0: read from --help; signed out, no model called"
+  },
+  "claude": {
+    "family": "anthropic",
+    "binary": "claude",
+    "version": ["--version"],
+    "login": ["auth", "status"],
+    "login_hint": "claude auth login",
+    "sessions": "claude --resume   (unchecked: whether -p sessions are listed)",
+    "list": {"static": ["fable", "opus", "sonnet", "haiku"]},
+    "list_note": "no list command: these are aliases; full names can be typed",
+    "argv": ["{bin}", "-p", "{prompt}", "--model", "{model}", "{effort}", "{mode}", "{tools}", "{special}"],
+    "effort": ["--effort", "{effort}"],
+    "efforts": ["low", "medium", "high", "xhigh", "max"],
+    "modes": {"read": ["--permission-mode", "dontAsk"], "write": ["--permission-mode", "acceptEdits"]},
+    "tools": {"flag": "--allowedTools", "read": ["Read", "Glob", "Grep"], "write": ["Read", "Glob", "Grep", "Edit", "Write"], "run_read": ["Bash(git hash-object *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git status *)"], "run": ["Bash"], "web": ["WebSearch", "WebFetch"]},
+    "review": {
+      "name": "claude /code-review",
+      "argv": ["{bin}", "-p", "/code-review {effort_value}{target}", "--model", "{model}", "{effort}", "--permission-mode", "dontAsk", "--allowedTools", "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)", "{special}"],
+      "target_uncommitted": "",
+      "target_base": " {base}...HEAD"
+    },
+    "special_candidates": [
+      {"flags": ["--dangerously-skip-permissions"], "gives": "removes every permission prompt"}
+    ],
+    "verified": "2026-12-04, Claude Code 2.1.336: read from --help and docs; signed out, no model called"
+  },
+  "agy": {
+    "family": "google",
+    "binary": "agy",
+    "version": ["--version"],
+    "login": ["models"],
+    "login_hint": "run 'agy' once and sign in inside the interactive window",
+    "sessions": null,
+    "list": {"argv": ["models"], "parser": "lines"},
+    "argv": ["{bin}", "-p", "{prompt}", "--model", "{model}", "{effort}", "{mode}", "{special}"],
+    "effort": ["--effort", "{effort}"],
+    "efforts": ["low", "medium", "high", "xhigh", "max"],
+    "modes": {"read": ["--mode", "plan"], "write": ["--mode", "accept-edits"]},
+    "web": {"note": "reading a URL prompts by default: needs a read_url(...) rule in ~/.gemini/antigravity-cli/settings.json"},
+    "special_candidates": [
+      {"flags": ["--dangerously-skip-permissions"], "gives": "approves every tool, including writes outside the workspace and commands"}
+    ],
+    "verified": "from antigravity.google docs on 2026-12-04 only, never run; the probe decides"
+  },
+  "gemini": {
+    "family": "google",
+    "binary": "gemini",
+    "version": ["--version"],
+    "login": null,
+    "login_hint": "run 'gemini' to sign in; individual accounts are no longer served since 2026-06-18, use agy",
+    "sessions": "gemini --list-sessions",
+    "list": {"argv": ["--list-models"], "parser": "paren"},
+    "list_note": "the list prints even when signed out: it proves nothing",
+    "argv": ["{bin}", "-p", "{prompt}", "-m", "{model}", "{mode}", "{special}"],
+    "efforts": [],
+    "modes": {"read": ["--approval-mode", "plan"], "write": ["--approval-mode", "auto_edit"]},
+    "special_candidates": [
+      {"flags": ["--yolo"], "gives": "approves every action"},
+      {"flags": ["--skip-trust"], "gives": "trusts the folder for that session"}
+    ],
+    "verified": "2026-12-04, gemini 0.72.0: read from --help; signed out"
+  }
+}
