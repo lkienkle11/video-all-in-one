@@ -189,6 +189,16 @@ def fill(items, values):
     return out
 
 
+def effort_args(spec, model, eff):
+    """The effort flag, unless the model name already ends in an effort level (agy lists gemini-4-hydrogen-high):
+    adding --effort to such a name makes the CLI refuse the model."""
+    if not eff:
+        return []
+    if any(model.endswith(f"-{level}") for level in spec.get("efforts", [])):
+        return []
+    return fill(spec.get("effort", []), {"effort": eff})
+
+
 def extras(spec, model):
     return list(spec.get("extra", [])) + list(spec.get("model_extra", {}).get(model, []))
 
@@ -223,7 +233,7 @@ def build(cli, model, effort, mode, prompt, run=False, web=False, path=None):
         "mode": list(spec["modes"][mode]),
         "global": list(spec.get("global", [])) + (spec.get("web", {}).get("global", []) if web else []),
         "web": spec.get("web", {}).get("args", []) if web else [],
-        "effort": fill(spec.get("effort", []), {"effort": eff}) if eff else [],
+        "effort": effort_args(spec, model, eff),
         "special": extras(spec, model) + [f for f in granted(cli, path, mode) if f not in spec["modes"][mode]],
     }
     argv = fill(spec["argv"], values)
@@ -241,7 +251,7 @@ def build_review(cli, model, effort, base=None, path=None):
     eff = effort if effort and effort not in ("-", "default") else ""
     target = review["target_base"] if base else review["target_uncommitted"]
     values = {"bin": [binary], "model": model, "effort_value": eff,
-              "effort": fill(spec.get("effort", []), {"effort": eff}) if eff else [],
+              "effort": effort_args(spec, model, eff),
               "special": extras(spec, model) + granted(cli, path, "read")}
     if isinstance(target, list):
         values["target"] = fill(target, {"base": base or ""})
@@ -488,6 +498,12 @@ def list_models(cli, data):
                 got = parse_models(rule.get("parser", "lines"), out)
             except (ValueError, KeyError):
                 got = []
+            if got and rule.get("strip_effort_suffix"):
+                # The CLI lists one entry per model and effort; the model itself is the base name and the
+                # effort is chosen with the effort flag, so show the base model once with every effort.
+                suffix = re.compile(r"-(?:" + "|".join(map(re.escape, spec.get("efforts", []))) + r")$")
+                base = list(dict.fromkeys(suffix.sub("", m["id"]) for m in got))
+                got = [{"id": b, "efforts": list(spec.get("efforts", []))} for b in base]
             if got:
                 return got
     return []
