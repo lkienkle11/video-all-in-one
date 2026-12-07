@@ -1063,12 +1063,16 @@ def last_run(topic, task):
 
 def all_runs(root):
     for led in Path(root).glob("*/*/ledger.json"):
-        for run in read_json(led, default={"runs": []}).get("runs", []):
+        data = read_json(led, default={"runs": []})
+        # Older topics saved the ledger as a bare list of runs.
+        for run in (data if isinstance(data, list) else data.get("runs", [])):
             yield led.parent, run
 
 
 def is_active(folder, run):
-    return run.get("status") in ("pending", "running") and not (folder / "done").exists()
+    # "pending" only appears in ledgers of the older format; such a run counts only if it was launched.
+    launched = run.get("status") == "running" or (run.get("status") == "pending" and run.get("launched_at"))
+    return bool(launched) and not (folder / "done").exists()
 
 
 class Lock:
@@ -1162,9 +1166,12 @@ def ws_ensure(plan, topic, folder):
                     subprocess.run(["git", "-C", folder, "merge", "--abort"], capture_output=True)
                     raise Refused(f"workspaces conflict at {other}: ask the user to resolve before the final review")
     if plan.get("setup_command"):
-        out = subprocess.run(shlex.split(plan["setup_command"]), cwd=folder, capture_output=True, text=True)
+        # Through the platform shell (/bin/sh on macOS and Linux, cmd.exe via COMSPEC on Windows): a plain split
+        # runs "cd x && npm ci" as a cd program, which does nothing and exits 0.
+        out = subprocess.run(plan["setup_command"], shell=True, cwd=folder, capture_output=True, text=True)
         if out.returncode:
             raise Refused(f"setup command failed in {folder}: {out.stderr.strip()[-500:]}")
+        print(f"setup command ran in {folder}: {(out.stdout.strip().splitlines() or ['(no output)'])[-1]}")
     entry["state"] = "created"
     ws_save(topic, data)
     print(f"created {kind} {folder}" + (f" on {entry['branch']}" if entry["branch"] else " (detached)"))
