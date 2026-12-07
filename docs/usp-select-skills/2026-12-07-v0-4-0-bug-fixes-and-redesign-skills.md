@@ -64,3 +64,35 @@
 - gpui-kit-design-guides
 - gpui-kit
 - diff-type-subagents
+
+## STEP 1c: WRITTEN DESIGN (spec) for the v0.4.0 bug fixes and redesign, after the mockups were accepted:
+- brainstorming
+- vaio-ui-design
+- gpui-kit-design-guides
+- gpui-kit
+- gpui-video-timeline
+- systematic-debugging
+- diff-type-subagents
+
+## STEP 2: IMPLEMENTATION PLAN (spec approved by the owner 2026-12-07, "ok duyệt"):
+- writing-plans
+- test-driven-development
+- gpui-kit
+- gpui-kit-design-guides
+- vaio-ui-design
+- rust
+- structure-codebase
+- diff-type-subagents
+
+## STEP 3-4: WORKSPACE AND EXECUTION (plan approved, owner chose subagent-driven, "subagent đi"):
+- using-git-worktrees
+- subagent-driven-development
+- diff-type-subagents
+- test-driven-development
+- verification-before-completion
+- systematic-debugging
+- rust
+- gpui-kit
+- gpui-kit-design-guides
+- vaio-ui-design
+- gpui-video-timeline
