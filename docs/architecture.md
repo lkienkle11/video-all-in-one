@@ -37,6 +37,7 @@ apps/desktop | Presents the desktop interface and connects it to application ser
 apps/desktop/src/commands | Holds application commands, such as queuing an export job, that the UI runs on a blocking worker.
 apps/desktop/src/ui | Presents the workspace, language selection, Settings and error or update dialogs through the shared modal policy.
 apps/desktop/src/ui/workspace | Composes resizable local-source, preview, inspector, timeline and job queue panels, with asynchronous analysis and playback.
+apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.
 crates/core/src/draft | Holds the segments being edited for a source: the non-overlapping segment list and the typed time text not yet accepted into it.

@@ -1,6 +1,7 @@
 pub mod app;
 pub mod commands;
 pub mod diagnostics;
+pub mod drafts;
 pub mod quit_guard;
 pub mod splash;
 pub mod startup_error;

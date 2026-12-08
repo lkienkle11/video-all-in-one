@@ -172,5 +172,14 @@ pub fn text(text: Text) -> &'static str {
         Text::SettingsTimeUnitSaveFailed => "Không thể lưu đơn vị thời gian. Hãy thử lại.",
         Text::SettingsThemeSaveFailed => "Không thể lưu giao diện. Hãy thử lại.",
         Text::SettingsOtherSaveFailed => "Không thể lưu cài đặt. Hãy thử lại.",
+        Text::SegmentName => "Đoạn {0}",
+        Text::SegmentShortHint => "< 1 giây",
+        Text::SegmentErrorFraction => "Chỉ nhập số giây nguyên, như 90, 01:30 hoặc 00:01:30.",
+        Text::SegmentErrorInvalidSeconds => "Nhập thời gian như 90, 01:30 hoặc 00:01:30.",
+        Text::SegmentErrorOverlaps => "Đoạn này bị chồng lên đoạn khác.",
+        Text::SegmentErrorTooShort => "Mỗi đoạn phải dài ít nhất 1 giây.",
+        Text::SegmentAddAtEnd => "Hãy lùi khỏi cuối video để thêm đoạn.",
+        Text::SegmentAddOverlaps => "Vị trí này đã nằm trong một đoạn khác.",
+        Text::SegmentAddNoRoom => "Không đủ khoảng trống tại đây (cần ít nhất 1 giây).",
     }
 }

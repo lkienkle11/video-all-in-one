@@ -169,5 +169,14 @@ pub(super) fn index(t: Text) -> usize {
         Text::SettingsTimeUnitSaveFailed => 162,
         Text::SettingsThemeSaveFailed => 163,
         Text::SettingsOtherSaveFailed => 164,
+        Text::SegmentName => 165,
+        Text::SegmentShortHint => 166,
+        Text::SegmentErrorFraction => 167,
+        Text::SegmentErrorInvalidSeconds => 168,
+        Text::SegmentErrorOverlaps => 169,
+        Text::SegmentErrorTooShort => 170,
+        Text::SegmentAddAtEnd => 171,
+        Text::SegmentAddOverlaps => 172,
+        Text::SegmentAddNoRoom => 173,
     }
 }

@@ -178,5 +178,14 @@ pub fn text(text: Text) -> &'static str {
         Text::SettingsTimeUnitSaveFailed => "Couldn’t save the time unit. Try again.",
         Text::SettingsThemeSaveFailed => "Couldn’t save the theme. Try again.",
         Text::SettingsOtherSaveFailed => "Couldn’t save your settings. Try again.",
+        Text::SegmentName => "Segment {0}",
+        Text::SegmentShortHint => "< 1 s",
+        Text::SegmentErrorFraction => "Enter whole seconds only, like 90, 01:30 or 00:01:30.",
+        Text::SegmentErrorInvalidSeconds => "Enter a time like 90, 01:30 or 00:01:30.",
+        Text::SegmentErrorOverlaps => "This overlaps another segment.",
+        Text::SegmentErrorTooShort => "A segment must be at least 1 second long.",
+        Text::SegmentAddAtEnd => "Move back from the end of the video to add a segment.",
+        Text::SegmentAddOverlaps => "A segment already covers this position.",
+        Text::SegmentAddNoRoom => "Not enough free space here (at least 1 second is needed).",
     }
 }

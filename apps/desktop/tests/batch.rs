@@ -9,8 +9,9 @@ use vaio_core::{
         export::{CutMode, ExportMode},
         job::{JobKind, JobState},
         media::MediaInfo,
-        time::TimeMs,
+        time::{TimeMs, TimeUnit},
     },
+    draft::{list::Edge, times::SourceTimes},
     i18n::{tr_fmt, Language, Text},
     ports::{events::EventSender, export_runner::ExportRunner, JobStore},
     services::job_scheduler::{JobScheduler, Limits},
@@ -91,12 +92,25 @@ fn input(fixture: &Fixture, name: &str, draft: Option<SourceDraft>) -> BatchInpu
     }
 }
 
-fn rows(rows: &[(&str, &str)]) -> SourceDraft {
+fn rows(pairs: &[(&str, &str)]) -> SourceDraft {
+    let mut times = SourceTimes::default();
+    let duration = TimeMs(10_000);
+    let mut cursor = TimeMs(0);
+    for &(start, end) in pairs {
+        let pos = TimeMs::parse(start)
+            .ok()
+            .filter(|&t| t < duration && times.list().at(t).is_none())
+            .unwrap_or(cursor);
+        if let Ok(id) = times.add_at(pos, duration, TimeUnit::Milliseconds) {
+            times.type_edge(id, Edge::Start, start, TimeUnit::Seconds, duration);
+            times.type_edge(id, Edge::End, end, TimeUnit::Seconds, duration);
+            if let Some(seg) = times.list().segments().iter().find(|s| s.id() == id) {
+                cursor = seg.end();
+            }
+        }
+    }
     SourceDraft {
-        rows: rows
-            .iter()
-            .map(|(start, end)| (start.to_string(), end.to_string()))
-            .collect(),
+        times,
         ..SourceDraft::default()
     }
 }
@@ -113,7 +127,7 @@ fn payload(fixture: &Fixture, index: usize) -> (JobKind, JobState, ExportJobPayl
 #[test]
 fn process_all_creates_one_job_per_configured_source() {
     let f = fixture("one-per-source");
-    let mut merged = rows(&[("1", "2"), ("nope", "3"), ("4", "5")]);
+    let mut merged = rows(&[("1", "2"), ("4", "5")]);
     merged.mode = ExportMode::Merged;
     merged.cut = CutMode::Precise;
     merged.stem = "joined".into();
@@ -121,12 +135,14 @@ fn process_all_creates_one_job_per_configured_source() {
         input(&f, "a.mp4", Some(rows(&[("0", "3")]))),
         input(&f, "b.mp4", Some(merged)),
         input(&f, "c.mp4", Some(rows(&[("0", "11")]))),
+        input(&f, "d.mp4", Some(rows(&[("1", "2"), ("nope", "3")]))),
     ];
 
     let outcome = process_all(&f.scheduler, &inputs).unwrap();
 
-    // c.mp4 has only a row beyond the duration: it counts as having no valid row.
-    assert_eq!(outcome.skipped, 1);
+    // c.mp4 has a segment beyond duration and d.mp4 has an unparseable segment:
+    // export_segments rejects both sources instead of silently dropping bad rows.
+    assert_eq!(outcome.skipped, 2);
     assert_eq!(outcome.jobs.len(), 2);
     assert_eq!(f.store.list().unwrap().len(), 2);
     let (kind, state, first) = payload(&f, 0);
@@ -144,6 +160,7 @@ fn process_all_creates_one_job_per_configured_source() {
     assert_eq!(second.stem, "joined");
     assert_eq!(second.out_dir, f.dir.join("b-export"));
     assert!(!f.dir.join("c-export").exists());
+    assert!(!f.dir.join("d-export").exists());
 }
 
 #[test]

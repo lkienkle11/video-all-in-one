@@ -11,6 +11,7 @@ use vaio_core::i18n::{tr, Text};
 
 pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl IntoElement {
     let language = view.language(cx);
+    let unit = view.settings.read(cx).time_unit();
     let state = view.state.read(cx);
     div()
         .id("workspace-sources")
@@ -46,7 +47,7 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                             .file_name()
                             .unwrap_or_default()
                             .to_string_lossy(),
-                        source.info().duration
+                        source.info().duration.format(unit)
                     );
                     Button::new(SharedString::from(format!(
                         "source:{}",

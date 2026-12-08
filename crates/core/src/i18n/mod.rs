@@ -200,6 +200,15 @@ pub enum Text {
     SettingsTimeUnitSaveFailed,
     SettingsThemeSaveFailed,
     SettingsOtherSaveFailed,
+    SegmentName,
+    SegmentShortHint,
+    SegmentErrorFraction,
+    SegmentErrorInvalidSeconds,
+    SegmentErrorOverlaps,
+    SegmentErrorTooShort,
+    SegmentAddAtEnd,
+    SegmentAddOverlaps,
+    SegmentAddNoRoom,
 }
 
 /// Returns the plain-language reason to show for a failed export.

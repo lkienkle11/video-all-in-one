@@ -84,6 +84,7 @@ impl ExportRunner for GatedRunner {
 
 struct Harness {
     handle: gpui_kit::AnyWindowHandle,
+    state: Entity<AppState>,
     view: Entity<WorkspaceView>,
     store: Arc<dyn JobStore>,
     gate: Arc<Semaphore>,
@@ -91,6 +92,16 @@ struct Harness {
 }
 
 fn open(cx: &mut TestAppContext, language: Language, limits: Limits) -> Harness {
+    open_at_size(cx, language, limits, 1400., 1600.)
+}
+
+fn open_at_size(
+    cx: &mut TestAppContext,
+    language: Language,
+    limits: Limits,
+    width: f32,
+    height: f32,
+) -> Harness {
     cx.update(gpui_kit::init);
     let dir = directory("work");
     let store: Arc<dyn JobStore> = Arc::new(SqliteJobStore::new(
@@ -118,10 +129,11 @@ fn open(cx: &mut TestAppContext, language: Language, limits: Limits) -> Harness 
             ..Default::default()
         })
         .unwrap();
-    let (handle, view) = cx.update(|cx| {
+    let (handle, state, view) = cx.update(|cx| {
         let state = cx.new(|_| {
             AppState::new(runtime().handle().clone(), Some(tools()), rx).with_scheduler(scheduler)
         });
+        let state_for_window = state.clone();
         let settings = cx.new(|cx| {
             SettingsView::new(
                 settings_store,
@@ -131,22 +143,28 @@ fn open(cx: &mut TestAppContext, language: Language, limits: Limits) -> Harness 
                 cx,
             )
         });
-        gpui_kit::open_window(
+        let (handle, view) = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Default::default(),
-                    size(px(1400.), px(1600.)),
+                    size(px(width), px(height)),
                 ))),
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| WorkspaceView::with_audio(state, settings, false, window, cx)),
+            |window, cx| {
+                cx.new(|cx| {
+                    WorkspaceView::with_audio(state_for_window, settings, false, window, cx)
+                })
+            },
         )
-        .unwrap()
+        .unwrap();
+        (handle, state, view)
     });
     cx.run_until_parked();
     Harness {
         handle,
+        state,
         view,
         store,
         gate,
@@ -154,7 +172,8 @@ fn open(cx: &mut TestAppContext, language: Language, limits: Limits) -> Harness 
     }
 }
 
-async fn make_fixture(path: PathBuf) {
+async fn make_fixture_secs(path: PathBuf, secs: u32) {
+    let duration = secs.to_string();
     runtime()
         .spawn_blocking(move || {
             let output = std::process::Command::new(tools().ffmpeg)
@@ -167,7 +186,7 @@ async fn make_fixture(path: PathBuf) {
                     "-i",
                     "testsrc2=size=320x240:rate=25",
                     "-t",
-                    "8",
+                    &duration,
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -188,15 +207,30 @@ async fn make_fixture(path: PathBuf) {
         .unwrap();
 }
 
+async fn make_fixture(path: PathBuf) {
+    make_fixture_secs(path, 8).await;
+}
+
 /// Creates the 8 s fixture next to nothing else and adds it as the selected source.
 async fn add_source(cx: &mut TestAppContext, harness: &Harness, name: &str) -> PathBuf {
     let path = harness.dir.join(name);
     make_fixture(path.clone()).await;
+    let info = probe_and_add_source(cx, harness, &path).await;
+    assert_eq!(info.duration.0, 8_000);
+    path
+}
+
+async fn probe_and_add_source(
+    cx: &mut TestAppContext,
+    harness: &Harness,
+    path: &Path,
+) -> vaio_core::domain::media::MediaInfo {
+    let path_owned = path.to_path_buf();
     let task = cx
         .update_window(harness.handle, |_, window, cx| {
-            harness.view.update(cx, |view, cx| {
-                view.add_source_path(path.clone(), window, cx)
-            })
+            harness
+                .view
+                .update(cx, |view, cx| view.add_source_path(path_owned, window, cx))
         })
         .unwrap();
     // A bounded wait: a stuck analysis fails this test in 30 seconds instead of hanging CI.
@@ -208,9 +242,8 @@ async fn add_source(cx: &mut TestAppContext, harness: &Harness, name: &str) -> P
         .await
         .expect("timed out analysing the fixture")
         .unwrap();
-    assert_eq!(info.duration.0, 8_000);
     cx.run_until_parked();
-    path
+    info
 }
 
 async fn sleep(ms: u64) {
@@ -325,13 +358,353 @@ fn field_value(cx: &mut TestAppContext, harness: &Harness, id: &str) -> String {
     .unwrap()
 }
 
+fn switch_time_unit(cx: &mut TestAppContext, harness: &Harness, id: &'static str) {
+    click(cx, harness, "workspace-settings");
+    click(cx, harness, id);
+    click(cx, harness, "settings-close");
+}
+
+fn try_find(cx: &mut TestAppContext, harness: &Harness, id: &str) -> bool {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id.to_owned()).is_some()
+    })
+    .unwrap()
+}
+
 #[gpui_kit::test]
-async fn set_start_from_preview_fills_the_start_field(cx: &mut TestAppContext) {
+async fn add_without_preview_uses_the_first_free_gap(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    select_source_now(cx, &harness, &source);
+    cx.update_window(harness.handle, |_, window, cx| {
+        for _ in 0..2 {
+            window.render_frame(cx);
+            assert_eq!(window.find("preview-play").disabled(), Some(true));
+            window.click("segment-add", cx);
+        }
+    })
+    .unwrap();
+    assert_eq!(field_value(cx, &harness, "segment-2-start"), "00:00:05");
+    assert_eq!(field_value(cx, &harness, "segment-2-end"), "00:00:08");
+}
+
+#[gpui_kit::test]
+async fn invalid_time_replacement_keeps_the_last_committed_end(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = harness.dir.join("clip.mp4");
+    make_fixture_secs(source.clone(), 40).await;
+    probe_and_add_source(cx, &harness, &source).await;
+    click(cx, &harness, "segment-add");
+    type_into(cx, &harness, "segment-1-end".into(), "30");
+    click(cx, &harness, "segment-1-start");
+    cx.update(|cx| {
+        let draft = harness.state.read(cx).draft(&source).unwrap();
+        assert_eq!(draft.times.list().segments()[0].end().0, 30_000);
+    });
+
+    type_into(cx, &harness, "segment-1-end".into(), "4");
+    cx.update_window(harness.handle, |_, window, cx| window.input("5", cx))
+        .unwrap();
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "45");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).as_deref(),
+        Some(tr_fmt(Language::English, Text::SegmentErrorBeyond, &["00:00:40"]).as_str())
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+    cx.update(|cx| {
+        let draft = harness.state.read(cx).draft(&source).unwrap();
+        assert_eq!(draft.times.list().segments()[0].end().0, 30_000);
+    });
+}
+
+#[gpui_kit::test]
+async fn switching_to_milliseconds_revalidates_a_pending_fraction(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = add_source(cx, &harness, "clip.mp4").await;
+    click(cx, &harness, "segment-add");
+    type_into(cx, &harness, "segment-1-start".into(), "1.5");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).as_deref(),
+        Some(tr(Language::English, Text::SegmentErrorFraction))
+    );
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "1.5");
+    assert!(button_disabled(cx, &harness, "process-all-button"));
+    add_source(cx, &harness, "other.mp4").await;
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    assert!(
+        !button_disabled(cx, &harness, "process-all-button"),
+        "the accepted fraction must make the unselected draft ready for Process All"
+    );
+    select_source_now(cx, &harness, &source);
+    cx.run_until_parked();
+    assert!(label_of(cx, &harness, "segment-1-error".into()).is_none());
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01.500");
+    assert!(!button_disabled(cx, &harness, "export-button"));
+    cx.update(|cx| {
+        let draft = harness.state.read(cx).draft(&source).unwrap();
+        assert_eq!(draft.times.list().segments()[0].start().0, 1_500);
+    });
+}
+
+#[gpui_kit::test]
+async fn segment_field_labels_are_visible_at_the_minimum_size(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 960., 600.);
+    add_source(cx, &harness, "clip.mp4").await;
+    click(cx, &harness, "segment-add");
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        for (label, field, key) in [
+            (
+                "segment-1-start-label",
+                "segment-1-start",
+                Text::SegmentStart,
+            ),
+            ("segment-1-end-label", "segment-1-end", Text::SegmentEnd),
+        ] {
+            let label = window.find(label);
+            let field = window.find(field);
+            assert!(label.visible() && field.visible());
+            assert_eq!(label.label(), Some(tr(Language::English, key)));
+            assert!(label.bounds().bottom() <= field.bounds().top());
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn source_duration_follows_the_display_unit(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let path = add_source(cx, &harness, "clip.mp4").await;
+    let id = format!("source:{}", path.display());
+    assert_eq!(
+        label_of(cx, &harness, id.clone()).as_deref(),
+        Some("clip.mp4 · 00:00:08")
+    );
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    assert_eq!(
+        label_of(cx, &harness, id).as_deref(),
+        Some("clip.mp4 · 00:00:08.000")
+    );
+}
+
+#[gpui_kit::test]
+async fn rows_and_preview_default_to_seconds_without_milliseconds(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    assert_eq!(
+        label_of(cx, &harness, "preview-position".into()).unwrap(),
+        "00:00:00 / 00:00:08"
+    );
+    click(cx, &harness, "segment-add");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-name".into()).unwrap(),
+        "Segment 1"
+    );
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:00");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:05");
+
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:00.000");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:05.000");
+}
+
+#[gpui_kit::test]
+async fn switching_time_unit_updates_display_without_changing_stored_values(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    add_row(cx, &harness, 1, "00:00:01.250", "00:00:04.750");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01.250");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:04.750");
+
+    switch_time_unit(cx, &harness, "settings-unit-seconds");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:04");
+    assert_eq!(
+        label_of(cx, &harness, "preview-position".into()).unwrap(),
+        "00:00:00 / 00:00:08"
+    );
+
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01.250");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:04.750");
+    click(cx, &harness, "export-button");
+    wait_until(cx, "the queued job", || {
+        !harness.store.list().unwrap().is_empty()
+    })
+    .await;
+    let (_, payload) = payload_of(&harness, 0);
+    assert_eq!(payload.segments, vec![(1_250, 4_750)]);
+}
+
+#[gpui_kit::test]
+async fn retyping_the_shown_seconds_preserves_hidden_milliseconds(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = harness.dir.join("clip.mp4");
+    make_fixture_secs(source.clone(), 53).await;
+    probe_and_add_source(cx, &harness, &source).await;
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    add_row(cx, &harness, 1, "1.200", "52.700");
+    switch_time_unit(cx, &harness, "settings-unit-seconds");
+
+    for (field, prefix, last_digit, shown) in [
+        ("segment-1-start", "00:00:0", "1", "00:00:01"),
+        ("segment-1-end", "00:00:5", "2", "00:00:52"),
+    ] {
+        assert_eq!(field_value(cx, &harness, field), shown);
+        type_into(cx, &harness, field.into(), prefix);
+        cx.update_window(harness.handle, |_, window, cx| window.input(last_digit, cx))
+            .unwrap();
+        assert_eq!(field_value(cx, &harness, field), shown);
+    }
+    click(cx, &harness, "export-button");
+    wait_until(cx, "the queued job", || {
+        !harness.store.list().unwrap().is_empty()
+    })
+    .await;
+    let (_, payload) = payload_of(&harness, 0);
+    assert_eq!(payload.segments, vec![(1_200, 52_700)]);
+}
+
+#[gpui_kit::test]
+async fn fraction_is_rejected_in_seconds_mode_and_subsecond_segment_shows_hint(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "1.5", "4");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).as_deref(),
+        Some(tr(Language::English, Text::SegmentErrorFraction))
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    type_into(cx, &harness, "segment-1-start".into(), "5.200");
+    type_into(cx, &harness, "segment-1-end".into(), "5.600");
+    switch_time_unit(cx, &harness, "settings-unit-seconds");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:05");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:05");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-short".into()).as_deref(),
+        Some("< 1 s")
+    );
+    assert!(label_of(cx, &harness, "segment-1-error".into()).is_none());
+    assert!(!button_disabled(cx, &harness, "export-button"));
+}
+
+#[gpui_kit::test]
+async fn add_segment_refusal_and_row_selection(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let path = add_source(cx, &harness, "clip.mp4").await;
+    preview_ready(cx, &harness).await;
+    click(cx, &harness, "preview-seek");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let position = loop {
+        cx.run_until_parked();
+        let readout = label_of(cx, &harness, "preview-position".into()).unwrap();
+        let (position, _) = readout.split_once(" / ").unwrap();
+        if position != "00:00:00" {
+            break position.to_owned();
+        }
+        assert!(Instant::now() < deadline, "preview did not seek");
+        sleep(20).await;
+    };
+    click(cx, &harness, "segment-add");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), position);
+    assert!(label_of(cx, &harness, "segment-add-hint".into()).is_none());
+    click(cx, &harness, "segment-add");
+    assert!(label_of(cx, &harness, "segment-add-hint".into()).is_some());
+    assert!(!try_find(cx, &harness, "segment-2-start"));
+
+    // Clear selection, then click the row to verify clicking selects it again.
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |d| d.selected = None)
+        });
+        assert!(harness.state.read(cx).selected_times().is_some());
+    });
+    click(cx, &harness, "segment-1");
+    cx.update(|cx| {
+        assert_eq!(
+            harness.state.read(cx).draft(&path).and_then(|d| d.selected),
+            Some(vaio_core::draft::list::SegmentId(1))
+        );
+    });
+}
+
+#[gpui_kit::test]
+async fn overlap_typed_in_row_2_shows_error_and_disables_export(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    add_row(cx, &harness, 1, "3", "6");
+    add_row(cx, &harness, 2, "0", "4");
+    assert_eq!(
+        label_of(cx, &harness, "segment-2-error".into()).as_deref(),
+        Some(tr(Language::English, Text::SegmentErrorOverlaps))
+    );
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let start = window.find("segment-2-start").bounds();
+        let end = window.find("segment-2-end").bounds();
+        let error = window.find("segment-2-error").bounds();
+        let preview = window.find("segment-2-end-preview").bounds();
+        assert!(
+            error.left() >= start.right()
+                && error.top() >= end.bottom()
+                && error.bottom() <= preview.top(),
+            "overlap error should appear directly under the end field: {error:?}"
+        );
+    })
+    .unwrap();
+    assert!(button_disabled(cx, &harness, "export-button"));
+}
+
+#[gpui_kit::test]
+async fn readding_source_with_shorter_duration_shows_error_and_disables_export(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let path = add_source(cx, &harness, "clip.mp4").await;
+    click(cx, &harness, "segment-add");
+    assert!(!button_disabled(cx, &harness, "export-button"));
+
+    make_fixture_secs(path.clone(), 3).await;
+    let info = probe_and_add_source(cx, &harness, &path).await;
+    assert_eq!(info.duration.0, 3_000);
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:05");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        tr_fmt(Language::English, Text::SegmentErrorBeyond, &["00:00:03"])
+    );
+    assert!(button_disabled(cx, &harness, "export-button"));
+}
+
+#[gpui_kit::test]
+async fn set_start_from_preview_fills_the_focused_start_field(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     add_source(cx, &harness, "clip.mp4").await;
     preview_ready(cx, &harness).await;
     add_row(cx, &harness, 1, "2", "5");
+    click(cx, &harness, "segment-1-start");
     let position = label_of(cx, &harness, "preview-position".into()).unwrap();
     click(cx, &harness, "segment-1-start-preview");
     assert_eq!(
@@ -341,17 +714,22 @@ async fn set_start_from_preview_fills_the_start_field(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn set_end_from_preview_fills_the_end_field(cx: &mut TestAppContext) {
+async fn rejected_preview_end_keeps_the_field_and_export_available(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     add_source(cx, &harness, "clip.mp4").await;
     preview_ready(cx, &harness).await;
-    add_row(cx, &harness, 1, "2", "5");
-    let position = label_of(cx, &harness, "preview-position".into()).unwrap();
+    add_row(cx, &harness, 1, "2", "00:00:05");
+    let previous = field_value(cx, &harness, "segment-1-end");
     click(cx, &harness, "segment-1-end-preview");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), previous);
     assert_eq!(
-        field_value(cx, &harness, "segment-1-end"),
-        position.split(" / ").next().unwrap()
+        label_of(cx, &harness, "segment-1-preview-message".into()).as_deref(),
+        Some(tr(Language::English, Text::SegmentErrorReversed))
+    );
+    assert!(
+        !button_disabled(cx, &harness, "export-button"),
+        "a rejected preview update must leave the valid draft exportable"
     );
 }
 
@@ -373,7 +751,7 @@ async fn buttons_are_disabled_until_a_video_is_loaded(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn end_before_start_still_shows_the_existing_row_error(cx: &mut TestAppContext) {
+async fn preview_refusal_clears_after_editing_the_other_field(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     add_source(cx, &harness, "clip.mp4").await;
@@ -381,8 +759,13 @@ async fn end_before_start_still_shows_the_existing_row_error(cx: &mut TestAppCon
     add_row(cx, &harness, 1, "2", "5");
     click(cx, &harness, "segment-1-end-preview");
     assert_eq!(
-        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
+        label_of(cx, &harness, "segment-1-preview-message".into()).unwrap(),
         tr(Language::English, Text::SegmentErrorReversed)
+    );
+    type_into(cx, &harness, "segment-1-start".into(), "1");
+    assert_eq!(
+        label_of(cx, &harness, "segment-1-preview-message".into()),
+        None
     );
 }
 
@@ -404,7 +787,12 @@ async fn valid_segments_create_a_queued_job(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     let source = add_source(cx, &harness, "clip.mp4").await;
+    switch_time_unit(cx, &harness, "settings-unit-ms");
     add_row(cx, &harness, 1, "1", "00:00:03.500");
+    cx.update(|cx| {
+        let draft = harness.state.read(cx).draft(&source).unwrap();
+        assert_eq!(draft.times.list().segments()[0].end().0, 3_500);
+    });
     assert!(!button_disabled(cx, &harness, "export-button"));
     click(cx, &harness, "export-button");
     wait_until(cx, "the queued job", || {
@@ -441,8 +829,8 @@ async fn invalid_time_text_marks_the_row_and_blocks_export(cx: &mut TestAppConte
     assert!(button_disabled(cx, &harness, "export-button"), "empty list");
     add_row(cx, &harness, 1, "abc", "3");
     assert_eq!(
-        label_of(cx, &harness, "segment-1-error".into()).unwrap(),
-        tr(Language::English, Text::SegmentErrorInvalid)
+        label_of(cx, &harness, "segment-1-error".into()).as_deref(),
+        Some(tr(Language::English, Text::SegmentErrorInvalidSeconds))
     );
     assert!(button_disabled(cx, &harness, "export-button"));
     type_into(cx, &harness, "segment-1-start".into(), "1");
@@ -451,11 +839,7 @@ async fn invalid_time_text_marks_the_row_and_blocks_export(cx: &mut TestAppConte
     type_into(cx, &harness, "segment-1-end".into(), "9");
     assert_eq!(
         label_of(cx, &harness, "segment-1-error".into()).unwrap(),
-        tr_fmt(
-            Language::English,
-            Text::SegmentErrorBeyond,
-            &["00:00:08.000"]
-        )
+        tr_fmt(Language::English, Text::SegmentErrorBeyond, &["00:00:08"])
     );
     assert!(button_disabled(cx, &harness, "export-button"));
     click(cx, &harness, "segment-1-remove");
@@ -499,9 +883,9 @@ async fn three_segments_merged_creates_one_merge_job(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     add_source(cx, &harness, "clip.mp4").await;
-    add_row(cx, &harness, 1, "0", "1");
+    add_row(cx, &harness, 1, "4", "5");
     add_row(cx, &harness, 2, "2", "3");
-    add_row(cx, &harness, 3, "4", "5");
+    add_row(cx, &harness, 3, "0", "1");
     click(cx, &harness, "export-mode-merged");
     click(cx, &harness, "export-button");
     wait_until(cx, "the merge job", || {

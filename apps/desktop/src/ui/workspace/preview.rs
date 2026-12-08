@@ -157,7 +157,9 @@ impl PreviewView {
 
 impl Render for PreviewView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let language = self.settings.read(cx).language();
+        let settings = self.settings.read(cx);
+        let language = settings.language();
+        let unit = settings.time_unit();
         div()
             .id("workspace-preview")
             .test_support()
@@ -233,7 +235,11 @@ impl Render for PreviewView {
                         )
                         .child(label(
                             "preview-position",
-                            format!("{} / {}", self.snapshot.position, self.snapshot.duration),
+                            format!(
+                                "{} / {}",
+                                self.snapshot.position.format(unit),
+                                self.snapshot.duration.format(unit)
+                            ),
                         )),
                 )
             })

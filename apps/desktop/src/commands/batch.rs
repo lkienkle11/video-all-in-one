@@ -1,17 +1,14 @@
 //! Process All: one export job per configured source, queued all together or not at all.
 use crate::{
-    commands::{
-        export::{
-            check_source_file, default_output_dir, default_stem, error_key, plan_export_job,
-            ExportCommandError, ExportOptions,
-        },
-        segment_rows::check_row,
+    commands::export::{
+        check_source_file, default_output_dir, default_stem, error_key, plan_export_job,
+        ExportCommandError, ExportOptions,
     },
     state::SourceDraft,
 };
 use std::path::PathBuf;
 use vaio_core::{
-    domain::{export::PlanError, job::JobId, media::MediaInfo, segment::Segment, time::TimeMs},
+    domain::{export::PlanError, job::JobId, media::MediaInfo},
     i18n::{tr, tr_fmt, Language, Text},
     services::job_scheduler::JobScheduler,
 };
@@ -59,12 +56,11 @@ pub fn process_all(
             source: Some(input.path.clone()),
             error,
         };
-        let rows = input
+        let segments = input
             .draft
             .as_ref()
-            .map(|draft| valid_rows(draft, input.info.duration))
-            .unwrap_or_default();
-        let (Some(draft), false) = (&input.draft, rows.is_empty()) else {
+            .and_then(|draft| draft.times.export_segments(input.info.duration));
+        let (Some(draft), Some(rows)) = (&input.draft, segments) else {
             skipped += 1;
             continue;
         };
@@ -112,15 +108,6 @@ pub fn process_all(
         skipped,
         unavailable,
     })
-}
-
-/// The rows of the draft that parse and fit inside the source; the others are left out.
-pub fn valid_rows(draft: &SourceDraft, duration: TimeMs) -> Vec<Segment> {
-    draft
-        .rows
-        .iter()
-        .filter_map(|(start, end)| check_row(start, end, duration).ok())
-        .collect()
 }
 
 /// The localized sentence the UI shows after Process All finished.

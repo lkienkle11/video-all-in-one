@@ -30,7 +30,8 @@ impl Render for ExportPanel {
             .test_support()
             .v_flex()
             .min_w_0()
-            .gap_2()
+            .gap_1()
+            .when(!compact, |this| this.gap_2())
             .child(label("export-title", tr(language, Text::ExportTitle)).font_semibold())
             .child(
                 div()

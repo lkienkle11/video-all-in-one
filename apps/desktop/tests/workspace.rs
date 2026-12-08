@@ -175,11 +175,10 @@ async fn adding_a_local_file_lists_it_with_duration(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.elements().iter().any(|element| {
-            element.label().is_some_and(|label| {
-                label.contains("nguồn video.mp4") && label.contains("00:01.000")
-            })
-        }));
+        assert!(window
+            .elements()
+            .iter()
+            .any(|element| element.label() == Some("nguồn video.mp4 · 00:00:01")));
         assert!(window.try_find("preview-empty").is_none());
         assert!(window.find("preview-play").visible());
         assert!(window
@@ -243,6 +242,10 @@ async fn adding_a_local_file_lists_it_with_duration(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-settings", cx);
+        window.click("settings-unit-ms", cx);
+        window.click("settings-close", cx);
         window.render_frame(cx);
         let text = window.find("preview-position");
         let position = vaio_core::domain::time::TimeMs::parse(

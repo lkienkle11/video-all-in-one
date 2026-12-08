@@ -3,7 +3,7 @@
 mod folder;
 #[path = "export_panel_view.rs"]
 mod view;
-use super::segment_editor::{text_node, SegmentEditor};
+use super::segments::{text_node, SegmentEditor};
 use crate::{
     commands::{
         batch::{outcome_message, process_all, BatchError, BatchOutcome},
@@ -191,8 +191,8 @@ impl ExportPanel {
         let (cut, mode) = (self.cut, self.mode);
         let folder = self.folder.read(cx).value().trim().to_owned();
         let stem = self.stem.read(cx).value().trim().to_owned();
-        self.state.update(cx, |state, _| {
-            state.edit_draft(&path, |draft| {
+        self.state.update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |draft| {
                 draft.cut = cut;
                 draft.mode = mode;
                 draft.folder = folder;

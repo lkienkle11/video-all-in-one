@@ -33,7 +33,7 @@ mod export_panel;
 mod inspector;
 mod job_queue_panel;
 mod preview;
-mod segment_editor;
+mod segments;
 mod source_list;
 mod timeline_placeholder;
 mod toolbar;
@@ -42,7 +42,7 @@ pub struct WorkspaceView {
     state: Entity<AppState>,
     settings: Entity<SettingsView>,
     preview: Entity<preview::PreviewView>,
-    editor: Entity<segment_editor::SegmentEditor>,
+    editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
     queue_collapsed_override: Option<bool>,
     /// How many failed and finished jobs the toasts have already reported.
@@ -76,7 +76,7 @@ impl WorkspaceView {
         let preview =
             cx.new(|cx| preview::PreviewView::new(runtime, audio, settings.clone(), window, cx));
         let editor = cx.new(|cx| {
-            segment_editor::SegmentEditor::new(
+            segments::SegmentEditor::new(
                 state.clone(),
                 settings.clone(),
                 preview.clone(),
