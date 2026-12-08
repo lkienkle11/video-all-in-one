@@ -159,5 +159,15 @@ pub(super) fn index(t: Text) -> usize {
         Text::UninstallFailed => 152,
         Text::SplashStarting => 153,
         Text::ProcessAllUnavailable => 154,
+        Text::SettingsTimeUnit => 155,
+        Text::SettingsTimeUnitSeconds => 156,
+        Text::SettingsTimeUnitMilliseconds => 157,
+        Text::SettingsTheme => 158,
+        Text::SettingsThemeSystem => 159,
+        Text::SettingsThemeLight => 160,
+        Text::SettingsThemeDark => 161,
+        Text::SettingsTimeUnitSaveFailed => 162,
+        Text::SettingsThemeSaveFailed => 163,
+        Text::SettingsOtherSaveFailed => 164,
     }
 }

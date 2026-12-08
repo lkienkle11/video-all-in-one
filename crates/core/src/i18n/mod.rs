@@ -190,6 +190,16 @@ pub enum Text {
     UninstallFailed,
     SplashStarting,
     ProcessAllUnavailable,
+    SettingsTimeUnit,
+    SettingsTimeUnitSeconds,
+    SettingsTimeUnitMilliseconds,
+    SettingsTheme,
+    SettingsThemeSystem,
+    SettingsThemeLight,
+    SettingsThemeDark,
+    SettingsTimeUnitSaveFailed,
+    SettingsThemeSaveFailed,
+    SettingsOtherSaveFailed,
 }
 
 /// Returns the plain-language reason to show for a failed export.

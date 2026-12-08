@@ -162,5 +162,15 @@ pub fn text(text: Text) -> &'static str {
         Text::UninstallFailed => "Không thể bắt đầu gỡ cài đặt. Chưa có gì bị xóa.",
         Text::SplashStarting => "Đang khởi động…",
         Text::ProcessAllUnavailable => "Đã bỏ qua vì không tìm thấy hoặc không đọc được video: {0}",
+        Text::SettingsTimeUnit => "Đơn vị thời gian nhỏ nhất",
+        Text::SettingsTimeUnitSeconds => "Giây",
+        Text::SettingsTimeUnitMilliseconds => "Mili giây",
+        Text::SettingsTheme => "Giao diện",
+        Text::SettingsThemeSystem => "Theo hệ thống",
+        Text::SettingsThemeLight => "Sáng",
+        Text::SettingsThemeDark => "Tối",
+        Text::SettingsTimeUnitSaveFailed => "Không thể lưu đơn vị thời gian. Hãy thử lại.",
+        Text::SettingsThemeSaveFailed => "Không thể lưu giao diện. Hãy thử lại.",
+        Text::SettingsOtherSaveFailed => "Không thể lưu cài đặt. Hãy thử lại.",
     }
 }
