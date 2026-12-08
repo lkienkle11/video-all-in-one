@@ -412,6 +412,8 @@ def cmd_scan(a):
         print(tr("\nNot installed: ", "\nKhông cài: ") + ", ".join(missing))
     if not selectable:
         raise Refused("no signed-in vendor. Tell the user to log in, then 'scan' again.")
+    print("\n" + tr("A CLI you use is missing? Type its name: I will read its --help and add it.",
+                    "Thiếu hãng bạn đang dùng? Gõ tên CLI, mình sẽ đọc --help của nó rồi thêm vào."))
     if 2 <= len(selectable) <= 4:
         print(f"\nASK: question tool, multi-select, exactly these {len(selectable)} choices: {', '.join(selectable)}; "
               "'(Recommended)' on ⭐ vendors.")

@@ -73,5 +73,46 @@
     "efforts": [],
     "modes": {"read": ["--approval-mode", "plan"], "write": ["--approval-mode", "auto_edit"]},
     "verified": "2026-12-04, gemini 0.72.0: read from --help; signed out"
+  },
+  "cursor-agent": {
+    "family": "cursor",
+    "binary": "cursor-agent",
+    "version": ["--version"],
+    "login": ["status"],
+    "login_hint": "cursor-agent login",
+    "sessions": "cursor-agent ls",
+    "list": {"argv": ["models"], "parser": "lines"},
+    "argv": ["{bin}", "-p", "--model", "{model}", "{mode}", "{special}", "{prompt}"],
+    "efforts": [],
+    "modes": {"read": ["--mode", "plan"], "write": ["--sandbox", "enabled"]},
+    "verified": "2026-12-08, 2026.05.01-eea359f: read from --help; signed out, no model called"
+  },
+  "aider": {
+    "family": "aider",
+    "binary": "aider",
+    "version": ["--version"],
+    "login": null,
+    "login_hint": "set the API key of the model's provider",
+    "sessions": null,
+    "list": {"static": []},
+    "list_note": "type a model name (aider --list-models <part of name>)",
+    "argv": ["{bin}", "--model", "{model}", "{mode}", "--no-auto-commits", "--no-dirty-commits", "--no-suggest-shell-commands", "{special}", "--message", "{prompt}"],
+    "efforts": [],
+    "modes": {"read": ["--dry-run"], "write": []},
+    "verified": "2026-12-08, aider 0.86.2: read from --help; no model called"
+  },
+  "goose": {
+    "family": "goose",
+    "binary": "goose",
+    "version": ["--version"],
+    "login": null,
+    "login_hint": "goose configure",
+    "sessions": "goose session list",
+    "list": {"static": []},
+    "list_note": "type a model of the configured provider",
+    "argv": ["{bin}", "run", "--model", "{model}", "{mode}", "{special}", "-t", "{prompt}"],
+    "efforts": [],
+    "modes": {"read": [], "write": []},
+    "verified": "2026-12-08, goose 1.37.0: read from --help; NO read-only flag: read mode is not enforced; no model called"
   }
 }

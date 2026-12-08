@@ -96,3 +96,37 @@
 - gpui-kit-design-guides
 - vaio-ui-design
 - gpui-video-timeline
+
+## CHOOSEN SKILLS FOR THIS TASK (added 2026-12-08 on the owner's request)
+- global-memory --- recall recorded decisions and owner corrections before acting
+- vaio-ui-design --- design rules of this app's screens and controls
+- frontend-design --- visual direction and typography
+- ui-ux-pro-max --- UX guidelines, accessibility, interaction states
+- design-taste-frontend --- visual taste and polish
+- refactoring --- behaviour-preserving cleanup after tests pass
+
+## STEP 3-4 (revised and confirmed by the owner 2026-12-08, replaces the earlier STEP 3-4 list):
+- global-memory
+- using-git-worktrees
+- subagent-driven-development
+- diff-type-subagents
+- test-driven-development
+- verification-before-completion
+- systematic-debugging
+- rust
+- rust-async-patterns
+- structure-codebase
+- refactoring
+- gpui-kit
+- gpui-kit-design-guides
+- gpui-video-timeline
+- vaio-ui-design
+- frontend-design
+- ui-ux-pro-max
+- impeccable
+- design-taste-frontend
+- media-pipeline-engineering
+- ffmpeg
+- durable-local-jobs
+- observability-and-instrumentation
+- web-research

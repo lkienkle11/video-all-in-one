@@ -11,7 +11,7 @@
 
 0. **Yourself and your subagents.** If the chatting agent may do steps or start subagents: `M host --name "<your model>" --family <your vendor>`, plus `--model <name>` per subagent model your host really offers. Use the adapter's family name (`openai`, `anthropic`, `google`) so "another vendor reviews" is judged right.
 1. **Scan:** `M scan --lang vi|en` (the user's language). Installed, version, login per known vendor; costs no quota. Not logged in = cannot be picked: give the user the printed login command; they log in themselves; scan again.
-2. **Vendors, picked first.** Paste the table, ask as it says, then `M vendors --pick a,b --quote "<their words>"`.
+2. **Vendors, picked first.** Paste the table with the line under it (a CLI the user names: "Unknown vendor" below), ask as it says, then `M vendors --pick a,b --quote "<their words>"`.
 3. **Models:** `M models` (`--all` includes hidden ones). **Paste the tables; no question box.** Add your advice (code, docs, research, review). ⭐ = tested ok. **Do not ask about effort** (stage 2). A list is not proof: some CLIs list when signed out or list retired models. No list command: aliases shown; the user may type any name.
 4. **Selection:** `M select --pick 1,3,beta:some-model --quote "<their words>"` (later: `--add`).
 5. **Probe.** State the cost (per model 2 short calls, 3 with a web check), get consent, `M probe --quote "<their words>"`. In empty temp folders it proves read (also outside the folder), write, run by random token or file hash, never by claim or exit code.
