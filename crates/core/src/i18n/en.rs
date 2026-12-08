@@ -168,5 +168,15 @@ pub fn text(text: Text) -> &'static str {
         Text::UninstallFailed => "Couldn’t start the uninstall. Nothing was removed.",
         Text::SplashStarting => "Starting…",
         Text::ProcessAllUnavailable => "Skipped because the video can’t be found or read: {0}",
+        Text::SettingsTimeUnit => "Smallest time unit",
+        Text::SettingsTimeUnitSeconds => "Seconds",
+        Text::SettingsTimeUnitMilliseconds => "Milliseconds",
+        Text::SettingsTheme => "Theme",
+        Text::SettingsThemeSystem => "System",
+        Text::SettingsThemeLight => "Light",
+        Text::SettingsThemeDark => "Dark",
+        Text::SettingsTimeUnitSaveFailed => "Couldn’t save the time unit. Try again.",
+        Text::SettingsThemeSaveFailed => "Couldn’t save the theme. Try again.",
+        Text::SettingsOtherSaveFailed => "Couldn’t save your settings. Try again.",
     }
 }

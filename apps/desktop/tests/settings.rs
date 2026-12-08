@@ -1,5 +1,5 @@
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{px, size, AppContext, Bounds, TestAppContext, WindowBounds, WindowOptions};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{px, size, AppContext, Bounds, Role, TestAppContext, WindowBounds, WindowOptions};
 use vaio_core::{i18n::Language, settings::Settings};
 use vaio_desktop::app::AppView;
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
@@ -332,4 +332,495 @@ fn copy_diagnostics_button_puts_the_text_on_the_clipboard_and_shows_a_toast(
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn time_unit_and_theme_radios_exist_under_language_and_persist(cx: &mut TestAppContext) {
+    use vaio_core::{domain::time::TimeUnit, settings::ThemePreference};
+    cx.update(gpui_kit::init);
+    let (handle, dir) = open(cx, Channel::Production);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        let lang_bottom = window.find("settings-vi").bounds().bottom();
+        for id in [
+            "settings-unit-seconds",
+            "settings-unit-ms",
+            "settings-theme-system",
+            "settings-theme-light",
+            "settings-theme-dark",
+        ] {
+            let radio = window.find(id);
+            assert!(radio.visible(), "{id} should be visible");
+            assert!(
+                radio.bounds().origin.y >= lang_bottom,
+                "{id} should sit under Language"
+            );
+        }
+
+        assert_eq!(
+            window.find("time-unit-label").label(),
+            Some("Smallest time unit")
+        );
+        assert_eq!(
+            window.find("settings-unit-seconds").label(),
+            Some("Seconds")
+        );
+        assert_eq!(
+            window.find("settings-unit-ms").label(),
+            Some("Milliseconds")
+        );
+        assert_eq!(window.find("theme-label").label(), Some("Theme"));
+        assert_eq!(window.find("settings-theme-system").label(), Some("System"));
+        assert_eq!(window.find("settings-theme-light").label(), Some("Light"));
+        assert_eq!(window.find("settings-theme-dark").label(), Some("Dark"));
+
+        assert_eq!(window.find("settings-unit-seconds").checked(), Some(true));
+        assert_ne!(window.find("settings-unit-ms").checked(), Some(true));
+        assert_eq!(window.find("settings-theme-system").checked(), Some(true));
+
+        window.click("settings-unit-ms", cx);
+        assert_eq!(window.find("settings-unit-ms").checked(), Some(true));
+        assert_ne!(window.find("settings-unit-seconds").checked(), Some(true));
+        assert_eq!(SettingsStore::load(&dir).time_unit, TimeUnit::Milliseconds);
+
+        window.click("settings-theme-dark", cx);
+        assert_eq!(window.find("settings-theme-dark").checked(), Some(true));
+        assert_eq!(SettingsStore::load(&dir).theme, ThemePreference::Dark);
+
+        window.click("settings-vi", cx);
+        assert_eq!(window.find("settings-unit-ms").checked(), Some(true));
+        assert_eq!(window.find("settings-theme-dark").checked(), Some(true));
+        assert_eq!(
+            window.find("time-unit-label").label(),
+            Some("Đơn vị thời gian nhỏ nhất")
+        );
+        assert_eq!(window.find("settings-unit-seconds").label(), Some("Giây"));
+        assert_eq!(window.find("settings-unit-ms").label(), Some("Mili giây"));
+        assert_eq!(window.find("theme-label").label(), Some("Giao diện"));
+        assert_eq!(
+            window.find("settings-theme-system").label(),
+            Some("Theo hệ thống")
+        );
+        assert_eq!(window.find("settings-theme-light").label(), Some("Sáng"));
+        assert_eq!(window.find("settings-theme-dark").label(), Some("Tối"));
+    })
+    .unwrap();
+    let saved = SettingsStore::load(&dir);
+    assert_eq!(saved.language, Some(Language::Vietnamese));
+    assert_eq!(saved.time_unit, TimeUnit::Milliseconds);
+    assert_eq!(saved.theme, ThemePreference::Dark);
+}
+
+#[gpui_kit::test]
+fn settings_view_exposes_and_updates_time_unit_and_theme(cx: &mut TestAppContext) {
+    use vaio_core::{domain::time::TimeUnit, settings::ThemePreference, update::UpdateState};
+    use vaio_desktop::ui::settings::SettingsView;
+    cx.update(gpui_kit::init);
+    let dir = directory();
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|cx| {
+                    SettingsView::new(
+                        SettingsStore::new(&dir),
+                        Channel::Development,
+                        UpdateState::Idle,
+                        |_, _, _| {},
+                        cx,
+                    )
+                })
+            },
+        )
+        .unwrap()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(view.read(cx).time_unit(), TimeUnit::Seconds);
+        assert_eq!(view.read(cx).theme(), ThemePreference::System);
+        assert!(view.update(cx, |v, cx| v.choose_time_unit(TimeUnit::Milliseconds, cx)));
+        assert!(view.update(cx, |v, cx| v.choose_theme(
+            ThemePreference::Light,
+            window,
+            cx
+        )));
+        assert_eq!(view.read(cx).time_unit(), TimeUnit::Milliseconds);
+        assert_eq!(view.read(cx).theme(), ThemePreference::Light);
+    })
+    .unwrap();
+    let saved = SettingsStore::load(&dir);
+    assert_eq!(saved.time_unit, TimeUnit::Milliseconds);
+    assert_eq!(saved.theme, ThemePreference::Light);
+}
+
+#[gpui_kit::test]
+fn failed_save_keeps_previous_time_unit_and_theme(cx: &mut TestAppContext) {
+    use vaio_core::{domain::time::TimeUnit, settings::ThemePreference, update::UpdateState};
+    use vaio_desktop::ui::settings::SettingsView;
+    cx.update(gpui_kit::init);
+    let dir = directory();
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| {
+                cx.new(|cx| {
+                    SettingsView::new(
+                        SettingsStore::new(&dir),
+                        Channel::Development,
+                        UpdateState::Idle,
+                        |_, _, _| {},
+                        cx,
+                    )
+                })
+            },
+        )
+        .unwrap()
+    });
+    std::fs::remove_dir(&dir).unwrap();
+    std::fs::write(&dir, "blocked").unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        assert!(!view.update(cx, |v, cx| v.choose_time_unit(TimeUnit::Milliseconds, cx)));
+        assert_eq!(view.read(cx).time_unit(), TimeUnit::Seconds);
+        assert!(!view.update(cx, |v, cx| v.choose_theme(
+            ThemePreference::Dark,
+            window,
+            cx
+        )));
+        assert_eq!(view.read(cx).theme(), ThemePreference::System);
+    })
+    .unwrap();
+    std::fs::remove_file(&dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn tab_scrolls_uninstall_button_into_view_at_minimum_window_and_125_zoom(cx: &mut TestAppContext) {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let runtime = RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+    cx.update(gpui_kit::init);
+    let dir = directory();
+    SettingsStore::new(&dir)
+        .save(&Settings {
+            language: Some(Language::English),
+            ..Default::default()
+        })
+        .unwrap();
+    let handle = cx.update(|cx| {
+        let zoomed = gpui_kit::component::Theme::global(cx).font_size * 1.25;
+        gpui_kit::component::Theme::global_mut(cx).font_size = zoomed;
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let (_, receiver) = tokio::sync::mpsc::unbounded_channel();
+                let state = cx.new(|_| {
+                    vaio_desktop::state::AppState::new(runtime.handle().clone(), None, receiver)
+                });
+                cx.new(|cx| {
+                    let mut view = AppView::with_store(
+                        SettingsStore::new(&dir),
+                        Channel::Production,
+                        state.clone(),
+                        window,
+                        cx,
+                    );
+                    view.enable_uninstall(state, cx);
+                    view
+                })
+            },
+        )
+        .unwrap()
+        .0
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-settings", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find("settings-uninstall").visible(),
+            "uninstall button should start out of view at 960x600 and 125% zoom"
+        );
+        for _ in 0..20 {
+            if window.find("settings-uninstall").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+        }
+        let uninstall = window.find("settings-uninstall");
+        let scroll_bounds = window.find("settings-scroll").bounds();
+        assert_eq!(uninstall.focused(), Some(true));
+        assert!(
+            uninstall.visible(),
+            "focused uninstall button must be scrolled into view"
+        );
+        assert!(
+            uninstall.bounds().top() >= scroll_bounds.top()
+                && uninstall.bounds().bottom() <= scroll_bounds.bottom(),
+            "focused uninstall button ({:?}) must lie inside scroll viewport ({:?})",
+            uninstall.bounds(),
+            scroll_bounds
+        );
+
+        for _ in 0..20 {
+            if window.find("settings-en").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+        }
+        let en = window.find("settings-en");
+        let scroll_bounds = window.find("settings-scroll").bounds();
+        assert_eq!(en.focused(), Some(true));
+        assert!(
+            en.visible()
+                && en.bounds().top() >= scroll_bounds.top()
+                && en.bounds().bottom() <= scroll_bounds.bottom(),
+            "tabbing back to top control must scroll it into view"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn time_unit_and_theme_are_exposed_as_named_radio_groups(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (handle, _dir) = open(cx, Channel::Development);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let groups = window.find_all_by_role(Role::RadioGroup);
+        let names: Vec<_> = groups.iter().filter_map(|group| group.label()).collect();
+        assert_eq!(names, vec!["Smallest time unit", "Theme"]);
+
+        assert!(window
+            .within("settings-time-unit-group")
+            .find("settings-unit-seconds")
+            .visible());
+        assert!(window
+            .within("settings-time-unit-group")
+            .find("settings-unit-ms")
+            .visible());
+        assert!(window
+            .within("settings-theme-group")
+            .find("settings-theme-system")
+            .visible());
+        assert!(window
+            .within("settings-theme-group")
+            .find("settings-theme-light")
+            .visible());
+        assert!(window
+            .within("settings-theme-group")
+            .find("settings-theme-dark")
+            .visible());
+
+        window.click("settings-vi", cx);
+        let groups = window.find_all_by_role(Role::RadioGroup);
+        let names: Vec<_> = groups.iter().filter_map(|group| group.label()).collect();
+        assert_eq!(names, vec!["Đơn vị thời gian nhỏ nhất", "Giao diện"]);
+    })
+    .unwrap();
+}
+
+fn open_zoomed(
+    cx: &mut TestAppContext,
+    language: Language,
+    zoom: f32,
+    with_uninstall: bool,
+) -> (gpui_kit::AnyWindowHandle, Directory) {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let runtime = RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+    let dir = directory();
+    SettingsStore::new(&dir)
+        .save(&Settings {
+            language: Some(language),
+            ..Default::default()
+        })
+        .unwrap();
+    let handle = cx.update(|cx| {
+        let zoomed = gpui_kit::component::Theme::default().font_size * zoom;
+        gpui_kit::component::Theme::global_mut(cx).font_size = zoomed;
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(960.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let (_, receiver) = tokio::sync::mpsc::unbounded_channel();
+                let state = cx.new(|_| {
+                    vaio_desktop::state::AppState::new(runtime.handle().clone(), None, receiver)
+                });
+                cx.new(|cx| {
+                    let mut view = AppView::with_store(
+                        SettingsStore::new(&dir),
+                        Channel::Production,
+                        state.clone(),
+                        window,
+                        cx,
+                    );
+                    if with_uninstall {
+                        view.enable_uninstall(state, cx);
+                    }
+                    view
+                })
+            },
+        )
+        .unwrap()
+        .0
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-settings", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    (handle, dir)
+}
+
+fn block_save(dir: &Directory) {
+    std::fs::remove_file(dir.join("settings.json")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    std::fs::write(dir, "blocked").unwrap();
+}
+
+#[gpui_kit::test]
+fn failed_save_shows_error_visible_without_scrolling_at_min_window_and_150_zoom(
+    cx: &mut TestAppContext,
+) {
+    for target in ["settings-en", "settings-unit-ms"] {
+        cx.update(gpui_kit::init);
+        let (handle, dir) = open_zoomed(cx, Language::Vietnamese, 1.5, false);
+        block_save(&dir);
+        cx.update_window(handle, |_, window, cx| {
+            window.click(target, cx);
+            let error = window.find("settings-error");
+            let scroll = window.find("settings-scroll");
+            assert!(
+                error.visible(),
+                "settings-error after clicking {target} must be visible without scrolling"
+            );
+            assert!(
+                error.bounds().top() >= scroll.bounds().top()
+                    && error.bounds().bottom() <= scroll.bounds().bottom(),
+                "settings-error ({:?}) after clicking {target} must lie inside settings-scroll ({:?})",
+                error.bounds(),
+                scroll.bounds()
+            );
+        })
+        .unwrap();
+        std::fs::remove_file(&dir).unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn settings_scroll_draws_one_vertical_scrollbar_without_a_second_dialog_scrollbar(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::test::TestEventExt;
+    for zoom in [1.25, 1.5] {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+            gpui_kit::component::Theme::set_scrollbar_mode(
+                gpui_kit::component::scroll::ScrollbarMode::Always,
+                cx,
+            );
+        });
+        let (handle, _dir) = open_zoomed(cx, Language::English, zoom, true);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let scroll_bounds = window.find("settings-scroll").bounds();
+            let surface_bounds = window.find("surface").bounds();
+            let initial_top = window.find("settings-title").bounds().top();
+
+            // Clicking the trailing edge of the outer Dialog surface must not scroll a second scrollbar.
+            let outer_edge = gpui_kit::point(
+                surface_bounds.right() - px(5.),
+                scroll_bounds.bottom() - px(20.),
+            );
+            window.pointer_down(outer_edge, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(outer_edge, gpui_kit::MouseButton::Left, cx);
+            assert_eq!(
+                window.find("settings-title").bounds().top(),
+                initial_top,
+                "enclosing Dialog must not draw a second scrollbar at {zoom}x zoom"
+            );
+
+            // Clicking the trailing edge of settings-scroll must drag/jump its vertical scrollbar.
+            window.click_at(
+                "settings-scroll",
+                gpui_kit::point(
+                    scroll_bounds.size.width - px(5.),
+                    scroll_bounds.size.height - px(20.),
+                ),
+                cx,
+            );
+            assert!(
+                window.find("settings-title").bounds().top() < initial_top,
+                "clicking settings-scroll trailing edge should scroll via its vertical scrollbar at {zoom}x zoom"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn failed_time_unit_and_theme_saves_show_setting_specific_messages_in_both_languages(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    for (language, lang_msg, unit_msg, theme_msg) in [
+        (
+            Language::English,
+            "Couldn’t save your language. Try again.",
+            "Couldn’t save the time unit. Try again.",
+            "Couldn’t save the theme. Try again.",
+        ),
+        (
+            Language::Vietnamese,
+            "Không thể lưu ngôn ngữ. Hãy thử lại.",
+            "Không thể lưu đơn vị thời gian. Hãy thử lại.",
+            "Không thể lưu giao diện. Hãy thử lại.",
+        ),
+    ] {
+        let (handle, dir) = open_zoomed(cx, language, 1.0, false);
+        block_save(&dir);
+        let lang_target = if language == Language::English {
+            "settings-vi"
+        } else {
+            "settings-en"
+        };
+        cx.update_window(handle, |_, window, cx| {
+            window.click(lang_target, cx);
+            assert_eq!(window.find("settings-error").label(), Some(lang_msg));
+
+            window.click("settings-unit-ms", cx);
+            assert_eq!(window.find("settings-error").label(), Some(unit_msg));
+
+            window.click("settings-theme-dark", cx);
+            assert_eq!(window.find("settings-error").label(), Some(theme_msg));
+        })
+        .unwrap();
+        std::fs::remove_file(&dir).unwrap();
+    }
 }
