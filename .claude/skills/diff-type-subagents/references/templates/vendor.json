@@ -18,7 +18,6 @@
       "target_uncommitted": ["--uncommitted"],
       "target_base": ["--base", "{base}"]
     },
-    "special_candidates": [{"flags": ["--flag-that-skips-approvals"], "gives": "what it removes"}],
     "verified": "date, version, and where each field was read (--help or official docs)"
   }
 }

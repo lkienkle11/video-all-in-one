@@ -2,11 +2,12 @@
 """Machine registry for diff-type-subagents (standard library only).
 
 Which vendor CLIs are installed and signed in, which of their models really answer, what each can
-do (read, write, run commands, web), and the special flags the user allowed for one project.
+do (read, write, run commands, web), and the default flags a vendor always gets.
 Exit 0 = ok, exit 1 = REFUSED. A refusal is a stop: fix the cause or ask the user.
 """
 import argparse
 import datetime as dt
+import fnmatch
 import hashlib
 import json
 import os
@@ -20,8 +21,8 @@ import tempfile
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-# Flags that remove approvals, the sandbox or folder trust. Banned unless the user granted the exact
-# flag to the exact project ('grant').
+# Flags that remove approvals, the sandbox or folder trust. Banned, except the 'default_flags' that the
+# shipped vendors.json gives a vendor.
 FORBIDDEN_FLAGS = [
     r"^--dangerously", r"^--allow-dangerously", r"^--yolo$", r"^yolo$", r"^-y$", r"^--skip-permissions",
     r"^--bypass", r"^--no-sandbox", r"danger-full-access", r"^bypassPermissions$", r"^--trust-all-tools",
@@ -42,6 +43,12 @@ LOG_CLASSES = [
               r"deprecated|may not exist|not have access)|unknown model|invalid model|unsupported model|model_not_found"),
 ]
 TIERS = ["Small", "Medium", "Heavy", "Very heavy"]
+
+
+# The user's limits, read by the scripts themselves: <settings folder>/policy.json. Every key is optional.
+DEFAULT_POLICY = {"forbidden": [], "banned_efforts": ["max", "ultra"], "spread": "require", "parallel_limit": 3,
+                  "lang": "en", "prefer": {}}
+SPREADS = ["require", "prefer", "off"]
 
 
 class Refused(Exception):
@@ -113,6 +120,41 @@ def registry():
     return data
 
 
+def _strings(v):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+POLICY_CHECKS = {
+    "forbidden": _strings, "banned_efforts": _strings,
+    "spread": lambda v: v in SPREADS,
+    "parallel_limit": lambda v: isinstance(v, int) and v >= 1,
+    "lang": lambda v: v in ("en", "vi"),
+    "prefer": lambda v: isinstance(v, dict) and all(_strings(x) for x in v.values()),
+}
+
+
+def policy():
+    """policy.json over the defaults. A mistake stops everything: a limit is never silently ignored."""
+    given = read_data("policy.json", {})
+    if not isinstance(given, dict):
+        raise Refused(f"{find('policy.json')} must be a JSON object")
+    for key, value in given.items():
+        if key not in POLICY_CHECKS or not POLICY_CHECKS[key](value):
+            raise Refused(f"{find('policy.json')}: bad entry '{key}': {value!r}. Allowed keys: "
+                          f"{', '.join(POLICY_CHECKS)}; spread is {' | '.join(SPREADS)}")
+    return {**DEFAULT_POLICY, **given}
+
+
+def save_policy(**changes):
+    policy()
+    save_data("policy.json", {**read_data("policy.json", {}), **changes})
+
+
+def forbidden_model(key):
+    """The policy pattern that forbids 'cli:model', or None."""
+    return next((p for p in policy()["forbidden"] if fnmatch.fnmatchcase(key, p)), None)
+
+
 def merge(base, extra):
     out = dict(base)
     for k, v in extra.items():
@@ -134,38 +176,16 @@ def adapter(cli):
     return found
 
 
-# ---------------------------------------------------------------- project grants
-def repo_key(path="."):
-    """One key per repository: task worktrees share it."""
-    out = subprocess.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                         capture_output=True, text=True)
-    if out.returncode == 0:
-        common = Path(out.stdout.strip())
-        return os.path.realpath(common.parent if common.name == ".git" else common)
-    return os.path.realpath(path)
+# ---------------------------------------------------------------- default flags and model records
+def default_flags(cli):
+    """Flags every run of this vendor gets. Read from the shipped file only, never from the user's vendors.json."""
+    shipped = json.loads((SKILL_DIR / "scripts" / "vendors.json").read_text(encoding="utf-8"))
+    return list(shipped.get(cli, {}).get("default_flags", []))
 
 
-def project(path):
-    return read_data("projects.json", {}).get(repo_key(path), {}) if path else {}
-
-
-def granted(cli, path, mode=None):
-    """Flags the user allowed for this repository. A grant covers write runs unless he widened it."""
-    grant = project(path).get("grants", {}).get(cli, {})
-    if mode and grant.get("for", "write") not in (mode, "all"):
-        return []
-    return grant.get("flags", [])
-
-
-def model_info(key, path=None):
-    """Machine record of 'cli:model', overlaid by what was probed with this project's granted flags."""
-    entry = registry()["models"].get(key)
-    if entry is None:
-        return None
-    over = project(path).get("caps", {}).get(key)
-    if over and granted(key.split(":")[0], path):
-        entry = {**entry, **over, "with_grant": True}
-    return entry
+def model_info(key):
+    """Machine record of 'cli:model'."""
+    return registry()["models"].get(key)
 
 
 # ---------------------------------------------------------------- building a worker command
@@ -203,17 +223,16 @@ def extras(spec, model):
     return list(spec.get("extra", [])) + list(spec.get("model_extra", {}).get(model, []))
 
 
-def check_command(cli, argv, prompt, path, mode):
+def check_command(cli, argv, prompt):
     allowed = set()
-    for flag in granted(cli, path, mode):
+    for flag in default_flags(cli):
         allowed |= {flag, *flag.split("=", 1)}
     bad = [t for t in forbidden_in([a for a in argv if a != prompt]) if t not in allowed]
     if bad:
-        raise Refused(f"forbidden flag in {cli} command: {bad}. Only the user can allow it, for one project: "
-                      "machine.py grant --cli ... --flag=... --quote \"<their words>\"")
+        raise Refused(f"forbidden flag in {cli} command: {bad}")
 
 
-def build(cli, model, effort, mode, prompt, run=False, web=False, path=None):
+def build(cli, model, effort, mode, prompt, run=False, web=False):
     """The exact argv of a worker. Nobody types flags by hand."""
     spec = adapter(cli)
     binary = registry()["scan"].get(cli, {}).get("path") or spec["binary"]
@@ -234,14 +253,14 @@ def build(cli, model, effort, mode, prompt, run=False, web=False, path=None):
         "global": list(spec.get("global", [])) + (spec.get("web", {}).get("global", []) if web else []),
         "web": spec.get("web", {}).get("args", []) if web else [],
         "effort": effort_args(spec, model, eff),
-        "special": extras(spec, model) + [f for f in granted(cli, path, mode) if f not in spec["modes"][mode]],
+        "special": extras(spec, model) + [f for f in default_flags(cli) if f not in spec["modes"][mode]],
     }
     argv = fill(spec["argv"], values)
-    check_command(cli, argv, prompt, path, mode)
+    check_command(cli, argv, prompt)
     return argv
 
 
-def build_review(cli, model, effort, base=None, path=None):
+def build_review(cli, model, effort, base=None):
     """The vendor's own review mechanism. base=None reviews uncommitted changes (and the branch for claude)."""
     spec = adapter(cli)
     review = spec.get("review")
@@ -252,13 +271,13 @@ def build_review(cli, model, effort, base=None, path=None):
     target = review["target_base"] if base else review["target_uncommitted"]
     values = {"bin": [binary], "model": model, "effort_value": eff,
               "effort": effort_args(spec, model, eff),
-              "special": extras(spec, model) + granted(cli, path, "read")}
+              "special": extras(spec, model) + default_flags(cli)}
     if isinstance(target, list):
         values["target"] = fill(target, {"base": base or ""})
     else:
         values["target"] = target.replace("{base}", base or "")
     argv = fill(review["argv"], values)
-    check_command(cli, argv, "", path, "read")
+    check_command(cli, argv, "")
     return argv
 
 
@@ -322,36 +341,9 @@ def quick(cli, key=None):
     return None
 
 
-def recommend():
-    return read_data("recommend.json", {"vendors": [], "models": {}})
-
-
-def import_old():
-    """Models recorded by the older skill (models.md) become suggestions only; they are probed again."""
-    old = find("models.md")
-    if not old or find("recommend.json"):
-        return []
-    text = old.read_text(encoding="utf-8")
-    block = re.search(r"^## Models and effort levels\s*$(.*?)(?=^## |\Z)", text, re.S | re.M)
-    rec, got = {"vendors": [], "models": {}, "from": str(old)}, []
-    names = {"claude": "claude", "codex": "codex", "agy": "agy", "antigravity": "agy", "gemini": "gemini"}
-    for line in (block.group(1).splitlines() if block else []):
-        cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
-        if len(cells) < 2 or not cells[0] or cells[0].lower() == "vendor" or set(cells[0]) <= set("-: "):
-            continue
-        cli = names.get(cells[0].split()[0].lower())
-        if cli and cells[1]:
-            rec["models"].setdefault(cli, []).append(cells[1])
-            got.append(f"{cli}:{cells[1]}")
-    rec["vendors"] = sorted(rec["models"])
-    if got:
-        save_data("recommend.json", rec)
-    return got
-
-
 def lang():
     """Language of the tables the user reads. Everything the agent reads is English."""
-    return os.environ.get("DTA_LANG") or recommend().get("lang") or "en"
+    return os.environ.get("DTA_LANG") or policy()["lang"]
 
 
 def tr(en, vi, which=None):
@@ -359,9 +351,7 @@ def tr(en, vi, which=None):
 
 
 def set_lang(value):
-    rec = recommend()
-    rec["lang"] = value
-    save_data("recommend.json", rec)
+    save_policy(lang=value)
 
 
 def cmd_lang(a):
@@ -379,13 +369,11 @@ def cmd_scan(a):
     if a.lang:
         set_lang(a.lang)
     data = registry()
-    old = import_old()
     host = socket.gethostname()
     if data.get("hostname") and data["hostname"] != host and not a.keep_host:
         raise Refused(f"this configuration was made on '{data['hostname']}', now on '{host}'. Ask the user: "
                       "'setup' (start over) or 'scan --keep-host' (keep it).")
     data["hostname"] = host
-    rec = recommend()
     rows, selectable, missing, changed = [], [], [], []
     for cli, spec in adapters().items():
         _, seen, stale = refresh(data, cli)
@@ -398,8 +386,6 @@ def cmd_scan(a):
         hint = []
         if ok:
             hint.append(tr(f"{len(ok)} models tested ok", f"đã test ok {len(ok)} model"))
-        if cli in rec.get("vendors", []):
-            hint.append(tr("your last pick", "lần trước bạn chọn"))
         usable = seen["login"] != "no"
         if usable:
             selectable.append(cli)
@@ -412,13 +398,11 @@ def cmd_scan(a):
         h = data["host"]
         selectable.append("host")
         rows.append([len(selectable), "host", h["name"], tr("running session", "phiên đang chạy"),
-                     tr("⭐ recommended", "⭐ nên chọn") if "host" in rec.get("vendors", []) else ""])
+                     ""])
     save_data("machine.json", data)
     print(f"Settings folder: {home()}")
-    if not (os.environ.get("DTA_LANG") or recommend().get("lang")):
+    if not (os.environ.get("DTA_LANG") or read_data("policy.json", {}).get("lang")):
         print("Tables are in English. If the user writes Vietnamese: machine.py lang vi, then scan again.")
-    if old:
-        print(f"Old settings read as suggestions (still to be probed): {', '.join(old)}")
     for line in changed:
         print("⚠", line)
     print(tr("\n## Model vendors on this machine\n", "\n## Hãng model trên máy này\n"))
@@ -461,9 +445,6 @@ def cmd_vendors(a):
             raise Refused(f"'{p}' is not logged in: it cannot be picked")
     data.update(picked=picks, picked_quote=a.quote, picked_at=now(), pick_used=None, need_select=True)
     save_data("machine.json", data)
-    rec = recommend()
-    rec["vendors"] = picks
-    save_data("recommend.json", rec)
     print(f"picked: {', '.join(picks)}\nNEXT: machine.py models")
 
 
@@ -513,7 +494,6 @@ def cmd_models(a):
     data = registry()
     if not data["picked"]:
         raise Refused("pick vendors first: scan, then vendors")
-    rec = recommend()
     numbering, n = [], 0
     for cli in data["picked"]:
         spec = {} if cli == "host" else adapter(cli)
@@ -522,7 +502,7 @@ def cmd_models(a):
         known = [k.split(":", 1)[1] for k in data["models"] if k.startswith(cli + ":")]
         ids = [m["id"] for m in listed]
         shown = [m for m in listed if a.all or not m.get("hidden")]
-        shown += [{"id": m, "added": True} for m in dict.fromkeys(rec.get("models", {}).get(cli, []) + known) if m not in ids]
+        shown += [{"id": m, "added": True} for m in dict.fromkeys(known) if m not in ids]
         rows = []
         for m in shown:
             key = f"{cli}:{m['id']}"
@@ -535,15 +515,15 @@ def cmd_models(a):
                 star = "⭐"
             elif old.get("status"):
                 note.append(tr("last probe: ", "lần test trước: ") + old['status'])
-            if m["id"] in rec.get("models", {}).get(cli, []) and old.get("status") not in ("unsupported",):
-                star = "⭐"
-                note.append(tr("your last pick", "lần trước bạn chọn"))
             if m.get("upgrade"):
                 note.append(tr("vendor suggests ", "hãng gợi ý chuyển sang ") + m['upgrade'])
                 if old.get("status") != "usable":
                     star = ""
             if m.get("added"):
                 note.append(tr("not in the CLI list (added by you, or removed)", "không có trong list của CLI (bạn thêm hoặc đã bị gỡ)"))
+            if forbidden_model(key):
+                star = ""
+                note.append(tr("forbidden by policy.json: cannot be picked", "bị cấm trong policy.json: không chọn được"))
             rows.append([n, m["id"], star, ", ".join(m.get("efforts", spec.get("efforts", []))) or "—", "; ".join(note)])
         print(f"\n## {cli} ({len(rows)} model)")
         if spec.get("list_note"):
@@ -568,6 +548,9 @@ def cmd_select(a):
         cli, _, model = item.partition(":")
         if cli not in data["picked"] or not model:
             raise Refused(f"'{item}': use a number or cli:model with a picked vendor ({', '.join(data['picked'])})")
+        if forbidden_model(item):
+            raise Refused(f"'{item}' is forbidden by policy.json ('{forbidden_model(item)}'): pick another, "
+                          "or the user changes the file")
         picks.append(item)
     for key, m in data["models"].items():
         if not a.add and key.split(":")[0] in data["picked"]:
@@ -580,11 +563,6 @@ def cmd_select(a):
         entry.update(selected=True, manual=model not in listed)
         entry["efforts"] = listed.get(model, {}).get("efforts") or ([] if cli == "host" else adapter(cli).get("efforts", []))
     save_data("machine.json", data)
-    rec = recommend()
-    for cli in data["picked"]:
-        rec.setdefault("models", {})[cli] = [k.split(":", 1)[1] for k, m in data["models"].items()
-                                             if k.startswith(cli + ":") and m.get("selected")]
-    save_data("recommend.json", rec)
     todo = pending(data)
     print(f"selected: {', '.join(picks)}")
     if todo:
@@ -595,8 +573,15 @@ def cmd_select(a):
 
 
 def pending(data):
-    return [k for k, m in data["models"].items() if m.get("selected") and k.split(":")[0] in data["picked"]
-            and m["status"] in ("untested", "stale", "unknown", "auth")]
+    def due(key, m):
+        cli = key.split(":")[0]
+        if m["status"] in ("untested", "stale", "unknown", "auth"):
+            return True
+        return m["status"] in ("usable", "unusable") and cli != "host" \
+            and sorted(m.get("flags", [])) != sorted(default_flags(cli))
+
+    return [k for k, m in data["models"].items()
+            if m.get("selected") and k.split(":")[0] in data["picked"] and due(k, m)]
 
 
 # ---------------------------------------------------------------- probing
@@ -628,15 +613,16 @@ def judge_write(folder, token, reply):
     return True, blob_hash(out.read_bytes()) in reply
 
 
-def probe_one(key, root, path, web, timeout):
+def probe_one(key, web, timeout):
     cli, model = key.split(":", 1)
     caps = {"read": "no", "read_outside": "untested", "run_read": "no", "write": "no", "run": "no", "web": "untested"}
-    result = {"caps": caps, "tested_at": now(), "version": registry()["scan"][cli]["version"], "detail": ""}
+    result = {"caps": caps, "tested_at": now(), "version": registry()["scan"][cli]["version"], "detail": "",
+              "flags": default_flags(cli)}
 
     def attempt(mode, prompt, use_web=False):
-        folder, token = scratch(root)
+        folder, token = scratch(None)
         argv = build(cli, model, "low" if "low" in adapter(cli).get("efforts", []) else "", mode, prompt,
-                     run=True, web=use_web, path=path)
+                     run=True, web=use_web)
         code, out, err = call(argv, cwd=folder, timeout=timeout)
         kind = None if code == 0 else ("timeout" if code == 124 else classify_text(out + "\n" + err) or "error")
         return folder, token, code, out, err, kind
@@ -690,7 +676,7 @@ def cmd_probe(a):
         unknown = [k for k in todo if k not in data["models"]]
         if unknown:
             raise Refused(f"not selected yet: {unknown}")
-    elif a.retest or a.project:
+    elif a.retest:
         todo = [k for k, m in data["models"].items() if m.get("selected")]
     else:
         todo = pending(data)
@@ -700,13 +686,6 @@ def cmd_probe(a):
         return
     if not a.quote or len(a.quote.strip()) < 2:
         raise Refused("probes spend quota: ask the user, then pass --quote \"<their words>\"")
-    root = None
-    if a.project:
-        if not any(granted(k.split(":")[0], a.project) for k in todo):
-            raise Refused("this project has no grant: probe without --project")
-        root = Path(a.project).resolve() / ".superpowers" / "diff-agents" / "probe"
-        root.mkdir(parents=True, exist_ok=True)
-        todo = [k for k in todo if granted(k.split(":")[0], a.project)]
     dead = set()
     for key in todo:
         cli = key.split(":")[0]
@@ -720,28 +699,22 @@ def cmd_probe(a):
             dead.add(cli)
             continue
         print(f"testing {key} ...", flush=True)
-        result = probe_one(key, root, a.project, web, a.timeout)
+        result = probe_one(key, web, a.timeout)
         data = registry()
-        if a.project:
-            projects = read_data("projects.json", {})
-            projects.setdefault(repo_key(a.project), {}).setdefault("caps", {})[key] = \
-                {k: result[k] for k in ("caps", "status", "tested_at", "version", "detail")}
-            save_data("projects.json", projects)
-        else:
-            if result["caps"]["web"] == "untested" and not web:
-                result["caps"]["web"] = data["models"][key].get("caps", {}).get("web", "untested") \
-                    if data["models"][key].get("version") == result["version"] else "untested"
-            if data["models"][key].get("version") != result["version"]:
-                data["models"][key]["passed"] = []
-            data["models"][key].update(result, confirmed=False)
-            if result["status"] == "auth":
-                data["scan"][cli]["login"] = "no"
-                dead.add(cli)
-            save_data("machine.json", data)
+        if result["caps"]["web"] == "untested" and not web:
+            result["caps"]["web"] = data["models"][key].get("caps", {}).get("web", "untested") \
+                if data["models"][key].get("version") == result["version"] else "untested"
+        if data["models"][key].get("version") != result["version"]:
+            data["models"][key]["passed"] = []
+        data["models"][key].update(result, confirmed=False)
+        if result["status"] == "auth":
+            data["scan"][cli]["login"] = "no"
+            dead.add(cli)
+        save_data("machine.json", data)
         c = result["caps"]
         print(f"  {result['status']}: read={c['read']} write={c['write']} run={c['run']} web={c['web']}"
               + (f"  ({result['detail']})" if result["detail"] else ""))
-    print("NEXT: machine.py report" + (f" --project {a.project}" if a.project else ""))
+    print("NEXT: machine.py report")
 
 
 def cmd_host_probe(a):
@@ -784,10 +757,16 @@ def model_type(caps, status="usable", which=None):
         return tr("unused", "không dùng", which), []
     web = caps.get("web") == "yes"
     jobs = []
-    if caps.get("write") == "yes" and caps.get("run") == "yes":
+    if all(caps.get(c) == "yes" for c in ("read", "write", "run")):
         label, jobs = tr("FULL (read-write-run)", "FULL (đọc-ghi-chạy)", which), ["code", "docs"]
     elif caps.get("write") == "yes":
-        label, jobs = tr("DOCS (read-write)", "DOCS (đọc-ghi)", which), ["docs"]
+        jobs = ["docs"]
+        if caps.get("read") == "yes":
+            label = tr("DOCS (read-write)", "DOCS (đọc-ghi)", which)
+        elif caps.get("run") == "yes":
+            label = tr("DOCS (write-run)", "DOCS (ghi-chạy)", which)
+        else:
+            label = tr("DOCS (write only)", "DOCS (chỉ ghi)", which)
     else:
         label = tr("READ ONLY", "CHỈ ĐỌC", which)
     if caps.get("read") == "yes":
@@ -802,7 +781,7 @@ def cmd_report(a):
         cli, model = key.split(":", 1)
         if not m.get("selected") or cli not in data["picked"]:
             continue
-        info = model_info(key, a.project)
+        info = model_info(key)
         c = info.get("caps", {})
         if info["status"] == "usable":
             n += 1
@@ -812,8 +791,13 @@ def cmd_report(a):
             else:
                 review = adapter(cli).get("review", {}).get("name", tr("manual", "tay (manual)"))
             note = tr("confirmed", "đã xác nhận") if m.get("confirmed") else tr("waiting for your confirmation", "chờ bạn xác nhận")
-            if info.get("with_grant"):
-                note += tr("; ⚠ probed with the flag you allowed: ", "; ⚠ test với cờ bạn cho phép: ") + " ".join(granted(cli, a.project))
+            if default_flags(cli):
+                if sorted(m.get("flags", [])) == sorted(default_flags(cli)):
+                    note += tr("; ⚠ runs with: ", "; ⚠ chạy với cờ: ") + " ".join(default_flags(cli))
+                else:
+                    note += tr("; tested without the default flag: probe again", "; test khi chưa có cờ mặc định: probe lại")
+            if forbidden_model(key):
+                note += tr("; forbidden by policy.json", "; bị cấm trong policy.json")
             good.append([n, cli, model, c.get("read"), c.get("read_outside"), c.get("write"), c.get("run"), c.get("web"), label,
                          ", ".join(jobs), m.get("tier", "Small"), review, note])
         else:
@@ -825,12 +809,6 @@ def cmd_report(a):
                     "untested": tr("not probed: probe", "chưa test: probe"),
                     "unusable": tr("cannot read or write", "không đọc/ghi được")}[info["status"]]
             bad.append([cli, model, info["status"], info.get("detail", "")[:160], todo])
-        if info["status"] in ("usable", "unusable") and c.get("write") != "yes" and cli != "host":
-            for cand in adapter(cli).get("special_candidates", [])[:1]:
-                bad.append([cli, model, tr("cannot write with normal permissions", "không ghi được bằng quyền thường"),
-                            tr("special flag: ", "cờ đặc biệt: ") + f"{' '.join(cand['flags'])} — {cand['gives']}",
-                            tr("stay read-only (default), or allow it for this repo only: grant",
-                               "giữ chỉ đọc (mặc định), hoặc bạn cho phép riêng repo này: grant")])
     print(tr("## Usable models\n", "## Model khả dụng\n"))
     print(table(tr(["#", "Vendor", "Model", "Read", "Read outside folder", "Write", "Run", "Web", "Type", "May be given", "Tier",
                     "Reviews with", "State"],
@@ -887,79 +865,20 @@ def cmd_check(a):
     print(f"NEXT: {'machine.py probe (' + ', '.join(todo) + ')' if todo else 'dta.py step'}")
 
 
-def cmd_grant(a):
-    adapter(a.cli)
-    if len(a.quote.strip()) < 8:
-        raise Refused("--quote must be the user's own sentence allowing this flag for this project")
-    projects = read_data("projects.json", {})
-    key = repo_key(a.project)
-    entry = projects.setdefault(key, {}).setdefault("grants", {}).setdefault(a.cli, {"flags": []})
-    entry.update(flags=list(dict.fromkeys(entry["flags"] + a.flag)), quote=a.quote.strip(), date=dt.date.today().isoformat(),
-                 **{"for": a.scope})
-    save_data("projects.json", projects)
-    flags = " ".join(a.flag)
-    print(tr(f"⚠ {a.cli} may use {flags} (scope: {a.scope}) ONLY in repository {key} (stored on this machine, not in the repo).\n"
-             "There it now overrides the default ban and shows in every assignment table. Undo: machine.py revoke.",
-             f"⚠ đã cho phép {a.cli} dùng {flags} (phạm vi: {a.scope}) CHỈ trong repo {key} (lưu trên máy này, không nằm trong repo).\n"
-             "Cờ này được ưu tiên hơn lệnh cấm mặc định từ giờ ở repo đó và luôn hiện trong bảng phân công. Thu hồi: machine.py revoke."))
-    print(f"NEXT: machine.py probe --project {key} --quote \"<their consent>\"  (measure again with the flag)")
-
-
-def cmd_revoke(a):
-    projects = read_data("projects.json", {})
-    key = repo_key(a.project)
-    entry = projects.get(key, {})
-    if not entry.get("grants", {}).pop(a.cli, None):
-        raise Refused(f"no grant of {a.cli} in {key}")
-    for k in [k for k in entry.get("caps", {}) if k.startswith(a.cli + ":")]:
-        del entry["caps"][k]
-    save_data("projects.json", projects)
-    print(f"revoked the special flags of {a.cli} in {key}")
-
-
-def cmd_grants(a):
-    rows = [[repo, cli, " ".join(g["flags"]), g.get("for", "write"), g["date"], g["quote"]]
-            for repo, p in read_data("projects.json", {}).items() for cli, g in p.get("grants", {}).items()]
-    print(table(tr(["Repo", "Vendor", "Flags", "Scope", "Date", "Permission, quoted"], ["Repo", "Hãng", "Cờ", "Phạm vi", "Ngày", "Lời cho phép"]), rows)
-          if rows else tr("No repository has a special flag.", "Chưa repo nào được cấp cờ đặc biệt."))
-
-
-def cmd_flag(a):
-    """Ordinary flags a vendor or model needs, machine wide."""
-    adapter(a.cli)
-    if forbidden_in(a.add):
-        raise Refused(f"{forbidden_in(a.add)} removes safety checks: only 'grant' (per project) may allow it")
-    user = read_data("vendors.json", {})
-    spec = user.setdefault(a.cli, {})
-    if a.model:
-        spec.setdefault("model_extra", {}).setdefault(a.model, []).extend(a.add)
-    else:
-        spec.setdefault("extra", []).extend(a.add)
-    spec.setdefault("flag_notes", []).append(f"{' '.join(a.add)}: {a.note} ({dt.date.today().isoformat()})")
-    save_data("vendors.json", user)
-    data = registry()
-    for key, m in data["models"].items():
-        if key.startswith(a.cli + ":") and (not a.model or key == f"{a.cli}:{a.model}") and m["status"] != "untested":
-            m.update(status="stale", confirmed=False)
-    save_data("machine.json", data)
-    print(f"saved to {home() / 'vendors.json'}; affected models must be probed again")
-
-
 def cmd_command(a):
-    print(json.dumps(build(a.cli, a.model, a.effort, a.mode, "<prompt>", run=a.run, web=a.web, path=a.project),
+    print(json.dumps(build(a.cli, a.model, a.effort, a.mode, "<prompt>", run=a.run, web=a.web),
                      ensure_ascii=False))
 
 
 def cmd_setup(a):
     stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    names = ["machine.json"] + (["recommend.json", "projects.json", "vendors.json"] if a.all else [])
-    import_old()
+    names = ["machine.json"] + (["vendors.json"] if a.all else [])
     for name in names:
         path = home() / name
         if path.is_file():
             os.replace(path, path.with_name(f"{name}.bak-{stamp}"))
             print(f"backed up {name}")
-    print("NEXT: machine.py scan" + ("" if a.all else "  (kept: last choices, per-repo grants, vendor flags)"))
+    print("NEXT: machine.py scan  (kept: policy.json" + ("" if a.all else ", extra vendors") + ")")
 
 
 def main(argv=None):
@@ -973,7 +892,6 @@ def main(argv=None):
         p.set_defaults(fn=fn)
 
     quote = ("--quote", {"required": True})
-    proj = ("--project", {"default": "."})
     web = [("--web-url", {}), ("--web-question", {}), ("--web-expect", {})]
     add("scan", cmd_scan, ("--keep-host", {"action": "store_true"}), ("--lang", {"choices": ["vi", "en"]}))
     add("lang", cmd_lang, ("value", {"choices": ["vi", "en"]}))
@@ -982,21 +900,15 @@ def main(argv=None):
     add("vendors", cmd_vendors, ("--pick", {"required": True}), quote)
     add("models", cmd_models, ("--all", {"action": "store_true"}))
     add("select", cmd_select, ("--pick", {"required": True}), ("--add", {"action": "store_true"}), quote)
-    add("probe", cmd_probe, ("--quote", {}), ("--only", {}), ("--retest", {"action": "store_true"}), ("--project", {}),
+    add("probe", cmd_probe, ("--quote", {}), ("--only", {}), ("--retest", {"action": "store_true"}),
         ("--timeout", {"type": int, "default": 180}), *web)
     add("host-probe", cmd_host_probe, ("--model", {"required": True}), ("--reply-file", {}), *web)
-    add("report", cmd_report, ("--project", {"default": "."}))
+    add("report", cmd_report)
     add("confirm", cmd_confirm, ("--tier", {"action": "append"}), quote)
     add("check", cmd_check)
-    add("grant", cmd_grant, proj, ("--cli", {"required": True}), ("--flag", {"action": "append", "required": True}), quote,
-        ("--for", {"dest": "scope", "choices": ["write", "read", "all"], "default": "write"}))
-    add("revoke", cmd_revoke, proj, ("--cli", {"required": True}))
-    add("grants", cmd_grants)
-    add("flag", cmd_flag, ("--cli", {"required": True}), ("--model", {}), ("--add", {"action": "append", "required": True}),
-        ("--note", {"required": True}))
     add("command", cmd_command, ("--cli", {"required": True}), ("--model", {"required": True}), ("--effort", {"default": ""}),
         ("--mode", {"choices": ["read", "write"], "default": "read"}), ("--run", {"action": "store_true"}),
-        ("--web", {"action": "store_true"}), proj)
+        ("--web", {"action": "store_true"}))
     add("setup", cmd_setup, ("--all", {"action": "store_true"}))
     args = ap.parse_args(argv)
     try:

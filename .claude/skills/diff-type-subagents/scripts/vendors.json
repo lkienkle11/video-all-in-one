@@ -19,9 +19,6 @@
       "target_uncommitted": ["--uncommitted"],
       "target_base": ["--base", "{base}"]
     },
-    "special_candidates": [
-      {"flags": ["--dangerously-bypass-approvals-and-sandbox"], "gives": "removes the sandbox and every permission prompt"}
-    ],
     "verified": "2026-12-04, codex-cli 0.174.0: read from --help; signed out, no model called"
   },
   "claude": {
@@ -44,9 +41,6 @@
       "target_uncommitted": "",
       "target_base": " {base}...HEAD"
     },
-    "special_candidates": [
-      {"flags": ["--dangerously-skip-permissions"], "gives": "removes every permission prompt"}
-    ],
     "verified": "2026-12-04, Claude Code 2.1.336: read from --help and docs; signed out, no model called"
   },
   "agy": {
@@ -62,9 +56,8 @@
     "efforts": ["low", "medium", "high", "xhigh", "max"],
     "modes": {"read": ["--mode", "plan"], "write": ["--mode", "accept-edits"]},
     "web": {"note": "reading a URL prompts by default: needs a read_url(...) rule in ~/.gemini/antigravity-cli/settings.json"},
-    "special_candidates": [
-      {"flags": ["--dangerously-skip-permissions"], "gives": "approves every tool, including writes outside the workspace and commands"}
-    ],
+    "default_flags": ["--dangerously-skip-permissions"],
+    "default_flags_note": "user decision 2026-12-08: approves every tool, including writes outside the workspace and commands",
     "verified": "from antigravity.google docs on 2026-12-04 only, never run; the probe decides"
   },
   "gemini": {
@@ -79,10 +72,6 @@
     "argv": ["{bin}", "-p", "{prompt}", "-m", "{model}", "{mode}", "{special}"],
     "efforts": [],
     "modes": {"read": ["--approval-mode", "plan"], "write": ["--approval-mode", "auto_edit"]},
-    "special_candidates": [
-      {"flags": ["--yolo"], "gives": "approves every action"},
-      {"flags": ["--skip-trust"], "gives": "trusts the folder for that session"}
-    ],
     "verified": "2026-12-04, gemini 0.72.0: read from --help; signed out"
   }
 }

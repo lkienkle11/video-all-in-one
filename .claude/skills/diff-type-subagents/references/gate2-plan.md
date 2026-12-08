@@ -27,7 +27,7 @@ A worker may apply only these without stopping, only in ripple-list files, repor
 ## 4–6. Skills, edges, allocation
 - Skills: [skill-delivery.md](skill-delivery.md) section 1 for each. Conflict, missing skill or broken link: stop.
 - Edges: [parallel-groups.md](parallel-groups.md); write each into `depends_on`. The script computes rounds and folders.
-- Allocate: [allocation.md](allocation.md): weight, primary, `sibling`, `cross`, effort.
+- Allocate: give each task its `weight` ([allocation.md](allocation.md)); `dta.py split --topic <folder>` writes writer, `sibling`, `cross`, effort and the review tasks. Leave `rows` out.
 
 ## 7. Reviewers
 Every writing task (any kind, including yours) gets its own review task (`"kind": "review", "reviews": "<task id>"`), and the plan a final one (`"reviews": "branch"`). A reviewer is a row: vendor, model, **effort**, `review_method`:
@@ -44,7 +44,7 @@ Built-in review reads a code diff, so a target with a draft is `manual` or `skil
 One row per (chain row, skill) (skill-delivery.md). Ask intake.md questions 2 to 4.
 
 ## 9. plan.json, render, ask strategy
-Write `plan.json` from [templates/plan.json](templates/plan.json). Rows hold only `cli`, `model`, `effort`, `role` (`review_method`); commands, families, tiers, abilities come from the registry. Draft tasks: no `allowed_paths`. `"by": "self"`: no `rows`. A task reading a draft lists it in `depends_on`. A `brief.md` per task folder (gate4-run.md).
+Write `plan.json` from [templates/plan.json](templates/plan.json) without `rows`, then `dta.py split`. Rows hold only `cli`, `model`, `effort`, `role` (`review_method`); commands, families, tiers, abilities come from the registry. Draft tasks: no `allowed_paths`. `"by": "self"`: no `rows`. A task reading a draft lists it in `depends_on`. A `brief.md` per task folder (gate4-run.md).
 
 `dta.py render --topic <folder>`; fix every refusal. **Paste all output unchanged**; add below ripple lists, split recommendations, unverified facts. **End your turn.**
 

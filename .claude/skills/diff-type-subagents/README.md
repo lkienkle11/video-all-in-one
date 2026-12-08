@@ -27,15 +27,10 @@ Tables are English or Vietnamese: `machine.py lang vi|en` (or tell your agent). 
 `scripts/vendors.json` ships codex, claude, agy and gemini. Their flags were read from `--help` (codex, claude, gemini) or official docs only (agy) on 2026-12-04, without a signed-in account: the probe on your machine decides whether a model works. Add others in your own `vendors.json` (template in `references/templates/`).
 
 ## What the scripts enforce
-Only signed-in vendors can be picked; only probed and confirmed models are planned, only for proven work; no plan without your answer on who does each step; every writing task needs another vendor's review (or your words to skip); no approval before you pick a strategy; drafts stay outside the project until you say where; design and mockups pass only on your words; workers start only with script-built commands; a failure allows only the matching backup; workers stop at their time limit; changes outside allowed paths are caught; worktrees are managed by script, never forced, never into the default branch; bypass flags are refused unless you allowed that flag for that repository.
+Only signed-in vendors can be picked; only probed and confirmed models are planned, only for proven work; no plan without your answer on who does each step; every writing task needs another vendor's review (or your words to skip); no approval before you pick a strategy; drafts stay outside the project until you say where; design and mockups pass only on your words; workers start only with script-built commands; a failure allows only the matching backup; workers stop at their time limit; changes outside allowed paths are caught; worktrees are managed by script, never forced, never into the default branch; forbidden models, banned effort levels, spread and the parallel limit come from `policy.json`; bypass flags are refused except a vendor's `default_flags` in `scripts/vendors.json` (agy only), which are added to every run.
 
 ## What they cannot do
-Force the agent to run them, or to ask about a step it never puts in a topic; judge taste or see a rendered design; verify that a quoted approval is real; see writes to git-ignored paths; judge review quality; confirm a worker session is visible; enforce `policy.md`.
+Force the agent to run them, or to ask about a step it never puts in a topic; judge taste or see a rendered design; verify that a quoted approval is real; see writes to git-ignored paths; judge review quality; confirm a worker session is visible.
 
-## Optional hook (Claude Code only)
-Blocks bypass flags you have not granted, and makes Claude Code ask before `git push/merge/rebase/reset --hard`, before granting a flag, and when a worker CLI starts around `dta.py`. In `~/.claude/settings.json`, with the skill's real path:
-
-```json
-{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-  {"type": "command", "command": "python3 \"$HOME/.claude/skills/diff-type-subagents/scripts/guard_hook.py\""}]}]}}
-```
+## Hook (Claude Code only)
+Declared in `SKILL.md`, so it comes with the skill: nothing to install, and it is active only in a session that has loaded the skill. It blocks a new spec or plan until you said who writes it, blocks bypass flags typed by the agent, and makes Claude Code ask before `git push/merge/rebase/reset --hard` and when a worker CLI starts around `dta.py`. It looks for the skill in the project's `.claude/skills`, then in `~/.claude/skills`. Do not add it to `settings.json` too.

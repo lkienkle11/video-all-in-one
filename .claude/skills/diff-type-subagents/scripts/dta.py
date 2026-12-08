@@ -71,7 +71,9 @@ def covered_files(skill_dir):
                   flags=re.S | re.M)
     links = re.findall(r"\]\(([^)\s]+)\)", text)
     ticked = [t for t in re.findall(r"`([^`\s]+)`", text) if "/" in t]
-    bare = re.findall(r"(?<![\w/`(.])((?:references|scripts|assets|templates|examples)/[^\s`)\]]+)", text)
+    # a path inside an example command (a code span with spaces) is not a file the reader must open
+    prose = re.sub(r"`[^`\n]*`", lambda m: " " if re.search(r"\s", m.group()) else m.group(), text)
+    bare = re.findall(r"(?<![\w/`(.])((?:references|scripts|assets|templates|examples)/[^\s`)\]]+)", prose)
     files, notes = {"SKILL.md"}, []
     refs = [(r, True) for r in links + bare]
     refs += [(r, bool(re.match(r"(\./)?(references|scripts|assets|templates|examples)/", r))) for r in ticked]
@@ -211,10 +213,7 @@ def repo_writer(task):
     return task["writes"] and not task.get("draft")
 
 
-def family_of(cli):
-    if cli in ("host", "self"):
-        return machine.registry().get("host", {}).get("family", "host")
-    return machine.adapters().get(cli, {}).get("family", cli)
+family_of = steps.family_of
 
 
 def method_of(row):
@@ -254,14 +253,20 @@ def check_row(plan, task, i, row, errors):
     tid, key = task["id"], f"{row['cli']}:{row['model']}"
     if row["cli"] == "self":
         return
-    info = machine.model_info(key, plan.get("base"))
+    banned = machine.forbidden_model(key)
+    if banned:
+        errors.append(f"{tid}: row {i}: {key} is forbidden by policy.json ('{banned}')")
+    if row["effort"] in machine.policy()["banned_efforts"] and not task.get("effort_quote"):
+        errors.append(f"{tid}: row {i}: effort '{row['effort']}' is banned by policy.json. "
+                      "Ask the user; only their words go into 'effort_quote'")
+    info = machine.model_info(key)
     if info is None:
         errors.append(f"{tid}: row {i}: {key} is not in the machine registry (machine.py select, probe)")
         return
     if info.get("status") != "usable":
         errors.append(f"{tid}: row {i}: {key} is '{info.get('status')}', not usable")
         return
-    if not info.get("confirmed") and not info.get("with_grant"):
+    if not info.get("confirmed"):
         errors.append(f"{tid}: row {i}: {key} was not confirmed by the user (machine.py report, confirm)")
     missing = [c for c in needs(task) if info.get("caps", {}).get(c) != "yes"]
     if missing:
@@ -497,7 +502,8 @@ def components(plan):
 def waves(plan, strategy):
     """Planned rounds under a strategy, mechanical."""
     comp = components(plan)
-    limit = int(plan.get("parallel_limit", 3))
+    ceiling = machine.policy()["parallel_limit"]
+    limit = min(int(plan.get("parallel_limit", ceiling)), ceiling)
     per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
     model = lambda t: (t["rows"][0]["cli"], t["rows"][0]["model"])
     left, done, out = list(plan["tasks"]), set(), []
@@ -567,11 +573,10 @@ def derive(plan, topic):
 
 
 def plan_hash(topic):
-    """What the user approved: the plan, and the special flags that apply to its vendors."""
+    """What the user approved: the plan, and the default flags of its vendors."""
     raw = read_json(topic / "plan.json")
     clis = sorted({r.get("cli") for t in raw.get("tasks", []) for r in t.get("rows", [])} - {None})
-    flags = {c: machine.project(raw.get("base")).get("grants", {}).get(c) for c in clis}
-    flags = {c: [g["flags"], g.get("for")] for c, g in flags.items() if g}
+    flags = {c: machine.default_flags(c) for c in clis if machine.default_flags(c)}
     body = json.dumps([raw, flags] if flags else raw, sort_keys=True, ensure_ascii=False)
     return sha(body.encode())[:16]
 
@@ -635,8 +640,8 @@ TEXT = {
         "nopar": "Không đợt nào chạy song song.",
         "p_ws": "worktree song song ({x})", "p_task": "task worktree song song trong {w}",
         "p_draft": "task nháp song song (không cần worktree)", "p_read": "task chỉ đọc song song", "p_mix": "nháp / chỉ đọc chạy cùng task khác",
-        "models": "## Model được phân công", "mhead": ["Hãng : model", "Loại", "Tier"], "flags": "Cờ đặc biệt (repo này)",
-        "noflags": "Cờ đặc biệt (repo này): không.", "own": "tự làm (hãng {f})",
+        "models": "## Model được phân công", "mhead": ["Hãng : model", "Loại", "Tier"], "flags": "Cờ mặc định",
+        "noflags": "Cờ mặc định: không.", "own": "tự làm (hãng {f})",
         "reviews": "## Review (code và không code)", "rhead": ["Review", "Soát", "Ai review (hãng / model / effort)", "Cách review"],
         "needs": "Cần bạn duyệt", "yes": "có", "low": " ⚠ cùng hãng người làm",
         "branch": "toàn bộ (final)",
@@ -685,8 +690,8 @@ TEXT = {
         "par": "## What runs in parallel", "phead2": ["Round", "Together", "Kind of parallel"], "nopar": "Nothing runs in parallel.",
         "p_ws": "parallel worktrees ({x})", "p_task": "parallel task worktrees inside {w}", "p_draft": "parallel drafts (no worktree needed)",
         "p_read": "parallel read-only tasks", "p_mix": "drafts / reads beside other tasks",
-        "models": "## Models in this plan", "mhead": ["vendor : model", "Type", "Tier"], "flags": "Special flags (this repo)",
-        "noflags": "Special flags (this repo): none.", "own": "own work (family {f})",
+        "models": "## Models in this plan", "mhead": ["vendor : model", "Type", "Tier"], "flags": "Default flags",
+        "noflags": "Default flags: none.", "own": "own work (family {f})",
         "reviews": "## Reviews (code and other work)", "rhead": ["Review", "Of", "Reviewer (vendor / model / effort)", "Method"],
         "needs": "Needs you", "yes": "yes", "low": " ⚠ same vendor as the doer",
         "branch": "whole change (final)",
@@ -884,12 +889,11 @@ def model_rows(plan, L):
             rows.append([f"{L['me']} : {host.get('model') or host.get('name', '?')}", L["own"].format(f=host.get("family", "?")), "-"])
             flags.append("")
             continue
-        m = machine.model_info(f"{cli}:{model}", plan["base"]) or {}
-        granted = machine.granted(cli, plan["base"])
-        grant = machine.project(plan["base"]).get("grants", {}).get(cli, {})
+        m = machine.model_info(f"{cli}:{model}") or {}
         rows.append([f"{cli} : {model}", machine.model_type(m.get("caps", {}), m.get("status"), plan["lang"])[0],
                      m.get("tier", "Small")])
-        flags.append(f"⚠ {' '.join(granted)} ({grant.get('for', 'write')}, {grant.get('date')})" if granted else "")
+        default = machine.default_flags(cli)
+        flags.append(f"⚠ {' '.join(default)}" if default else "")
     if any(flags):
         return table(L["mhead"] + [L["flags"]], [r + [f or L["none"]] for r, f in zip(rows, flags)])
     return table(L["mhead"], rows) + ["", L["noflags"]]
@@ -1043,7 +1047,7 @@ def approved_plan(topic):
     if state in ("draft", "missing"):
         raise Refused("assignments.md is not 'Status: approved'. Show the table and wait for the user.")
     if state == "changed":
-        raise Refused("plan.json or the special flags changed after approval (or approval line missing). "
+        raise Refused("plan.json or the default flags changed after approval (or approval line missing). "
                       "Run 'render', show the table again, then 'approve' with the user's new words.")
     return plan
 
@@ -1391,7 +1395,7 @@ def route(plan, topic, task, runs):
     """Which approved slot comes next, decided from the ledger. Returns (slot or None, why)."""
     rows = task["rows"]
     gone = {i for i, r in enumerate(rows)
-            if (machine.model_info(f"{r['cli']}:{r['model']}", plan["base"]) or {}).get("status") == "unsupported"}
+            if (machine.model_info(f"{r['cli']}:{r['model']}") or {}).get("status") == "unsupported"}
     if not runs:
         first = next((i for i in range(len(rows)) if i not in gone), None)
         if first == 0:
@@ -1539,12 +1543,12 @@ def worker_command(plan, topic, task, slot, prompt, info):
             base = None
             if task["reviews"] == "branch" and uses_worktrees(plan):
                 base = ws_load(topic)["base_branch"]
-            return machine.build_review(row["cli"], row["model"], row["effort"], base=base, path=plan["base"])
+            return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
         if method.startswith("skill:"):
             prompt = f"Use your skill '{method[6:]}' to perform this review.\n\n{prompt}"
     run = "run" in needs(task) or "run_read" in needs(task) or task["kind"] == "review"
     return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, run=run,
-                         web="web" in needs(task), path=plan["base"])
+                         web="web" in needs(task))
 
 
 def preflight(topic, plan, args, host=None):
@@ -1754,15 +1758,23 @@ def cmd_hash(a):
     print(json.dumps(skill_hash(a.skill_dir), indent=2))
 
 
+def needs_pick(topic):
+    """True while this delegation has not asked the user for vendors and models."""
+    if (topic / ".choices").exists():
+        return False
+    data = machine.registry()
+    return bool(data.get("need_select") or data.get("pick_used") not in (None, str(topic)))
+
+
 def asked_for(topic):
-    """Every new delegation asks the user for vendors and models again (last choices recommended)."""
+    """Every new delegation asks the user for vendors and models again."""
     marker = topic / ".choices"
     if marker.exists():
         return
     data = machine.registry()
     if data.get("need_select") or data.get("pick_used") not in (None, str(topic)):
         raise Refused("new delegation: ask the user again which vendors and models to use (machine.py scan, vendors, "
-                      "models, select; the last choices are marked ⭐ and tested models are not probed again)")
+                      "models, select; ⭐ = tested ok, and tested models are not probed again)")
     write_text(marker, json.dumps({"vendors": data["picked"], "quote": data.get("picked_quote")}, ensure_ascii=False) + "\n")
 
 
@@ -2235,30 +2247,72 @@ def cmd_ask(a):
               "(self: --by self; compare: --by compare --model A --model B; one step only: --task <id>)")
         return
     raw = read_json(a.topic / "plan.json")
-    groups = {}
-    for t in raw.get("tasks", []):
-        work = t.get("work") or {"write": "code" if t.get("writes_code", True) else "docs"}.get(t.get("kind"), t.get("kind"))
-        if work in steps.WORK and work != "review" and not steps.decision_for(a.topic, {"id": t.get("id"), "work": work}):
-            groups.setdefault(work, []).append(t)
-    if not groups:
-        print("Every step of the plan has an answer. NEXT: dta.py render")
+    pending = [t for t in raw.get("tasks", []) if t.get("work") != "review" and t.get("kind") != "review"
+               and not steps.decision_for(a.topic, {"id": t.get("id"), "work": t.get("work", "code")})]
+    if not pending:
+        print(f"Every step of the plan has an answer. NEXT: dta.py split --topic {a.topic}")
         return
-    rows = []
-    for work, tasks in groups.items():
-        weight = max((t.get("weight", "Medium") for t in tasks), key=lambda w: TIERS.index(w))
-        first, other, own, own_family, review = option_rows(base, work, weight)
-        name = steps.label(work, vi)
-        rows.append([name if name == work else f"{name} ({work})", ", ".join(t.get("id", "?") for t in tasks),
-                     f"{first['key']}: {first['why']}" if first else tr("no model qualifies", "không model nào đủ"),
-                     other["key"] if other else "-", own["model"] if own else tr("host not registered", "chưa đăng ký host"),
-                     review(first["family"]) if first else "-", review(own_family) if own else "-"])
+    plan, problems = steps.split(a.topic, raw, base, ask_first=False)
     print(tr("## Who does these steps?\n", "## Ai làm các step này?\n"))
-    print("\n".join(table(tr(["Kind", "Tasks", "Delegate (recommended)", "Other model", "Chatting agent", "Reviewer if delegated", "Reviewer if own"],
-                             ["Loại việc", "Task", "Giao (đề xuất)", "Model khác", "AI đang chat tự làm", "Review nếu giao", "Review nếu tự làm"]), rows)))
-    print("\n" + tr("Suggestions rest only on proven abilities, tier, recorded review results and your stated preferences on this machine.",
-                    "Đề xuất chỉ dựa trên khả năng đã thử, tier, kết quả review đã ghi và ưu tiên bạn đã chốt trên máy này."))
-    print(f"\nASK: paste the table; ask: delegate all as suggested, or which kinds should you do or compare? Then STOP.\n"
-          f"NEXT: {here} --work all --by delegate --quote \"<their words>\"   (per kind: --work <kind> --by ...)")
+    print_split(plan, problems)
+    if needs_pick(a.topic):
+        print("\n" + tr("Preview only: vendors and models are not picked for this delegation yet "
+                        "(machine.py scan, vendors, models, select).",
+                        "Mới là bản xem trước: đợt này bạn chưa chọn hãng và model "
+                        "(machine.py scan, vendors, models, select)."))
+    print(f"\nASK: paste the table; ask: delegate all as split here, one model for everything, or which steps should you "
+          f"do or compare? Then STOP.\n"
+          f"NEXT: {here} --work all --by delegate --quote \"<their words>\"   (one model for all: add --model cli:model; "
+          f"per kind: --work <kind> --by ...); then dta.py split --topic {a.topic}")
+
+
+def print_split(plan, problems):
+    """One line per producing task (writer and reviewer), the final review, the load per model and the rules."""
+    tr = machine.tr
+    vi = machine.lang() == "vi"
+    tasks = plan["tasks"]
+    reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review"}
+
+    def who(t):
+        if t is None:
+            return "-"
+        if t.get("by") == "self":
+            return tr("the chatting agent", "AI đang chat")
+        if not t.get("rows"):
+            return tr("nobody: ", "không ai: ") + problems.get(t["id"], "?")
+        r = t["rows"][0]
+        return f"{r['cli']}:{r['model']}" + ("" if r["effort"] == "-" else f" / {r['effort']}")
+
+    rows = [[t["id"], t.get("title", ""), steps.label(t["work"], vi), t.get("weight", ""), who(t), who(reviews.get(t["id"]))]
+            for t in tasks if t.get("work") != "review"]
+    if "branch" in reviews:
+        rows.append(["RF", tr("final review of the branch", "review cuối cả nhánh"), "review",
+                     reviews["branch"].get("weight", ""), "-", who(reviews["branch"])])
+    print("\n".join(table(tr(["Task", "Title", "Kind", "Weight", "Does it", "Reviews it"],
+                             ["Task", "Tên", "Loại", "Độ nặng", "Giao cho", "Review"]), rows)))
+    load = {}
+    for t in tasks:
+        if t.get("rows") and t.get("by") != "self":
+            key = f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
+            load.setdefault(key, [0, 0])[t.get("work") == "review"] += 1
+    print("\n" + "\n".join(table(tr(["Model", "Writes", "Reviews"], ["Model", "Số task làm", "Số lần review"]),
+                                  [[k, *v] for k, v in load.items()])))
+    print("\n" + steps.policy_line())
+
+
+def cmd_split(a):
+    """Write the rows of plan.json: who does and who reviews each task."""
+    base = project_of(a.topic)
+    asked_for(a.topic)
+    path = a.topic / "plan.json"
+    plan, problems = steps.split(a.topic, read_json(path), base, again=a.again)
+    write_json(path, plan)
+    print_split(plan, problems)
+    if problems:
+        print("\nSTOP: " + "; ".join(f"{k}: {v}" for k, v in problems.items())
+              + ". Tell the user; do not write these rows by hand without their words.")
+        return
+    print(f"\nNEXT: dta.py render --topic {a.topic}   (rows are in plan.json; --again splits from scratch)")
 
 
 def cmd_decide(a):
@@ -2309,7 +2363,7 @@ def cmd_decide(a):
         return
     after = {"self": "set \"by\": \"self\" on that task in plan.json (no rows); its reviewer is another vendor",
              "delegate": "if this delegation has no vendor and model pick yet, do it (machine.py scan, vendors, models, select); "
-                         "then write the rows in plan.json",
+                         "then dta.py split --topic <topic> writes the rows",
              "compare": "write 2 tasks with the same \"variant_of\", one per model; after review ask the user to pick: dta.py prefer"}
     print(f"NEXT: {after[a.by]}; then dta.py render --topic {a.topic}")
 
@@ -2371,13 +2425,20 @@ def topics(root):
     return sorted(p for p in Path(root).glob("????-??-??-*") if p.is_dir())
 
 
+def self_only(topic):
+    """The user kept every step of this topic in the chat, without review: no model is needed."""
+    if (topic / "plan.json").exists():
+        return False
+    data = steps.decisions(topic)
+    said = list(data["work"].values()) + list(data["task"].values())
+    return bool(said) and all(d["by"] == "self" and d.get("no_review") for d in said)
+
+
 def topic_next(topic):
     """(settled, [actions]) of one topic."""
     here = f"--topic {topic}"
     if not (topic / "plan.json").exists():
-        data = steps.decisions(topic)
-        said = list(data["work"].values()) + list(data["task"].values())
-        if said and all(d["by"] == "self" and d.get("no_review") for d in said):
+        if self_only(topic):
             return True, []
         return False, [f"write {topic}/plan.json (references/gate2-plan.md)"]
     state = approval_state(topic)
@@ -2449,6 +2510,11 @@ def cmd_step(a):
     def say(action, gate):
         print(f"NEXT: {action}\nREAD: {SKILL_DIR / 'references' / gate}")
 
+    found = topics(a.root) if Path(a.root).is_dir() else []
+    if any(self_only(t) for t in found) and all(self_only(t) or topic_next(t.resolve())[0] for t in found):
+        return say(f"no open topic: do the step you were given yourself. Before the next producing step: "
+                   f"python3 {ME} ask --topic <topic> --work <kind> --title \"...\". "
+                   f"If the user delegates: {me}machine.py scan first", "intake.md")
     if not data["scan"]:
         return say(f"{me}machine.py scan --lang <vi|en: the language the user writes>   (own subagents: machine.py host first)", "gate1-machine.md")
     if not data["picked"]:
@@ -2458,7 +2524,7 @@ def cmd_step(a):
         return say(f"{me}machine.py models   (a picked vendor has no model list yet)", "gate1-machine.md")
     root = Path(a.root)
     if data.get("need_select") and selected:
-        return say(f"{me}machine.py models, ask the user to pick models for this delegation (⭐ = last time), then machine.py select", "gate1-machine.md")
+        return say(f"{me}machine.py models, ask the user to pick models for this delegation (⭐ = tested ok), then machine.py select", "gate1-machine.md")
     if not selected:
         if all(p in data["listed"] for p in data["picked"]) and not data.get("need_select"):
             return say(f"ask the user to pick models from the tables, then {me}machine.py select --pick ... --quote ...", "gate1-machine.md")
@@ -2490,7 +2556,7 @@ def cmd_step(a):
         if data.get("pick_used"):
             return say(f"no open topic. Before any producing step: python3 {ME} ask --topic <new topic> "
                        f"--work <kind> --title \"...\". If the user delegates: {me}machine.py scan, ask vendors and models again "
-                       "(⭐ = last time; tested models are not probed again)", "intake.md")
+                       "(⭐ = tested ok; tested models are not probed again)", "intake.md")
         return say(f"machine ready, no open topic. Before any producing step: python3 {ME} ask "
                    "--topic <topic> --work <kind> --title \"...\"; several tasks: write a plan.", "intake.md")
     topic, actions = open_topics[-1]
@@ -2530,7 +2596,7 @@ def cmd_status(a):
             continue
         try:
             if approval_state(topic) == "changed":
-                print("  WARNING: plan or special flags changed after approval")
+                print("  WARNING: plan or default flags changed after approval")
             if any(topic.glob("*/ledger.json")):
                 print(board(topic))
         except Refused as exc:
@@ -2573,6 +2639,7 @@ def main():
     add("decide", cmd_decide, topic, (["--work"], {}), (["--task"], {}), (["--by"], {"choices": steps.DECIDERS, "required": True}),
         (["--model"], {"action": "append"}),
         (["--no-review"], {"action": "store_true"}), quote)
+    add("split", cmd_split, topic, (["--again"], {"action": "store_true"}))
     add("prefer", cmd_prefer, (["--work"], {"required": True}), (["--model"], {"required": True}), quote)
     add("publish", cmd_publish, topic, task, (["--to"], {}), (["--keep"], {"action": "store_true"}),
         (["--overwrite"], {"action": "store_true"}), quote)
