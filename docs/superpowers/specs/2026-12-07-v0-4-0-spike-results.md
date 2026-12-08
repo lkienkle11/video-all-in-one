@@ -65,3 +65,74 @@ unmeasured. The workflow uploads the recordings, per-run GPUI logs, and frame
 indices for review. The headless Weston run probes bounds separately.
 On X11 the workflow also samples `WM_STATE` and `_NET_WM_STATE` after the
 minimize request so the bounds can be compared with the window manager's state.
+
+## S3 · Duotone and full-colour SVG
+
+The example registers original duotone and three-colour logo fixtures with
+`Application::with_assets(SpikeAssets)`. Each row renders the same asset
+through `Icon::default().path(path)` on the left and `img(path)` on the right.
+The headless asset test verifies both paths are listed and load SVG bytes.
+
+| Probe | Result from locked sources | Native window |
+| --- | --- | --- |
+| Duotone with a translucent layer | `Icon` keeps alpha differences and tints both layers with one foreground colour. Use `img()` if the supplied RGB matters. | needs a visual run |
+| Full-colour logo | Use `img()` to preserve the separate fill colours. `Icon` discards the source RGB. | needs a visual run |
+
+`Icon::into_svg` supplies one text colour in `gpui-component-0.11.0/src/icon.rs:243–266`.
+GPUI builds an alpha mask in `gpui-pre-0.3.14/src/svg_renderer.rs:289–310`
+and paints it as a `MonochromeSprite` in `gpui-pre-0.3.14/src/window.rs:5484–5527`.
+`img()` resolves embedded paths through `AssetSource::load` and decodes
+SVG through `render_single_frame` in `gpui-pre-0.3.14/src/elements/img.rs:644–669`.
+That path preserves colour channels and alpha in
+`gpui-pre-0.3.14/src/svg_renderer.rs:253–286`.
+
+Run outside the sandbox and compare both columns for each fixture.
+
+```sh
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+cargo run --locked -p vaio-desktop --example spike_ui
+```
+
+## S4 · Input, cursor, theme and tooltip
+
+| Question | Answer and source evidence |
+| --- | --- |
+| Can a shortcut skip a focused `Input`? | Yes. Use `KeyBinding::new` with `Some("SpikeUi && !Input")` and `key_context("SpikeUi")` on the enclosing view. `InputBaseState` registers the `Input` context in `gpui-base-0.11.0/src/input/base/state.rs:165,5478`. GPUI checks negation against the full context stack in `gpui-pre-0.3.14/src/keymap/context.rs:271–299`. Both simulated keys preserve the segment with an empty input focused and delete it with focus on the probe row. The test also types text and verifies normal Backspace editing. |
+| Is there a grab cursor? | Yes. `Styled::cursor_grab()` sets `CursorStyle::OpenHand` and `Styled::cursor_grabbing()` sets `CursorStyle::ClosedHand`. See `gpui-pre-macros-0.3.14/src/styles.rs:246–260`. |
+| Can an unfocused editable `Input` use middle ellipsis? | There is no built-in focus-dependent option. The single-line input shapes the full text in `gpui-base-0.11.0/src/input/base/element.rs:2848–2862`. Use a read-only text element with `text_ellipsis_middle()` while unfocused and display the retained `Input` when editing. `text_ellipsis_middle()` sets `TextOverflow::TruncateMiddle` in `gpui-pre-0.3.14/src/styled.rs:102–108`, which is handled by the text element in `gpui-pre-0.3.14/src/elements/text.rs:644–649`. Use `FocusHandle::is_focused` or `Context::on_focus` and `on_blur` for the switch. |
+| Can the app read system appearance? | Yes. Prefer `Window::appearance()` once a window exists, with `App::window_appearance()` available before that. Use `Window::observe_window_appearance` for changes. `Theme::sync_system_appearance` uses both getters, and `ThemeMode::from` maps dark and vibrant dark to dark. See `gpui-pre-0.3.14/src/window.rs:2680,3315`, `gpui-component-0.11.0/src/theme/mod.rs:373–383,856–862` and macOS `effectiveAppearance` in `gpui-pre-macos-0.3.14/src/platform.rs:782–787`. |
+| Where do `accent_soft` and `timeline_*` go? | Keep the app roles in an app-owned `Global` and update it when applying the effective theme. Read it via `App::global` and install it via `App::set_global`. The component theme itself uses this pattern in `gpui-component-0.11.0/src/theme/mod.rs:254–272`. Keep the accent family on `primary*` and `ThemeColor::accent` on the hover surface. See `gpui-component-0.11.0/src/theme/theme_color.rs:61–65,207–213`. |
+| Does a standard `.tooltip()` show on keyboard focus? | No. The element checks pointer hover and registers mouse and long-press handlers. Its prepaint check suppresses hover when the last input was keyboard. See `gpui-pre-0.3.14/src/elements/div.rs:3315–3338,3821–3887`. A focus-triggered tooltip needs explicit focus and blur handling. |
+
+| Native check | Status |
+| --- | --- |
+| Hover the `segment_present` row to check the grab cursor and tooltip. Move the pointer away, then Tab to that row to check keyboard focus. The S3 command opens this probe and also displays the current window appearance. | needs a visual run |
+
+## S5 · Exact 4K seek timing
+
+| Run | Samples | Median | P95 | Maximum | Latest-wins drag without a throttle |
+| --- | ---: | ---: | ---: | ---: | --- |
+| macOS 27.2.1 arm64, debug, headless | 50 | 22.536 ms | 32.992 ms | 34.513 ms | needs a visual run |
+
+The fixture is eight seconds of 3840 × 2160 H.264 at 30 fps with a 30-frame
+GOP. The player was paused, with a 640 × 360 software render output and audio
+disabled. mpv logged that VideoToolbox initialization failed and all 50 samples
+completed. The timer starts immediately before each `MpvPlayer::seek` and ends
+when the call returns. The adapter sends `absolute+exact` and waits for a
+post-command frame, the seeking flag to clear, and the playback time to be
+within 40 ms of the target. See `crates/media/src/player/mod.rs:78–104,144–167`.
+The figures exclude the UI image conversion and presentation. A 22.536 ms
+median is above the 16.7 ms budget for one settled frame per 60 Hz tick.
+
+The visual probe sends requests on `SliderEvent::Change` and the worker drains
+them to the newest pending target between seeks. There is no time-based
+throttle. The headless queue test verifies that a batch of pending requests
+returns the newest target. To judge responsiveness, drag rapidly in both
+directions and check that the preview settles at the final position on release.
+
+```sh
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+ffmpeg -nostdin -n -hide_banner -loglevel error -f lavfi -i testsrc2=size=3840x2160:rate=30 -t 8 -an -c:v libx264 -preset ultrafast -crf 23 -g 30 -pix_fmt yuv420p "${TMPDIR%/}/vaio-s5-4k.mp4"
+cargo run --locked -p vaio-desktop --example spike_ui -- --seek "${TMPDIR%/}/vaio-s5-4k.mp4"
+cargo run --locked -p vaio-desktop --example spike_ui -- --scrub "${TMPDIR%/}/vaio-s5-4k.mp4"
+```
