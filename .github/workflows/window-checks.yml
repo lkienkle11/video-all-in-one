@@ -138,8 +138,8 @@ jobs:
           "LIBMPV_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      - name: Build the window spike
-        run: cargo build --locked -p vaio-desktop --example spike_windows
+      - name: Build the app and the window spike
+        run: cargo build --locked -p vaio-desktop --bin vaio-desktop --example spike_windows
 
       - name: Start Xvfb and a window manager
         if: runner.os == 'Linux'
@@ -289,6 +289,111 @@ jobs:
             sleep 0.1
           done
           echo 'Headless Weston did not create a Wayland socket' | tee window-evidence/bounds-wayland.log
+
+      # openbox does not honour a requested position, so only the size is checked on X11.
+      - name: Check that a restart restores the window size (Ubuntu)
+        if: runner.os == 'Linux' && always() && !cancelled()
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          mkdir -p window-evidence
+          export XDG_DATA_HOME="$RUNNER_TEMP/restart-data"
+          title='Video All-in-One'
+          start() {
+            target/debug/vaio-desktop >>window-evidence/restart-app.log 2>&1 &
+            app=$!
+            for attempt in {1..150}; do
+              if xwininfo -name "$title" >/dev/null 2>&1; then sleep 3; return 0; fi
+              sleep 0.1
+            done
+            echo '::error::the main window did not open'
+            return 1
+          }
+          measure() { xwininfo -name "$title" | awk '/Width:/ {w=$2} /Height:/ {h=$2} END {print w "x" h}'; }
+          stop() {
+            wmctrl -c "$title"
+            for attempt in {1..100}; do
+              if ! kill -0 "$app" 2>/dev/null; then wait "$app"; return 0; fi
+              sleep 0.1
+            done
+            kill "$app"
+            echo '::error::the app did not quit'
+            return 1
+          }
+          start
+          wmctrl -r "$title" -e 0,-1,-1,1100,700
+          sleep 1.5
+          before=$(measure)
+          stop
+          start
+          after=$(measure)
+          stop
+          echo "before=$before after=$after" | tee window-evidence/restart.log
+          [ "$before" = 1100x700 ] && [ "$after" = "$before" ]
+
+      - name: Check that a restart restores size, position and maximized (Windows)
+        if: runner.os == 'Windows' && always() && !cancelled()
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force window-evidence | Out-Null
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'restart-data'
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Native {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool repaint);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+            [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+          }
+          '@
+          function Start-App {
+            $script:app = Start-Process target/debug/vaio-desktop.exe -PassThru
+            for ($attempt = 0; $attempt -lt 150; $attempt++) {
+              $script:window = [Native]::FindWindow([NullString]::Value, 'Video All-in-One')
+              if ($script:window -ne [IntPtr]::Zero) { Start-Sleep -Seconds 3; return }
+              Start-Sleep -Milliseconds 100
+            }
+            throw 'the main window did not open'
+          }
+          function Get-Frame {
+            $rect = New-Object Native+Rect
+            [void][Native]::GetWindowRect($script:window, [ref]$rect)
+            "$($rect.Left),$($rect.Top) $($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top)"
+          }
+          function Stop-App {
+            [void][Native]::PostMessage($script:window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+            if (-not $script:app.WaitForExit(10000)) { $script:app.Kill(); throw 'the app did not quit' }
+          }
+          function Get-Saved {
+            Get-ChildItem $env:APPDATA -Recurse -Filter window_state.json | Get-Content -Raw
+          }
+          Start-App
+          [void][Native]::MoveWindow($script:window, 20, 20, 1000, 680, $true)
+          Start-Sleep -Seconds 2
+          $before = Get-Frame
+          Stop-App
+          Start-App
+          $after = Get-Frame
+          "before=$before after=$after" | Tee-Object window-evidence/restart.log
+          if ($after -ne $before) { throw "restart moved the window from $before to $after" }
+          [void][Native]::ShowWindow($script:window, 3)
+          Start-Sleep -Seconds 2
+          Stop-App
+          $maximized = Get-Saved
+          Start-App
+          $zoomed = [Native]::IsZoomed($script:window)
+          Stop-App
+          "maximized saved=$maximized reopened-zoomed=$zoomed saved-again=$(Get-Saved)" |
+            Tee-Object -Append window-evidence/restart.log
+          if (-not ($maximized | ConvertFrom-Json).maximized) { throw 'maximized was not saved' }
+          if (-not $zoomed) { throw 'the window did not reopen maximized' }
+          if ((Get-Saved) -ne $maximized) { throw 'the restore rectangle changed across a maximized restart' }
 
       - name: Upload recordings and probe logs
         if: always()

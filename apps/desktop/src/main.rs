@@ -1,6 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode};
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode, Window};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -26,13 +26,16 @@ use vaio_desktop::splash;
 use vaio_desktop::startup_error::{self, StartupFailure};
 use vaio_desktop::state::{AppState, ToolSearch};
 use vaio_desktop::update_wiring::UpdateSetup;
-use vaio_desktop::window_options::main_window_options;
+use vaio_desktop::window_options::{main_window_options, remember_window_state, restore_window};
 use vaio_media::{
     export_runner::{FfmpegExportRunner, ToolPathsCell},
     ffmpeg::FfmpegPaths,
 };
 use vaio_platform::channel::Channel;
-use vaio_platform::{binary_resolver, paths::data_dir, settings_store::SettingsStore};
+use vaio_platform::{
+    binary_resolver, paths::data_dir, settings_store::SettingsStore,
+    window_state_store::WindowStateStore,
+};
 use vaio_storage::{Database, SqliteJobStore};
 
 fn main() {
@@ -163,20 +166,22 @@ fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
     let (channel, state) = (*channel, state.clone());
     let store = AppView::settings_store(channel);
     let language = store.read().language.unwrap_or(Language::English);
-    let options = main_window_options(channel, tr(language, Text::AppTitle).into());
+    let window_store = window_state_store(channel);
+    let (placement, display) = restore_window(window_store.read().as_ref(), cx);
+    let mut options = main_window_options(channel, tr(language, Text::AppTitle).into(), placement);
+    options.display_id = display;
     match gpui_kit::open_window(options, cx, |window, cx| {
-        if closing_last_window_quits() {
-            let state = state.clone();
-            let store = store.clone();
-            window.on_window_should_close(cx, move |window, cx| {
-                if cx.windows().len() > 1 {
-                    return true;
-                }
-                let running_jobs = state.read(cx).running_job_count();
-                let language = store.read().language.unwrap_or(Language::English);
-                confirm_window_close(running_jobs, language, window, cx)
-            });
-        }
+        let guarded = state.clone();
+        let languages = store.clone();
+        let may_close = move |window: &mut Window, cx: &mut App| {
+            if !closing_last_window_quits() || cx.windows().len() > 1 {
+                return true;
+            }
+            let running_jobs = guarded.read(cx).running_job_count();
+            let language = languages.read().language.unwrap_or(Language::English);
+            confirm_window_close(running_jobs, language, window, cx)
+        };
+        remember_window_state(window_store, placement, may_close, window, cx);
         let updates = match vaio_desktop::app::data_base() {
             Some(base) => UpdateSetup::for_app(channel, data_dir(channel, &base)),
             None => UpdateSetup::disabled(),
@@ -201,6 +206,12 @@ fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
             None
         }
     }
+}
+
+fn window_state_store(channel: Channel) -> WindowStateStore {
+    vaio_desktop::app::data_base()
+        .map(|base| WindowStateStore::new(data_dir(channel, &base)))
+        .unwrap_or_else(WindowStateStore::in_memory)
 }
 
 fn initialize(runtime: &Handle, channel: Channel) -> Result<AppState, StartupFailure> {
