@@ -1,6 +1,7 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    point, px, size, AppContext, Bounds, ElementId, Entity, SharedString, TestAppContext, TextRun,
+    point, px, size, AppContext, Bounds, ElementId, Entity, InputEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, TestAppContext, TextRun,
     WindowBounds, WindowOptions,
 };
 #[cfg(unix)]
@@ -374,6 +375,263 @@ fn try_find(cx: &mut TestAppContext, harness: &Harness, id: &str) -> bool {
         window.try_find(id.to_owned()).is_some()
     })
     .unwrap()
+}
+
+async fn timeline_fixture(cx: &mut TestAppContext, ranges: &[(u64, u64)]) -> Harness {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let path = add_source(cx, &harness, "timeline.mp4").await;
+    preview_ready(cx, &harness).await;
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |draft| {
+                for &(start, end) in ranges {
+                    draft
+                        .times
+                        .create_drag(
+                            TimeMs(start),
+                            TimeMs(end),
+                            TimeMs(8_000),
+                            vaio_core::domain::time::TimeUnit::Milliseconds,
+                        )
+                        .unwrap();
+                }
+            })
+        })
+    });
+    harness
+}
+
+fn drag_on_track(
+    cx: &mut TestAppContext,
+    harness: &Harness,
+    handle: Option<&str>,
+    from: f32,
+    to: f32,
+) {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let at = |ratio| point(track.left() + track.size.width * ratio, track.center().y);
+        let start = handle.map_or_else(
+            || at(from),
+            |id| window.find(id.to_owned()).bounds().center(),
+        );
+        window.drag(start, at(to), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn task18_empty_track_drag_creates_one_matching_row(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[]).await;
+    drag_on_track(cx, &harness, None, 0.28, 0.47);
+    assert_eq!(
+        label_of(cx, &harness, "timeline-segment-1".into()).as_deref(),
+        Some("Segment 1")
+    );
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:02");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:04");
+    assert!(!try_find(cx, &harness, "segment-2"));
+}
+
+#[gpui_kit::test]
+async fn task18_dragging_a_handle_edits_only_its_row(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(2_000, 4_000), (6_000, 7_000)]).await;
+    click(cx, &harness, "segment-1-start");
+    drag_on_track(cx, &harness, Some("timeline-segment-1-start"), 0., 0.18);
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01");
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:04");
+    assert_eq!(field_value(cx, &harness, "segment-2-start"), "00:00:06");
+    assert_eq!(field_value(cx, &harness, "segment-2-end"), "00:00:07");
+    assert!(!try_find(cx, &harness, "segment-3"));
+}
+
+#[gpui_kit::test]
+async fn task18_start_handle_at_zero_resizes_without_scrubbing(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(0, 4_000)]).await;
+    drag_on_track(cx, &harness, Some("timeline-segment-1-start"), 0., 0.25);
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01");
+    assert_eq!(field_value(cx, &harness, "timeline-playhead"), "00:00:00");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let head = point(track.left() + px(2.), track.top() + px(5.));
+        window.drag(head, head + point(track.size.width * 0.5, px(0.)), cx);
+    })
+    .unwrap();
+    assert_eq!(field_value(cx, &harness, "timeline-playhead"), "00:00:04");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "00:00:01");
+}
+
+#[gpui_kit::test]
+async fn task18_handle_stops_at_its_neighbour(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (5_000, 6_000)]).await;
+    drag_on_track(cx, &harness, Some("timeline-segment-1-end"), 0., 0.85);
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:05");
+    assert_eq!(field_value(cx, &harness, "segment-2-start"), "00:00:05");
+}
+
+#[gpui_kit::test]
+async fn task18_drag_starting_in_a_segment_body_shows_a_hint(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(2_000, 4_000)]).await;
+    drag_on_track(cx, &harness, None, 0.375, 0.8);
+    assert!(!try_find(cx, &harness, "segment-2"));
+    assert_eq!(
+        label_of(cx, &harness, "timeline-hint".into()).as_deref(),
+        Some(tr(Language::English, Text::SegmentAddOverlaps)),
+    );
+}
+
+#[gpui_kit::test]
+async fn task18_playhead_drag_preserves_segment_hint(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(2_000, 4_000)]).await;
+    drag_on_track(cx, &harness, None, 0.375, 0.8);
+    let hint = Some(tr(Language::English, Text::SegmentAddOverlaps));
+    assert_eq!(
+        label_of(cx, &harness, "timeline-hint".into()).as_deref(),
+        hint
+    );
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let head = point(track.left() + px(2.), track.top() + px(5.));
+        window.drag(head, head + point(track.size.width * 0.5, px(0.)), cx);
+    })
+    .unwrap();
+    assert_eq!(field_value(cx, &harness, "timeline-playhead"), "00:00:04");
+    assert_eq!(
+        label_of(cx, &harness, "timeline-hint".into()).as_deref(),
+        hint
+    );
+
+    drag_on_track(cx, &harness, None, 0.65, 0.9);
+    assert!(!try_find(cx, &harness, "timeline-hint"));
+}
+
+#[gpui_kit::test]
+async fn task18_playhead_drag_keeps_closed_hand_across_track(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(2_000, 4_000)]).await;
+    let pointer = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            let track = window.find("timeline-track").bounds();
+            let head = point(track.left() + px(5.), track.top() + px(5.));
+            let pointer = window.find("timeline-segment-1-start").bounds().center();
+            let modifiers = window.modifiers();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: head,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: pointer,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            pointer
+        })
+        .unwrap();
+    assert_eq!(
+        cx.update(|cx| cx.debug_state()["windows"][0]["cursor_style"].clone()),
+        "ClosedHand"
+    );
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: pointer,
+                modifiers: window.modifiers(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.update(|cx| cx.debug_state()["windows"][0]["cursor_style"].clone()),
+        "ResizeLeftRight"
+    );
+}
+
+#[gpui_kit::test]
+async fn task18_new_segment_stops_at_its_neighbour_and_matches_list_order(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(4_000, 6_000)]).await;
+    drag_on_track(cx, &harness, None, 0.28, 0.65);
+    assert_eq!(field_value(cx, &harness, "segment-2-end"), "00:00:04");
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let earlier = window.find("timeline-segment-2");
+        let later = window.find("timeline-segment-1");
+        assert!(earlier.bounds().left() < later.bounds().left());
+        assert!(window.find("segment-2").bounds().top() < window.find("segment-1").bounds().top());
+        assert_eq!(earlier.label(), window.find("segment-2-name").label());
+        assert_eq!(later.label(), window.find("segment-1-name").label());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn task18_clicking_a_segment_selects_it_in_both_views(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    for (target, selected, other) in [("timeline-segment-2", 2, 1), ("segment-1", 1, 2)] {
+        click(cx, &harness, target);
+        cx.update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            for prefix in ["segment", "timeline-segment"] {
+                assert_eq!(
+                    window.find(format!("{prefix}-{selected}")).selected(),
+                    Some(true)
+                );
+                assert_eq!(
+                    window.find(format!("{prefix}-{other}")).selected(),
+                    Some(false)
+                );
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn task18_retyping_after_backspace_preserves_hidden_milliseconds(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let source = harness.dir.join("clip.mp4");
+    make_fixture_secs(source.clone(), 53).await;
+    probe_and_add_source(cx, &harness, &source).await;
+    switch_time_unit(cx, &harness, "settings-unit-ms");
+    add_row(cx, &harness, 1, "1.200", "52.700");
+    switch_time_unit(cx, &harness, "settings-unit-seconds");
+
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:52");
+    type_into(cx, &harness, "segment-1-end".into(), "5");
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.press("backspace", cx);
+        window.input("00:00:52", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let times = harness.state.read(cx).selected_times().unwrap();
+        assert_eq!(times.list().segments()[0].end().0, 52_700);
+    });
 }
 
 #[gpui_kit::test]

@@ -1,30 +1,46 @@
 //! Renders the timeline ruler, segment track and draggable playhead.
 
-use super::{geometry, render_ruler, render_segments, TrackSurface, STEP_SMALL_MS};
+use super::super::{
+    preview::PreviewView,
+    segments::{add_error_text, text_node},
+};
+use super::{
+    geometry::{self, render_ruler, TrackSurface},
+    render_drag_listener, render_segments, STEP_SMALL_MS,
+};
 use crate::{
     state::AppState,
-    ui::{settings::SettingsView, theme, workspace::preview::PreviewView},
+    ui::{settings::SettingsView, theme},
 };
 use gpui_kit::{
-    accesskit, canvas,
+    accesskit,
     component::{ActiveTheme, StyledExt},
     div,
     prelude::*,
-    px, relative, AccessibleAction, Bounds, Context, CursorStyle, Entity, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Orientation, Pixels,
-    Render, Role, Subscription, TestSupportExt, Window,
+    px, relative, AccessibleAction, Bounds, Context, CursorStyle, Entity, FocusHandle, MouseButton,
+    MouseDownEvent, Orientation, Pixels, Render, Role, Subscription, TestSupportExt, Window,
 };
 use std::{cell::Cell, rc::Rc};
 use vaio_core::{
     domain::time::TimeMs,
+    draft::list::{AddError, Edge, SegmentId},
     i18n::{tr, Text},
 };
 
 const PLAYHEAD_HIT_WIDTH_PX: f32 = 24.0;
-const STEP_LARGE_MS: u64 = 10_000;
+const PLAYHEAD_CAP_HEIGHT_PX: f32 = 10.0;
 
 #[derive(Clone, Copy)]
-struct PlayheadDrag {
+pub(super) enum DragTarget {
+    Playhead,
+    Create(TimeMs),
+    Body(SegmentId),
+    Resize(SegmentId, Edge, TimeMs),
+}
+
+#[derive(Clone, Copy)]
+struct TrackDrag {
+    target: DragTarget,
     grab_offset: Pixels,
     start_x: Pixels,
     moved: bool,
@@ -37,7 +53,8 @@ pub struct TimelineView {
     preview: Entity<PreviewView>,
     playhead_focus: FocusHandle,
     track_bounds: Rc<Cell<Bounds<Pixels>>>,
-    playhead_drag: Option<PlayheadDrag>,
+    drag: Option<TrackDrag>,
+    hint: Option<AddError>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -54,7 +71,8 @@ impl TimelineView {
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe_in(&preview, window, |this, preview, _, cx| {
                 if !preview.read(cx).is_ready() {
-                    this.playhead_drag = None;
+                    this.drag = None;
+                    this.hint = None;
                 }
                 cx.notify();
             }),
@@ -65,7 +83,8 @@ impl TimelineView {
             preview,
             playhead_focus: cx.focus_handle().tab_stop(true),
             track_bounds: Rc::new(Cell::new(Bounds::default())),
-            playhead_drag: None,
+            drag: None,
+            hint: None,
             _subscriptions: subscriptions,
         }
     }
@@ -75,60 +94,99 @@ impl TimelineView {
             .update(cx, |preview, cx| preview.seek_to(target, window, cx));
     }
 
-    fn start_playhead_drag(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
+    pub(super) fn start_drag(
+        &mut self,
+        event: &MouseDownEvent,
+        target: DragTarget,
+        cx: &mut Context<Self>,
+    ) {
         let preview = self.preview.read(cx);
         let bounds = self.track_bounds.get();
-        let center_x = bounds.origin.x
-            + px(geometry::x_of(
-                preview.position(),
-                f32::from(bounds.size.width),
-                preview.duration(),
-            ));
-        self.playhead_drag = Some(PlayheadDrag {
-            grab_offset: pointer_x - center_x,
-            start_x: pointer_x,
+        let time = match target {
+            DragTarget::Playhead => Some(preview.position()),
+            DragTarget::Resize(_, _, time) => Some(time),
+            _ => None,
+        };
+        let start_x = event.position.x;
+        let grab_offset = time.map_or(px(0.), |time| {
+            start_x
+                - bounds.left()
+                - px(geometry::x_of(
+                    time,
+                    f32::from(bounds.size.width),
+                    preview.duration(),
+                ))
+        });
+        self.drag = Some(TrackDrag {
+            target,
+            grab_offset,
+            start_x,
             moved: false,
         });
+        if !matches!(target, DragTarget::Playhead) {
+            self.hint = None;
+        }
+        cx.stop_propagation();
         cx.notify();
     }
 
-    fn update_playhead_drag(
+    pub(super) fn has_drag(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    fn is_dragging_playhead(&self) -> bool {
+        self.drag
+            .is_some_and(|drag| matches!(drag.target, DragTarget::Playhead))
+    }
+
+    pub(super) fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        self.drag = None;
+        cx.notify();
+    }
+
+    pub(super) fn update_drag(
         &mut self,
         pointer_x: Pixels,
         finish: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut drag) = (if finish {
-            self.playhead_drag.take()
-        } else {
-            self.playhead_drag
-        }) else {
-            return;
-        };
-        if drag.moved || pointer_x != drag.start_x {
-            drag.moved = true;
-            if !finish {
-                self.playhead_drag = Some(drag);
+        let Some(mut drag) = self.drag else { return };
+        drag.moved |= pointer_x != drag.start_x;
+        self.drag = (!finish).then_some(drag);
+        let to = self.time_at(pointer_x - drag.grab_offset, cx);
+        if matches!(drag.target, DragTarget::Playhead) {
+            if drag.moved {
+                self.seek_to(to, window, cx);
             }
-            self.drag_playhead_to(pointer_x - drag.grab_offset, window, cx);
+        } else if finish {
+            if drag.moved && matches!(drag.target, DragTarget::Resize(..)) {
+                window.blur(cx);
+            }
+            self.hint = super::edit_segments(
+                &self.state,
+                drag.target,
+                drag.moved,
+                to,
+                self.settings.read(cx).time_unit(),
+                cx,
+            );
         }
         if finish {
             cx.notify();
         }
     }
 
-    fn drag_playhead_to(&mut self, window_x: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let (duration, bounds) = (self.preview.read(cx).duration(), self.track_bounds.get());
-        let target = geometry::time_at(
-            f32::from(window_x - bounds.origin.x),
+    fn time_at(&self, x: Pixels, cx: &Context<Self>) -> TimeMs {
+        let bounds = self.track_bounds.get();
+        geometry::time_at(
+            f32::from(x - bounds.left()),
             f32::from(bounds.size.width),
-            duration,
-        );
-        self.seek_to(target, window, cx);
+            self.preview.read(cx).duration(),
+        )
     }
 
-    fn step_playhead(
+    pub(super) fn step_playhead(
         &mut self,
         forward: bool,
         step_ms: u64,
@@ -174,31 +232,6 @@ impl TimelineView {
         }
     }
 
-    fn handle_playhead_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mods = event.keystroke.modifiers;
-        if mods.control || mods.alt || mods.platform || mods.function {
-            return;
-        }
-        let step = if mods.shift {
-            STEP_LARGE_MS
-        } else {
-            STEP_SMALL_MS
-        };
-        let forward = match event.keystroke.key.as_str() {
-            "left" => false,
-            "right" => true,
-            _ => return,
-        };
-        if self.step_playhead(forward, step, window, cx) {
-            cx.stop_propagation();
-        }
-    }
-
     pub(super) fn render_playhead(
         &self,
         duration: TimeMs,
@@ -210,10 +243,16 @@ impl TimelineView {
         let (language, unit, extra) = (settings.language(), settings.time_unit(), theme::extra(cx));
         let is_focused = self.playhead_focus.is_focused(window);
         let ratio = geometry::x_of(position, 1.0, duration);
-        let cursor = if self.playhead_drag.is_some() {
+        let cursor = if self.is_dragging_playhead() {
             CursorStyle::ClosedHand
         } else {
             CursorStyle::OpenHand
+        };
+        let on_press = || {
+            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                this.playhead_focus.focus(window, cx);
+                this.start_drag(ev, DragTarget::Playhead, cx);
+            })
         };
         let mut playhead = div()
             .id("timeline-playhead")
@@ -236,18 +275,7 @@ impl TimelineView {
             .flex()
             .flex_col()
             .items_center()
-            .cursor(cursor)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    this.playhead_focus.focus(window, cx);
-                    this.start_playhead_drag(ev.position.x, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                this.handle_playhead_key(ev, window, cx)
-            }));
+            .on_key_down(cx.listener(super::handle_playhead_key));
         for action in [
             AccessibleAction::Increment,
             AccessibleAction::Decrement,
@@ -263,49 +291,34 @@ impl TimelineView {
         playhead
             .child(
                 div()
-                    .w(px(12.))
-                    .h(px(10.))
-                    .rounded_b(px(3.))
-                    .bg(extra.timeline_playhead)
-                    .when(is_focused, |this| {
-                        this.border_2().border_color(cx.theme().ring)
-                    }),
+                    .w_full()
+                    .h(px(PLAYHEAD_HIT_WIDTH_PX))
+                    .mt(px(PLAYHEAD_CAP_HEIGHT_PX - PLAYHEAD_HIT_WIDTH_PX))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .cursor(cursor)
+                    .on_mouse_down(MouseButton::Left, on_press())
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .h(px(PLAYHEAD_CAP_HEIGHT_PX))
+                            .rounded_b(px(3.))
+                            .bg(extra.timeline_playhead)
+                            .when(is_focused, |this| {
+                                this.border_2().border_color(cx.theme().ring)
+                            }),
+                    ),
             )
-            .child(div().w(px(2.)).flex_1().bg(extra.timeline_playhead))
-    }
-
-    fn render_drag_listener(&self, cx: &Context<Self>) -> impl IntoElement {
-        let (move_view, up_view) = (cx.entity().clone(), cx.entity().clone());
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let move_view = move_view.clone();
-                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-                    if phase.bubble() && move_view.read(cx).playhead_drag.is_some() {
-                        move_view.update(cx, |this, cx| {
-                            if ev.pressed_button == Some(MouseButton::Left) {
-                                this.update_playhead_drag(ev.position.x, false, window, cx);
-                            } else if this.playhead_drag.take().is_some() {
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-                let up_view = up_view.clone();
-                window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
-                    if phase.bubble()
-                        && ev.button == MouseButton::Left
-                        && up_view.read(cx).playhead_drag.is_some()
-                    {
-                        up_view.update(cx, |this, cx| {
-                            this.update_playhead_drag(ev.position.x, true, window, cx)
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
+            .child(
+                div()
+                    .w(px(2.))
+                    .flex_1()
+                    .bg(extra.timeline_playhead)
+                    .cursor(cursor)
+                    .on_mouse_down(MouseButton::Left, on_press()),
+            )
     }
 }
 
@@ -324,7 +337,7 @@ impl Render for TimelineView {
         };
         let segs = render_segments(&self.state, active, duration, language, extra, cx);
         let playhead = active.then(|| self.render_playhead(duration, position, window, cx));
-        let drag_listener = active.then(|| self.render_drag_listener(cx));
+        let drag_listener = active.then(|| render_drag_listener(self.is_dragging_playhead(), cx));
 
         let track = TrackSurface {
             inner: div()
@@ -335,6 +348,18 @@ impl Render for TimelineView {
                 .w_full()
                 .rounded(cx.theme().radius)
                 .bg(track_bg)
+                .when(active, |this| {
+                    this.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, ev: &MouseDownEvent, _, cx| {
+                            view.start_drag(
+                                ev,
+                                DragTarget::Create(view.time_at(ev.position.x, cx)),
+                                cx,
+                            );
+                        }),
+                    )
+                })
                 .children(segs)
                 .children(playhead)
                 .children(drag_listener),
@@ -356,5 +381,12 @@ impl Render for TimelineView {
             .gap_0()
             .child(render_ruler(active, duration, unit, cx))
             .child(track)
+            .when_some(self.hint.filter(|_| active), |this, error| {
+                this.child(
+                    text_node("timeline-hint", add_error_text(error, language))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
+                )
+            })
     }
 }

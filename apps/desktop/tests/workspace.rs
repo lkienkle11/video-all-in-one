@@ -1964,6 +1964,34 @@ async fn playhead_keyboard_navigation_steps_1s_and_10s_clamped(cx: &mut TestAppC
         window.press("left", cx);
         assert_eq!(window.find("timeline-playhead").value(), Some("00:00:00"));
 
+        for (key, expected) in [
+            ("fn-right", "00:00:01"),
+            ("fn-shift-right", "00:00:11"),
+            ("fn-left", "00:00:10"),
+            ("fn-shift-left", "00:00:00"),
+        ] {
+            window.press(key, cx);
+            assert_eq!(
+                window.find("timeline-playhead").value(),
+                Some(expected),
+                "{key}"
+            );
+        }
+
+        window.press("shift-right", cx);
+        for modifier in ["ctrl", "alt", "super"] {
+            for key in ["left", "right", "shift-left", "shift-right"] {
+                let key = format!("fn-{modifier}-{key}");
+                window.press(&key, cx);
+                assert_eq!(
+                    window.find("timeline-playhead").value(),
+                    Some("00:00:10"),
+                    "{key}"
+                );
+            }
+        }
+        window.press("shift-left", cx);
+
         window.press("shift-right", cx);
         window.press("shift-right", cx);
         window.press("shift-right", cx);
@@ -2030,10 +2058,7 @@ async fn clicking_playhead_off_center_does_not_seek_and_drag_preserves_grab_offs
         let playhead = window.find("timeline-playhead").bounds();
         window.click_at(
             "timeline-playhead",
-            gpui_kit::point(
-                playhead.size.width * 0.5 + px(5.),
-                playhead.size.height * 0.5,
-            ),
+            gpui_kit::point(playhead.size.width * 0.5 + px(5.), px(5.)),
             cx,
         );
         assert_eq!(window.find("timeline-playhead").value(), Some("00:00:00"));
@@ -2052,8 +2077,9 @@ async fn clicking_playhead_off_center_does_not_seek_and_drag_preserves_grab_offs
             window.render_frame(cx);
             let track = window.find("timeline-track").bounds();
             let playhead = window.find("timeline-playhead").bounds();
-            let grab = gpui_kit::point(playhead.center().x + px(5.), playhead.center().y);
-            let drop = gpui_kit::point(track.origin.x + px(105.), playhead.center().y);
+            let head_y = playhead.top() + px(5.);
+            let grab = gpui_kit::point(playhead.center().x + px(5.), head_y);
+            let drop = gpui_kit::point(track.origin.x + px(105.), head_y);
             window.drag(grab, drop, cx);
             let expected_ms = (100.0 / f64::from(f32::from(track.size.width)) * 600_000.0) as u64;
             (track.origin.x, expected_ms)

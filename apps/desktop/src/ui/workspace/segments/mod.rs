@@ -11,6 +11,7 @@ use gpui_kit::{
     prelude::*,
     px, App, Context, Entity, Focusable, IntoElement, Render, Subscription, TestSupportExt, Window,
 };
+pub(super) use row::add_error_text;
 use row::RowInputs;
 use std::{collections::HashMap, path::PathBuf};
 use vaio_core::{

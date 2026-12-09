@@ -25,110 +25,43 @@ pub(super) fn panel(
 
 use crate::{state::AppState, ui::theme};
 use gpui_kit::{
-    accesskit, canvas, component::ActiveTheme, div, fill, point, prelude::*, px, relative, size,
-    App, Bounds, Div, Element, ElementId, Entity, GlobalElementId, Hitbox, InspectorElementId,
-    InteractiveElement, Interactivity, LayoutId, Pixels, Role, SharedString, Stateful,
-    TestSupportExt, TextAlign, TextRun, Window,
+    canvas, component::ActiveTheme, div, prelude::*, px, relative, App, Context, CursorStyle,
+    Entity, HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, SharedString, TestSupportExt, Window,
 };
-use std::{cell::Cell, rc::Rc};
 use vaio_core::{
     domain::time::{TimeMs, TimeUnit},
-    i18n::{tr_fmt, Language, Text},
+    draft::list::{AddError, Edge},
+    i18n::{tr, tr_fmt, Language, Text},
 };
+use view::DragTarget;
 
-const RULER_HEIGHT_PX: f32 = 22.0;
 const STEP_SMALL_MS: u64 = 1_000;
+const STEP_LARGE_MS: u64 = 10_000;
 
-fn render_ruler(active: bool, duration: TimeMs, unit: TimeUnit, cx: &App) -> impl IntoElement {
-    let (tick_color, text_color) = (cx.theme().border, cx.theme().muted_foreground);
-    div()
-        .id("timeline-ruler")
-        .test_support()
-        .w_full()
-        .h(px(RULER_HEIGHT_PX))
-        .flex_shrink_0()
-        .when(active && duration.0 > 0, |this| {
-            this.child(
-                canvas(
-                    move |bounds, window, _| {
-                        shape_ruler_ticks(bounds, duration, unit, text_color, window)
-                    },
-                    move |bounds, ticks, window, cx| {
-                        let width = f32::from(bounds.size.width);
-                        let line_height = window.rem_size() * 0.9;
-                        let mut prev_right = f32::NEG_INFINITY;
-                        for (x, shaped) in ticks {
-                            let tick_x = bounds.origin.x + px(x.min((width - 1.0).max(0.0)));
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    point(tick_x, bounds.bottom() - px(6.)),
-                                    size(px(1.), px(6.)),
-                                ),
-                                tick_color,
-                            ));
-                            let label_w = f32::from(shaped.width);
-                            let label_x = (x + 3.0).min((width - label_w - 2.0).max(0.0)).max(0.0);
-                            if label_x >= prev_right + 4.0 {
-                                let _ = shaped.paint(
-                                    point(bounds.origin.x + px(label_x), bounds.origin.y + px(2.)),
-                                    line_height,
-                                    TextAlign::Left,
-                                    None,
-                                    window,
-                                    cx,
-                                );
-                                prev_right = label_x + label_w;
-                            }
-                        }
-                    },
-                )
-                .size_full(),
-            )
-        })
-}
-
-fn shape_ruler_ticks(
-    bounds: Bounds<Pixels>,
-    duration: TimeMs,
-    unit: TimeUnit,
-    color: gpui_kit::Hsla,
+fn handle_playhead_key(
+    view: &mut TimelineView,
+    event: &KeyDownEvent,
     window: &mut Window,
-) -> Vec<(f32, gpui_kit::ShapedLine)> {
-    let width = f32::from(bounds.size.width);
-    let raw_step = geometry::ruler_step(duration, width);
-    let step = if unit == TimeUnit::Seconds && raw_step.0 > 0 && raw_step.0 < STEP_SMALL_MS {
-        TimeMs(STEP_SMALL_MS)
+    cx: &mut Context<TimelineView>,
+) {
+    let mods = event.keystroke.modifiers;
+    if mods.control || mods.alt || mods.platform {
+        return;
+    }
+    let step = if mods.shift {
+        STEP_LARGE_MS
     } else {
-        raw_step
+        STEP_SMALL_MS
     };
-    if step.0 == 0 || width <= 0.0 {
-        return Vec::new();
+    let forward = match event.keystroke.key.as_str() {
+        "left" => false,
+        "right" => true,
+        _ => return,
+    };
+    if view.step_playhead(forward, step, window, cx) {
+        cx.stop_propagation();
     }
-    let (font, font_size) = (window.text_style().font(), window.rem_size() * 0.72);
-    let mut ticks = Vec::new();
-    let mut t = 0_u64;
-    while t <= duration.0 {
-        let text: SharedString = TimeMs(t).format(unit).into();
-        let run = TextRun {
-            len: text.len(),
-            font: font.clone(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        ticks.push((
-            geometry::x_of(TimeMs(t), width, duration),
-            window
-                .text_system()
-                .shape_line(text, font_size, &[run], None),
-        ));
-        match t.checked_add(step.0) {
-            Some(next) => t = next,
-            None => break,
-        }
-    }
-    ticks
 }
 
 fn render_segments(
@@ -137,7 +70,7 @@ fn render_segments(
     duration: TimeMs,
     language: Language,
     extra: theme::Extra,
-    cx: &App,
+    cx: &mut Context<TimelineView>,
 ) -> Vec<impl IntoElement> {
     if !active {
         return Vec::new();
@@ -164,10 +97,38 @@ fn render_segments(
             } else {
                 extra.timeline_segment_edge
             };
+            let number = id.0;
+            let on_press = |target| {
+                cx.listener(move |view, ev: &MouseDownEvent, _, cx| {
+                    view.start_drag(ev, target, cx);
+                })
+            };
+            let handle = |side, text, which, time| {
+                div()
+                    .id(SharedString::from(format!(
+                        "timeline-segment-{number}-{side}"
+                    )))
+                    .test_support()
+                    .aria_label(tr(language, text))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .w_2()
+                    .max_w(relative(0.33))
+                    .when(which == Edge::Start, |this| this.left_0())
+                    .when(which == Edge::End, |this| this.right_0())
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .bg(edge)
+                    .hover(|style| style.bg(cx.theme().primary_hover))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        on_press(DragTarget::Resize(id, which, time)),
+                    )
+            };
             div()
                 .id(SharedString::from(format!("timeline-segment-{}", id.0)))
                 .test_support()
-                .aria_label(name)
+                .aria_label(name.clone())
                 .aria_selected(selected)
                 .absolute()
                 .top(px(4.))
@@ -179,91 +140,100 @@ fn render_segments(
                 .border_1()
                 .border_color(edge)
                 .overflow_hidden()
+                .flex()
+                .items_center()
+                .on_mouse_down(MouseButton::Left, on_press(DragTarget::Body(id)))
+                .child(div().w_full().px_2().truncate().text_xs().child(name))
+                .child(handle(
+                    "start",
+                    Text::SegmentStart,
+                    Edge::Start,
+                    seg.start(),
+                ))
+                .child(handle("end", Text::SegmentEnd, Edge::End, seg.end()))
         })
         .collect()
 }
 
-/// Records track geometry and exposes disabled semantics to accessibility and UI tests.
-struct TrackSurface {
-    inner: Stateful<Div>,
-    disabled: bool,
-    bounds_out: Rc<Cell<Bounds<Pixels>>>,
+fn edit_segments(
+    state: &Entity<AppState>,
+    target: DragTarget,
+    moved: bool,
+    to: TimeMs,
+    unit: TimeUnit,
+    cx: &mut App,
+) -> Option<AddError> {
+    match target {
+        DragTarget::Create(_) if !moved => return None,
+        DragTarget::Body(_) if moved => return Some(AddError::Overlaps),
+        _ => {}
+    }
+    let source = state.read(cx).selected()?;
+    let (path, duration) = (source.path().to_owned(), source.info().duration);
+    state
+        .update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |draft| {
+                let id = match target {
+                    DragTarget::Create(anchor) => {
+                        draft.times.create_drag(anchor, to, duration, unit)?
+                    }
+                    DragTarget::Resize(id, edge, _) if moved => {
+                        draft.times.drag_edge(id, edge, to, duration, unit);
+                        id
+                    }
+                    DragTarget::Resize(id, ..) | DragTarget::Body(id) => id,
+                    DragTarget::Playhead => return Ok(()),
+                };
+                draft.selected = Some(id);
+                Ok(())
+            })
+        })
+        .err()
 }
 
-impl InteractiveElement for TrackSurface {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.inner.interactivity()
-    }
-}
-
-impl Element for TrackSurface {
-    type RequestLayoutState = <Stateful<Div> as Element>::RequestLayoutState;
-    type PrepaintState = Option<Hitbox>;
-
-    fn id(&self) -> Option<ElementId> {
-        Element::id(&self.inner)
-    }
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        Element::source_location(&self.inner)
-    }
-    fn request_layout(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        self.inner.request_layout(id, inspector, window, cx)
-    }
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        self.bounds_out.set(bounds);
-        self.inner
-            .prepaint(id, inspector, bounds, layout, window, cx)
-    }
-    fn paint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.inner
-            .paint(id, inspector, bounds, layout, prepaint, window, cx)
-    }
-    fn a11y_role(&self) -> Option<Role> {
-        Element::a11y_role(&self.inner)
-    }
-    fn write_a11y_info(&self, node: &mut accesskit::Node) {
-        Element::write_a11y_info(&self.inner, node);
-        if self.disabled {
-            node.set_disabled();
-        }
-    }
-    fn a11y_synthetic_children(
-        &mut self,
-        prepaint: &mut Self::PrepaintState,
-        builder: &mut gpui_kit::A11ySubtreeBuilder,
-    ) {
-        Element::a11y_synthetic_children(&mut self.inner, prepaint, builder);
-    }
+fn render_drag_listener(dragging_playhead: bool, cx: &Context<TimelineView>) -> impl IntoElement {
+    let (move_view, up_view) = (cx.entity().clone(), cx.entity().clone());
+    canvas(
+        move |bounds, window, _| {
+            dragging_playhead.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+        },
+        move |_, hitbox, window, _| {
+            if let Some(hitbox) = hitbox {
+                window.set_cursor_style(CursorStyle::ClosedHand, &hitbox);
+            }
+            let move_view = move_view.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase.bubble() && move_view.read(cx).has_drag() {
+                    move_view.update(cx, |this, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            this.update_drag(ev.position.x, false, window, cx);
+                        } else {
+                            this.cancel_drag(cx);
+                        }
+                    });
+                }
+            });
+            let up_view = up_view.clone();
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
+                if phase.bubble() && ev.button == MouseButton::Left && up_view.read(cx).has_drag() {
+                    up_view.update(cx, |this, cx| {
+                        this.update_drag(ev.position.x, true, window, cx)
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui::{settings::SettingsView, workspace::preview::PreviewView};
-    use gpui_kit::{AccessibleAction, AppContext, TestAppContext, WindowOptions};
+    use gpui_kit::{
+        accesskit, AccessibleAction, AppContext, Element, Role, TestAppContext, WindowOptions,
+    };
     use std::sync::{
         atomic::{AtomicU64, Ordering},
         OnceLock,

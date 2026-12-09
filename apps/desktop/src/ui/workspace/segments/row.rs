@@ -46,6 +46,7 @@ impl RowInputs {
                         if let Some((edit, text)) = event.edits().last() {
                             let replaces_field = edit.start_byte == 0
                                 && edit.old_end_byte > 0
+                                && edit.new_end_byte > 0
                                 && edit.new_end_byte == text.len();
                             editor.on_input_change(
                                 id,
@@ -156,7 +157,7 @@ pub(super) fn collect_rows(
     (Some(duration), views)
 }
 
-pub(super) fn add_error_text(error: AddError, language: Language) -> &'static str {
+pub(crate) fn add_error_text(error: AddError, language: Language) -> &'static str {
     let key = match error {
         AddError::AtEnd => Text::SegmentAddAtEnd,
         AddError::Overlaps => Text::SegmentAddOverlaps,
@@ -286,6 +287,7 @@ pub(super) fn render(
     div()
         .id(SharedString::from(format!("segment-{num}")))
         .test_support()
+        .aria_selected(row.selected)
         .v_flex()
         .min_w_0()
         .px_2()
