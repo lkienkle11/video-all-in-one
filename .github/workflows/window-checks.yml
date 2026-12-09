@@ -100,8 +100,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake \
-            ffmpeg xvfb xauth x11-utils openbox wmctrl weston mesa-vulkan-drivers vulkan-tools \
-            xserver-xorg-core xserver-xorg-video-dummy \
+            ffmpeg xvfb xauth x11-utils openbox wmctrl weston mesa-vulkan-drivers \
             libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev \
             libxkbcommon-x11-dev libvulkan1 libzstd-dev
 
@@ -144,138 +143,64 @@ jobs:
           cargo build --locked -p vaio-desktop --bin vaio-desktop
           cargo build --locked -p xtask
 
-      - name: Probe Linux rendering and start a window manager
-        id: linux_rendering
+      # Ubuntu: GPUI draws no frame under a virtual X server on the CI runner. Evidence from the
+      # run: five set-ups were tried (plain Xvfb, Xvfb with GLX/RANDR/RENDER, lavapipe, lavapipe
+      # with loader debug, an Xorg dummy driver) and every one recorded only black. The app
+      # creates its windows and Openbox shows them, but no marker colour is ever drawn. So the
+      # marker check (check-frames) runs on Windows only; Ubuntu keeps the checks that need a
+      # display but no drawn frame: the window list, and the restart that restores the size.
+      - name: Start Xvfb and a window manager (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          mkdir -p window-evidence
+          Xvfb :99 -screen 0 1600x900x24 -nolisten tcp >window-evidence/xvfb.log 2>&1 &
+          for attempt in {1..50}; do
+            if DISPLAY=:99 xprop -root >/dev/null 2>&1; then break; fi
+            sleep 0.1
+          done
+          DISPLAY=:99 openbox >window-evidence/openbox.log 2>&1 &
+          for attempt in {1..50}; do
+            if DISPLAY=:99 wmctrl -m; then
+              echo 'DISPLAY=:99' >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 0.1
+          done
+          exit 1
+
+      # No frame is drawn here, so this only logs what the app and X know: the INFO
+      # "window ... created" lines, and the windows with their geometry (xwininfo, wmctrl).
+      - name: Log the windows the app creates (Ubuntu)
         if: runner.os == 'Linux'
         timeout-minutes: 2
         run: |
           set -euo pipefail
           mkdir -p window-evidence
-          cat >"$RUNNER_TEMP/window-check-xorg.conf" <<'EOF'
-          Section "ServerFlags"
-            Option "AutoAddDevices" "false"
-            Option "AutoAddGPU" "false"
-          EndSection
-          Section "Device"
-            Identifier "Dummy"
-            Driver "dummy"
-            VideoRam 16384
-          EndSection
-          Section "Monitor"
-            Identifier "Monitor"
-            HorizSync 30-90
-            VertRefresh 50-75
-            Modeline "1600x900" 108.00 1600 1624 1704 1800 900 901 904 1000 +HSync +VSync
-          EndSection
-          Section "Screen"
-            Identifier "Screen"
-            Device "Dummy"
-            Monitor "Monitor"
-            DefaultDepth 24
-            SubSection "Display"
-              Depth 24
-              Modes "1600x900"
-              Virtual 1600 900
-            EndSubSection
-          EndSection
-          EOF
-
-          wait_for_display() {
-            for attempt in {1..50}; do
-              if DISPLAY="$display" "$@" >/dev/null 2>&1; then return 0; fi
-              sleep 0.1
-            done
-            return 1
-          }
-
-          probe() {
-            wait_for_display xprop -root || return 1
-            DISPLAY="$display" openbox >"$evidence-openbox.log" 2>&1 &
-            wm=$!
-            wait_for_display wmctrl -m || return 1
-
-            data="$RUNNER_TEMP/probe-$candidate"
-            mkdir -p "$data/app.videoallinone.dev" || return 1
-            echo '{"language":"en"}' >"$data/app.videoallinone.dev/settings.json" || return 1
-            { echo "DISPLAY=$display WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"
-              timeout 5s env DISPLAY="$display" "${graphics[@]}" vulkaninfo --summary
-            } >"$evidence-vulkan.log" 2>&1 || true
-            DISPLAY="$display" xdpyinfo -queryExtensions >"$evidence-x-extensions.log" 2>&1 || true
-
-            timeout -k 1s 8s env DISPLAY="$display" "${graphics[@]}" \
-              XDG_DATA_HOME="$data" VAIO_WINDOW_MARKERS=1 VAIO_SPLASH_DELAY_MS=0 \
-              target/debug/vaio-desktop >"$evidence-app.log" 2>&1 &
-            running=$!
-            sleep 3
-            { DISPLAY="$display" xwininfo -root -tree; DISPLAY="$display" wmctrl -lG; } \
-              >"$evidence-xwininfo.log" 2>&1 || true
-            timeout 5s ffmpeg -hide_banner -loglevel error -nostdin -y \
-              -f x11grab -video_size 1600x900 -draw_mouse 0 -i "${display}.0" \
-              -frames:v 1 "$evidence.png" >"$evidence-capture.log" 2>&1 || return 1
-
-            # Match the main marker's RGB value and minimum pixel count in check-frames.
-            ffmpeg -hide_banner -loglevel error -nostdin -i "$evidence.png" \
-              -frames:v 1 -f rawvideo -pix_fmt rgb24 - 2>>"$evidence-capture.log" |
-              python3 -B -c '
-          import sys
-          rgb = sys.stdin.buffer.read()
-          green = sum(pixel == (0, 255, 0) for pixel in zip(rgb[::3], rgb[1::3], rgb[2::3]))
-          print(f"green pixels: {green}")
-          sys.exit(0 if green >= 100 else 1)
-          ' >"$evidence-pixels.log"
-          }
-
-          chosen=
-          display_number=99
-          for candidate in current xvfb-extensions lavapipe lavapipe-debug xorg-dummy; do
-            display=":$display_number"
-            display_number=$((display_number + 1))
-            evidence="window-evidence/candidate-$candidate"
-            graphics=()
-            server=(Xvfb "$display" -screen 0 1600x900x24 -nolisten tcp)
-            case "$candidate" in
-              xvfb-extensions)
-                server+=(+extension GLX +extension RANDR +extension RENDER -noreset)
-                ;;
-              lavapipe|lavapipe-debug|xorg-dummy)
-                graphics+=(VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_ALWAYS_SOFTWARE=1)
-                ;;
-            esac
-            if [ "$candidate" = lavapipe-debug ]; then graphics+=(VK_LOADER_DEBUG=error); fi
-            if [ "$candidate" = xorg-dummy ]; then
-              server=(sudo /usr/lib/xorg/Xorg "$display" -nolisten tcp -noreset -sharevts -novtswitch
-                +extension MIT-SHM +extension DRI3 -config "$RUNNER_TEMP/window-check-xorg.conf"
-                -logfile "$PWD/$evidence-xorg.log")
-            fi
-            "${server[@]}" >"$evidence-server.log" 2>&1 &
-            xserver=$!
-            wm=
-            running=
-            result=black
-            if probe; then result=renders; fi
-            if [ -n "$running" ]; then
-              kill "$running" 2>/dev/null || true
-              wait "$running" 2>/dev/null || true
-            fi
-            echo "CANDIDATE $candidate: $result"
-            if [ "$result" = renders ] && [ -z "$chosen" ]; then
-              chosen="$candidate"
-              printf '%s\n' "DISPLAY=$display" "${graphics[@]}" >>"$GITHUB_ENV"
-            else
-              if [ -n "$wm" ]; then kill "$wm" 2>/dev/null || true; fi
-              kill "$xserver" 2>/dev/null || true
-            fi
+          base="$RUNNER_TEMP/windows-log"
+          mkdir -p "$base/app.videoallinone.dev"
+          echo '{"language":"en"}' > "$base/app.videoallinone.dev/settings.json"
+          XDG_DATA_HOME="$base" VAIO_SPLASH_DELAY_MS=0 \
+            target/debug/vaio-desktop >window-evidence/windows-app.log 2>&1 &
+          running=$!
+          for at in 2.5 3.5; do
+            sleep "$at"
+            { echo "--- $at s after this wait"; xwininfo -root -tree; wmctrl -lG; } \
+              >>window-evidence/windows-xwininfo.log 2>&1 || true
           done
-
-          if [ -z "$chosen" ]; then
-            echo "::error::no Linux rendering candidate produced the green main marker; see window-evidence"
-            exit 1
-          fi
-          echo "Chosen Linux rendering candidate: $chosen" | tee window-evidence/chosen-candidate.log
+          kill "$running" 2>/dev/null || true
+          wait "$running" 2>/dev/null || true
+          echo "::group::app output"
+          cat window-evidence/windows-app.log || true
+          echo "::endgroup::"
+          echo "::group::windows X knew"
+          cat window-evidence/windows-xwininfo.log || true
+          echo "::endgroup::"
 
       # The real app in a debug build: it paints a magenta square in the splash and a green one in
       # the main window, and check-frames fails if one recorded frame holds both.
-      - name: Record a fast, a slow and a failed start and check every frame
+      - name: Record a fast, a slow and a failed start and check every frame (Windows)
+        if: runner.os == 'Windows'
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -369,7 +294,7 @@ jobs:
 
       # openbox does not honour a requested position, so only the size is checked on X11.
       - name: Check that a restart restores the window size (Ubuntu)
-        if: runner.os == 'Linux' && always() && !cancelled() && steps.linux_rendering.outcome == 'success'
+        if: runner.os == 'Linux' && always() && !cancelled()
         timeout-minutes: 2
         run: |
           set -euo pipefail
