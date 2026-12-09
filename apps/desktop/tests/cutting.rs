@@ -4,10 +4,8 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, TestAppContext, TextRun,
     WindowBounds, WindowOptions,
 };
-#[cfg(unix)]
-use std::path::Path;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };

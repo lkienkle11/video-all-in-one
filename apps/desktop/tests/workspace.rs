@@ -1178,9 +1178,11 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
 async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
     cx: &mut TestAppContext,
 ) {
+    use vaio_core::domain::time::{TimeMs, TimeUnit};
+
     cx.executor().allow_parking();
     for language in [Language::English, Language::Vietnamese] {
-        let (handle, view, _) = open_with_tools_and_size(
+        let (handle, view, state, _) = open_with_state(
             cx,
             language,
             Some(FfmpegPaths {
@@ -1215,43 +1217,38 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
             })
             .await
             .unwrap();
-        cx.update_window(handle, |_, window, cx| {
-            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
-        })
-        .unwrap()
-        .await
-        .unwrap();
+        let info = cx
+            .update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.add_source_path(path.clone(), window, cx)
+                })
+            })
+            .unwrap()
+            .await
+            .unwrap();
+        wait_for_preview_loaded(cx, handle).await;
+        // Once the preview loads, repeated Add clicks at a fixed playhead overlap.
+        // Seed the draft so the layout test always starts with four valid segments.
+        cx.update(|cx| {
+            state.update(cx, |state, cx| {
+                state.edit_draft(&path, cx, |draft| {
+                    for start in [0, 6_000, 12_000, 18_000] {
+                        draft
+                            .times
+                            .add_at(TimeMs(start), info.duration, TimeUnit::Seconds)
+                            .unwrap();
+                    }
+                });
+            });
+        });
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            for _ in 0..4 {
-                let content = window.find("inspector-content").bounds();
-                let add = window.find("segment-add").bounds();
-                if !window.find("segment-add").visible() || add.bottom() > content.bottom() {
-                    window.scroll(
-                        "workspace-inspector",
-                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
-                        cx,
-                    );
-                    window.render_frame(cx);
-                }
-                window.click("segment-add", cx);
-                window.render_frame(cx);
-            }
-            // Scroll back to the top of the inspector so segment 1 is in view:
-            // the Export actions must still stay visible without scrolling down.
             window.scroll(
-                "workspace-inspector",
+                "inspector-content",
                 gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(10_000.))),
                 cx,
             );
-            window.render_frame(cx);
-            for seg in 1..=4 {
-                assert!(
-                    window.try_find(format!("segment-{seg}-start")).is_some(),
-                    "{language:?}: segment-{seg} should exist"
-                );
-            }
             let inspector = window.find("workspace-inspector").bounds();
             let title = window.find("inspector-title").bounds();
             let content = window.find("inspector-content").bounds();
@@ -1311,12 +1308,28 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
                 );
             };
             check_actions(window, "scrolled-top");
+            // Reveal each input using the measured viewport, regardless of row height.
+            let step =
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), -content.size.height / 2.));
+            for seg in 1..=4 {
+                let id = format!("segment-{seg}-start");
+                for _ in 0..16 {
+                    if window.try_find(id.clone()).is_some_and(|row| row.visible()) {
+                        break;
+                    }
+                    window.scroll("inspector-content", step, cx);
+                    check_actions(window, "scrolling");
+                }
+                assert!(
+                    window.try_find(id).is_some_and(|row| row.visible()),
+                    "{language:?}: segment-{seg} should be visible when scrolled into view"
+                );
+            }
             window.scroll(
-                "workspace-inspector",
+                "inspector-content",
                 gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-10_000.))),
                 cx,
             );
-            window.render_frame(cx);
             check_actions(window, "scrolled-bottom");
         })
         .unwrap();
