@@ -376,3 +376,29 @@ fn the_debug_switches_do_nothing_in_a_release_build(cx: &mut TestAppContext) {
         .unwrap();
     assert!(!marker);
 }
+
+#[test]
+fn a_window_log_line_names_the_window_its_size_and_its_position() {
+    let bounds = Bounds::new(
+        gpui_kit::point(px(590.), px(330.)),
+        size(px(420.), px(240.)),
+    );
+    assert_eq!(
+        vaio_desktop::splash::window_log_line("splash", bounds),
+        "INFO window splash created: size 420x240 at 590,330"
+    );
+}
+
+#[test]
+fn a_log_line_that_cannot_be_written_does_not_panic() {
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    vaio_desktop::splash::write_log(&mut Closed, "INFO window splash created");
+}

@@ -100,7 +100,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake \
-            ffmpeg xvfb xauth x11-utils openbox wmctrl weston mesa-vulkan-drivers \
+            ffmpeg xvfb xauth x11-utils openbox wmctrl weston mesa-vulkan-drivers vulkan-tools \
             libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev \
             libxkbcommon-x11-dev libvulkan1 libzstd-dev
 
@@ -180,6 +180,11 @@ jobs:
             data_variable=APPDATA
           fi
           failed=0
+          if [ "$RUNNER_OS" = Linux ]; then
+            # What a GPU surface can use under Xvfb: if no Vulkan device is listed, GPUI draws nothing.
+            { echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"; vulkaninfo --summary; } \
+              >window-evidence/vulkan.log 2>&1 || true
+          fi
           for mode in fast slow failed; do
             base="$RUNNER_TEMP/start-$mode"
             data="$base/app.videoallinone.dev"
@@ -197,6 +202,17 @@ jobs:
             env "$data_variable=$base" VAIO_WINDOW_MARKERS=1 VAIO_SPLASH_DELAY_MS="$delay" \
               "$app" >"window-evidence/start-$mode.log" 2>&1 &
             running=$!
+            if [ "$RUNNER_OS" = Linux ]; then
+              # The windows X knows 2.5 s and 6 s after the start, with their geometry (splash
+              # first, then the main window; slow start: the splash is still there at 2.5 s).
+              (
+                for at in 2.5 3.5; do
+                  sleep "$at"
+                  { echo "--- $mode, $at s after this wait"; xwininfo -root -tree; wmctrl -lG; } \
+                    >>"window-evidence/start-$mode-xwininfo.log" 2>&1 || true
+                done
+              ) &
+            fi
             wait "$recorder"
             kill "$running" 2>/dev/null || true
             if [ "$RUNNER_OS" = Windows ]; then
@@ -204,6 +220,19 @@ jobs:
               taskkill //F //IM vaio-desktop.exe //T >/dev/null 2>&1 || true
             fi
             wait "$running" 2>/dev/null || true
+            echo "::group::$mode start: app output"
+            cat "window-evidence/start-$mode.log" || true
+            echo "::endgroup::"
+            if [ "$RUNNER_OS" = Linux ]; then
+              echo "::group::$mode start: windows X knew"
+              cat "window-evidence/start-$mode-xwininfo.log" 2>/dev/null || true
+              echo "::endgroup::"
+            fi
+            # A few frames as pictures (1, 1.5, 2, 3, 6, 9 s; the app starts about 1 s in) so a person can see what was recorded.
+            for at in 1 1.5 2 3 6 9; do
+              ffmpeg -hide_banner -loglevel error -nostdin -y -ss "$at" -i "$video" -frames:v 1 \
+                "window-evidence/start-$mode-at-${at}s.png" || true
+            done
             size=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height \
               -of csv=s=x:p=0 "$video" | tr -d '\r')
             if ! counts=$(cargo run --locked -q -p xtask -- check-frames --video "$video" --size "$size"); then

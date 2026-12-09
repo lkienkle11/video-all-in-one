@@ -71,12 +71,42 @@ fn open_view(
         splash
     });
     match opened {
-        Ok((window, _)) => view.map(|view| (window, view)),
+        Ok((window, _)) => {
+            log_window(cx, "splash", window);
+            view.map(|view| (window, view))
+        }
         Err(error) => {
             eprintln!("Failed to open the splash window: {error:#}");
             None
         }
     }
+}
+
+/// The line the app prints when a window is created (not when a frame is confirmed), so that a
+/// window check that records nothing shows whether the window existed and where.
+pub fn window_log_line(name: &str, bounds: Bounds<gpui_kit::Pixels>) -> String {
+    format!(
+        "INFO window {name} created: size {}x{} at {},{}",
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+    )
+}
+
+/// Writes `line`; a diagnostic must never stop a start, so a closed pipe is ignored.
+pub fn write_log(out: &mut impl std::io::Write, line: &str) {
+    let _ = writeln!(out, "{line}");
+}
+
+/// Prints `window_log_line` for `window`, with the bounds it reports now.
+fn log_window(cx: &mut App, name: &str, window: AnyWindowHandle) {
+    let _ = window.update(cx, |_, window, _| {
+        write_log(
+            &mut std::io::stderr(),
+            &window_log_line(name, window.bounds()),
+        );
+    });
 }
 
 /// The value of `VAIO_SPLASH_DELAY_MS`: a slower start for the window checks, in debug builds.
@@ -185,8 +215,9 @@ fn take_over(
     open_main: impl FnOnce(&mut App) -> Option<AnyWindowHandle>,
 ) {
     remove(cx, splash);
-    if open_main(cx).is_none() {
-        cx.quit();
+    match open_main(cx) {
+        Some(main) => log_window(cx, "main", main),
+        None => cx.quit(),
     }
 }
 
