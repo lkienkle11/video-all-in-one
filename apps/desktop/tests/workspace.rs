@@ -1031,6 +1031,153 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+#[gpui_kit::test]
+async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    for language in [Language::English, Language::Vietnamese] {
+        let (handle, view, _) = open_with_tools_and_size(
+            cx,
+            language,
+            Some(FfmpegPaths {
+                ffmpeg: "ffmpeg".into(),
+                ffprobe: "ffprobe".into(),
+            }),
+            MIN_WINDOW_WIDTH_PX,
+            MIN_WINDOW_HEIGHT_PX,
+        );
+        let path = directory(&format!("several-segs-{}", language.code())).join("clip.mp4");
+        let fixture = path.clone();
+        runtime()
+            .spawn_blocking(move || {
+                assert!(std::process::Command::new("ffmpeg")
+                    .args([
+                        "-v",
+                        "error",
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc2=size=64x48:rate=10",
+                        "-t",
+                        "25",
+                        "-c:v",
+                        "libx264"
+                    ])
+                    .arg(fixture)
+                    .status()
+                    .unwrap()
+                    .success());
+            })
+            .await
+            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+        })
+        .unwrap()
+        .await
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            for _ in 0..4 {
+                if !window.find("segment-add").visible() {
+                    window.scroll(
+                        "workspace-inspector",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.click("segment-add", cx);
+                window.render_frame(cx);
+            }
+            // Scroll back to the top of the inspector so segment 1 is in view:
+            // the Export actions must still stay visible without scrolling down.
+            window.scroll(
+                "workspace-inspector",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(10_000.))),
+                cx,
+            );
+            window.render_frame(cx);
+            for seg in 1..=4 {
+                assert!(
+                    window.try_find(format!("segment-{seg}-start")).is_some(),
+                    "{language:?}: segment-{seg} should exist"
+                );
+            }
+            let inspector = window.find("workspace-inspector").bounds();
+            let title = window.find("inspector-title").bounds();
+            let content = window.find("inspector-content").bounds();
+            let actions = window.find("export-actions").bounds();
+            let timeline = window.find("workspace-timeline").bounds();
+            let queue = window.find("workspace-queue").bounds();
+            assert!(
+                inspector.bottom() <= timeline.top() && timeline.bottom() <= queue.top(),
+                "{language:?}: workspace regions overlap: inspector={inspector:?} timeline={timeline:?} queue={queue:?}"
+            );
+            assert!(
+                content.bottom() <= actions.top(),
+                "{language:?}: scrolling content overlaps pinned actions: content={content:?} actions={actions:?}"
+            );
+
+            let check_actions = |window: &gpui_kit::Window, phase: &str| {
+                for (id, expected_label) in [
+                    ("export-button", tr(language, Text::ExportButton)),
+                    ("process-all-button", tr(language, Text::ProcessAllButton)),
+                ] {
+                    let elem = window.find(id);
+                    assert!(
+                        elem.visible(),
+                        "{language:?} ({phase}): {id} should be visible with 4 segments"
+                    );
+                    assert_eq!(
+                        elem.label(),
+                        Some(expected_label),
+                        "{language:?} ({phase}): {id}"
+                    );
+                    let bounds = elem.bounds();
+                    assert!(
+                        bounds.size.width > px(0.) && bounds.size.height > px(0.),
+                        "{language:?} ({phase}): {id} has non-positive size: {bounds:?}"
+                    );
+                    assert!(
+                        bounds.origin.x >= inspector.origin.x
+                            && bounds.right() <= inspector.right()
+                            && bounds.origin.y >= title.bottom()
+                            && bounds.bottom() <= inspector.bottom(),
+                        "{language:?} ({phase}): {id} clipped outside inspector: {bounds:?} vs inspector={inspector:?}"
+                    );
+                    assert!(
+                        bounds.origin.x >= px(0.)
+                            && bounds.origin.y >= px(0.)
+                            && bounds.right() <= px(MIN_WINDOW_WIDTH_PX)
+                            && bounds.bottom() <= px(MIN_WINDOW_HEIGHT_PX),
+                        "{language:?} ({phase}): {id} outside minimum window: {bounds:?}"
+                    );
+                }
+                let export_bounds = window.find("export-button").bounds();
+                let process_bounds = window.find("process-all-button").bounds();
+                assert!(
+                    export_bounds.right() <= process_bounds.origin.x
+                        || export_bounds.bottom() <= process_bounds.origin.y,
+                    "{language:?} ({phase}): export action buttons overlap: export={export_bounds:?} process={process_bounds:?}"
+                );
+            };
+            check_actions(window, "scrolled-top");
+            window.scroll(
+                "workspace-inspector",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-10_000.))),
+                cx,
+            );
+            window.render_frame(cx);
+            check_actions(window, "scrolled-bottom");
+        })
+        .unwrap();
+    }
+}
+
 #[test]
 fn phosphor_assets_load_alongside_library_icons() {
     use gpui_kit::{assets::Assets, AssetSource};

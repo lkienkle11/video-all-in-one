@@ -1,7 +1,12 @@
 use super::WorkspaceView;
 use crate::ui::settings::label;
 use gpui_kit::TestSupportExt;
-use gpui_kit::{component::StyledExt, div, prelude::*, Context, IntoElement};
+use gpui_kit::{
+    component::{ActiveTheme, StyledExt},
+    div,
+    prelude::*,
+    Context, IntoElement,
+};
 use vaio_core::i18n::{tr, tr_fmt, Text};
 
 pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl IntoElement {
@@ -43,21 +48,22 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
         .child(
             label("inspector-title", tr(language, Text::InspectorTitle))
                 .px_3()
-                .py_2()
+                .py_1()
                 .font_semibold(),
         )
         .child(
             div()
                 .id("inspector-content")
+                .test_support()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .overflow_y_scroll()
                 .track_scroll(view.editor.read(cx).scroll_handle())
                 .px_3()
-                .py_2()
+                .py_1()
                 .v_flex()
-                .gap_2()
+                .gap_1()
                 .child(match details {
                     Some(text) => label("inspector-streams", text)
                         .text_sm()
@@ -67,5 +73,15 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                 })
                 .child(view.editor.clone())
                 .child(view.export.clone()),
+        )
+        .child(
+            div()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(super::export_panel::ExportPanel::actions(
+                    view.export.clone(),
+                )),
         )
 }

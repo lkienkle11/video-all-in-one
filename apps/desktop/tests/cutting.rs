@@ -1,5 +1,8 @@
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{px, size, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions};
+use gpui_kit::{
+    point, px, size, AppContext, Bounds, ElementId, Entity, SharedString, TestAppContext, TextRun,
+    WindowBounds, WindowOptions,
+};
 #[cfg(unix)]
 use std::path::Path;
 use std::{
@@ -1244,4 +1247,182 @@ fn default_folder_on_a_read_only_source_drive_falls_back_to_the_user_videos_fold
     assert_eq!(fallback, Some(videos.join("clip-export")));
     // With no videos folder to fall back to, the next-to-source default stays.
     assert_eq!(without_videos, Some(drive.join("clip-export")));
+}
+
+#[gpui_kit::test]
+async fn stacked_export_fields_keep_folder_visible_and_show_tooltips(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 960., 600.);
+    add_source(cx, &harness, "clip.mp4").await;
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let panel = window.find("export-panel").bounds();
+        let folder = window.find("export-folder").bounds();
+        let pick = window.find("export-folder-pick").bounds();
+        let stem = window.find("export-stem").bounds();
+        assert!(
+            stem.top() >= folder.bottom(),
+            "export-stem ({stem:?}) must start below export-folder ({folder:?})"
+        );
+        let min_width = panel.size.width - pick.size.width - px(8.);
+        assert!(
+            folder.size.width >= min_width && folder.size.width <= panel.size.width,
+            "export-folder width {:?} expected in [{min_width:?}, {:?}]",
+            folder.size.width,
+            panel.size.width
+        );
+        assert!(
+            stem.size.width >= min_width && stem.size.width <= panel.size.width,
+            "export-stem width {:?} expected in [{min_width:?}, {:?}]",
+            stem.size.width,
+            panel.size.width
+        );
+        assert_eq!(window.find("export-stem-extension").label(), Some(".mp4"));
+        assert_eq!(
+            window.find("export-stem").description(),
+            None,
+            "short file name should not have a truncation tooltip"
+        );
+    })
+    .unwrap();
+
+    let long_folder = harness
+        .dir
+        .join("thư-mục-lưu-trữ-video-tiếng-việt-rất-dài-một-hai-ba-bốn-năm-sáu-bảy-tám-chín-mười")
+        .join("thư-mục-con-tiếp-theo-cũng-rất-dài-để-vượt-quá-hai-trăm-ký-tự-trong-đường-dẫn-này")
+        .join("thư-mục-đích");
+    let long_folder_text = long_folder.to_string_lossy().into_owned();
+    assert!(
+        long_folder_text.chars().count() >= 200,
+        "expected >= 200 chars, got {}",
+        long_folder_text.chars().count()
+    );
+    type_into(cx, &harness, "export-folder".into(), &long_folder_text);
+    // Move focus to the file-name input so the folder field switches to its unfocused label.
+    click(cx, &harness, "export-stem");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let folder = window.find("export-folder");
+        let label = folder.label().unwrap_or_default();
+        assert!(
+            label.contains("thư-mục-đích") && label.contains('…'),
+            "unfocused folder label should keep last component and ellipsis, got {label:?}"
+        );
+        let folder_id = ElementId::from("export-folder");
+        let snapshot = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|text| text.visible() && text.path().contains(&folder_id))
+            .expect("expected laid-out TextSnapshot inside export-folder");
+        assert!(
+            snapshot.text().contains("thư-mục-đích") && snapshot.text().contains('…'),
+            "laid-out folder text should keep last component and ellipsis, got {:?}",
+            snapshot.text()
+        );
+        assert_eq!(folder.label(), Some(snapshot.text()));
+        assert_eq!(folder.description(), Some(long_folder_text.as_str()));
+        assert_eq!(folder.value(), Some(long_folder_text.as_str()));
+    })
+    .unwrap();
+
+    let long_stem =
+        "tên-tệp-xuất-video-tiếng-việt-rất-dài-vượt-quá-chiều-rộng-ô-nhập-tại-kích-thước-nhỏ";
+    type_into(cx, &harness, "export-stem".into(), long_stem);
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let expected_full = format!("{long_stem}.mp4");
+        assert_eq!(
+            window.find("export-stem").description(),
+            Some(expected_full.as_str())
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn narrow_inspector_keeps_the_final_folder_whole_in_laid_out_text(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 960., 600.);
+    add_source(cx, &harness, "clip.mp4").await;
+
+    // Narrow the inspector down to its minimum width (14 rem) by dragging its left edge rightward.
+    let before_width = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            let inspector = window.find("workspace-inspector").bounds();
+            let edge = point(inspector.origin.x, inspector.center().y);
+            window.drag(edge, edge + point(px(120.), px(0.)), cx);
+            window.render_frame(cx);
+            inspector.size.width
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let after_width = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("workspace-inspector").bounds().size.width
+        })
+        .unwrap();
+    assert!(
+        after_width < before_width,
+        "expected inspector to narrow from {before_width:?}, got {after_width:?}"
+    );
+
+    let long_folder = harness
+        .dir
+        .join("thư-mục-lưu-trữ-video-tiếng-việt-rất-dài-một-hai-ba-bốn-năm-sáu-bảy-tám-chín-mười")
+        .join("thư-mục-con-tiếp-theo-cũng-rất-dài-để-vượt-quá-hai-trăm-ký-tự-trong-đường-dẫn-này")
+        .join("thư-mục-đích");
+    let long_folder_text = long_folder.to_string_lossy().into_owned();
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        if !window.find("export-stem").visible() {
+            window.scroll(
+                "inspector-content",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+    })
+    .unwrap();
+    type_into(cx, &harness, "export-folder".into(), &long_folder_text);
+    click(cx, &harness, "export-stem");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let folder = window.find("export-folder");
+        let folder_id = ElementId::from("export-folder");
+        let snapshot = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|text| text.visible() && text.path().contains(&folder_id))
+            .expect("expected laid-out TextSnapshot inside export-folder");
+        let displayed = snapshot.text();
+        assert!(
+            displayed.contains("thư-mục-đích") && displayed.contains('…'),
+            "laid-out folder text must keep final folder whole with ellipsis, got {displayed:?}"
+        );
+        let rem = window.rem_size();
+        let font_size = rem * 0.875;
+        let run = TextRun {
+            len: displayed.len(),
+            font: window.text_style().font(),
+            color: gpui_kit::hsla(0., 0., 0., 1.),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped_width = window
+            .text_system()
+            .shape_line(SharedString::from(displayed.to_owned()), font_size, &[run], None)
+            .width;
+        assert!(
+            shaped_width <= snapshot.bounds().size.width,
+            "laid-out folder text {displayed:?} ({shaped_width:?}) must fit its bounds ({:?}) without a second truncation",
+            snapshot.bounds().size.width
+        );
+        assert_eq!(folder.label(), Some(displayed));
+    })
+    .unwrap();
 }
