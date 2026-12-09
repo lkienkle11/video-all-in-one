@@ -1,3 +1,5 @@
+mod watchdog;
+
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     point, px, size, AppContext, Bounds, ElementId, Entity, InputEvent, MouseButton,
@@ -105,6 +107,7 @@ fn open_at_size(
     width: f32,
     height: f32,
 ) -> Harness {
+    let setup = watchdog::phase("setup");
     cx.update(gpui_kit::init);
     let dir = directory("work");
     let store: Arc<dyn JobStore> = Arc::new(SqliteJobStore::new(
@@ -165,6 +168,7 @@ fn open_at_size(
         (handle, state, view)
     });
     cx.run_until_parked();
+    drop(setup);
     Harness {
         handle,
         state,
@@ -176,6 +180,7 @@ fn open_at_size(
 }
 
 async fn make_fixture_secs(path: PathBuf, secs: u32) {
+    let _phase = watchdog::phase("fixture");
     let duration = secs.to_string();
     runtime()
         .spawn_blocking(move || {
@@ -228,6 +233,7 @@ async fn probe_and_add_source(
     harness: &Harness,
     path: &Path,
 ) -> vaio_core::domain::media::MediaInfo {
+    let _phase = watchdog::phase("add source");
     let path_owned = path.to_path_buf();
     let task = cx
         .update_window(harness.handle, |_, window, cx| {
@@ -241,10 +247,15 @@ async fn probe_and_add_source(
         let _guard = runtime().enter();
         tokio::time::timeout(Duration::from_secs(30), task)
     };
-    let info = analysis
-        .await
-        .expect("timed out analysing the fixture")
-        .unwrap();
+    let info = {
+        let _phase = watchdog::phase("probe");
+        analysis
+            .await
+            .expect("timed out analysing the fixture")
+            .unwrap()
+    };
+    // The preview worker starts here: it loads the clip into libmpv on a blocking thread.
+    let _phase = watchdog::phase("run until parked");
     cx.run_until_parked();
     info
 }
@@ -257,6 +268,7 @@ async fn sleep(ms: u64) {
 }
 
 async fn wait_until(cx: &mut TestAppContext, what: &str, mut done: impl FnMut() -> bool) {
+    let _phase = watchdog::phase("wait");
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         cx.run_until_parked();
@@ -305,6 +317,7 @@ fn type_into(cx: &mut TestAppContext, harness: &Harness, id: String, text: &str)
 
 /// Adds a row (ids count up from 1 in a fresh window) and types its start and end.
 fn add_row(cx: &mut TestAppContext, harness: &Harness, row: u32, start: &str, end: &str) {
+    let _phase = watchdog::phase("add row");
     click(cx, harness, "segment-add");
     type_into(cx, harness, format!("segment-{row}-start"), start);
     type_into(cx, harness, format!("segment-{row}-end"), end);
@@ -362,6 +375,7 @@ fn field_value(cx: &mut TestAppContext, harness: &Harness, id: &str) -> String {
 }
 
 fn switch_time_unit(cx: &mut TestAppContext, harness: &Harness, id: &'static str) {
+    let _phase = watchdog::phase("switch unit");
     click(cx, harness, "workspace-settings");
     click(cx, harness, id);
     click(cx, harness, "settings-close");
@@ -760,6 +774,14 @@ async fn source_duration_follows_the_display_unit(cx: &mut TestAppContext) {
         label_of(cx, &harness, id).as_deref(),
         Some("clip.mp4 · 00:00:08.000")
     );
+}
+
+#[gpui_kit::test]
+async fn opening_the_window_is_a_watched_setup_phase(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    assert!(watchdog::finished_phases().is_empty());
+    let _harness = open(cx, Language::English, no_run());
+    assert_eq!(watchdog::finished_phases(), vec!["setup"]);
 }
 
 #[gpui_kit::test]

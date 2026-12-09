@@ -41,7 +41,9 @@ jobs:
   check:
     name: ${{ matrix.task }} (${{ matrix.target }})
     runs-on: ${{ fromJSON('{"macos-apple-silicon":"macos-15","macos-intel":"macos-15-intel","windows":"windows-2025","ubuntu-22.04":"ubuntu-22.04"}')[matrix.target] }}
-    timeout-minutes: 30
+    # The Ubuntu test job stops itself at 9 minutes, so GitHub ends it (and keeps the log) before
+    # the 10 minute rule cancels the run (a hanging test there is being traced).
+    timeout-minutes: ${{ (matrix.target == 'ubuntu-22.04' && matrix.task == 'test') && 9 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -188,8 +190,29 @@ jobs:
       # 13 minutes). The GPUI window tests of vaio-desktop compile most of that, and they run on
       # the Apple Silicon Mac, so the Intel job runs every other crate's tests.
       - name: Test
-        if: matrix.task == 'test' && matrix.target != 'macos-intel'
+        if: matrix.task == 'test' && matrix.target != 'macos-intel' && matrix.target != 'ubuntu-22.04'
         run: cargo test --locked --workspace --no-fail-fast
+
+      # Ubuntu: a test there hangs. This step prints the machine, lists the busiest processes
+      # every 30 seconds (a leaked ffmpeg or mpv shows), and runs the tests with their output
+      # shown, so the phase timings and the watchdog report of apps/desktop/tests/watchdog name
+      # the stuck test. --test-threads=4 is the default of a 4 vCPU runner, set here so the load
+      # does not change with the runner size.
+      - name: Test (Ubuntu, with diagnostics)
+        if: matrix.task == 'test' && matrix.target == 'ubuntu-22.04'
+        run: |
+          nproc
+          free -m
+          uptime
+          while true; do
+            sleep 30
+            echo "--- busiest processes ($(date +%T)) ---"
+            # sed reads all of ps output, so ps never gets SIGPIPE (head would end the loop)
+            ps -eo pid,etime,pcpu,pmem,args --sort=-pcpu | sed -n '1,8p' || true
+          done &
+          watcher=$!
+          trap 'kill "$watcher" 2> /dev/null || true' EXIT
+          cargo test --locked --workspace --no-fail-fast -- --test-threads=4 --nocapture
 
       - name: Test (without the desktop window tests)
         if: matrix.task == 'test' && matrix.target == 'macos-intel'
