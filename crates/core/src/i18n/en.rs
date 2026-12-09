@@ -226,5 +226,10 @@ pub fn text(text: Text) -> &'static str {
         Text::UndoTakenTitle => "Cannot undo",
         Text::UndoTakenBody => "Another segment now uses that time range.",
         Text::UndoOtherSourceBody => "Undo works only while the video the segment was deleted from is selected.",
+        Text::SegmentMoreActions => "More actions",
+        Text::InputCut => "Cut",
+        Text::InputCopy => "Copy",
+        Text::InputPaste => "Paste",
+        Text::InputSelectAll => "Select All",
     }
 }

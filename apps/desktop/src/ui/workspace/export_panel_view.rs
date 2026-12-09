@@ -1,8 +1,16 @@
-use super::folder::{fit_folder_path, fitted_folder_text, middle_ellipsis, output_extension};
+use super::folder::{
+    fit_folder_path, fitted_folder_text, middle_ellipsis, output_extension, text_fits_width,
+};
 use super::*;
 use crate::ui::icons::AppIcon;
 use gpui_kit::{
-    base::TestTextExt as _, component::tooltip::Tooltip, Focusable, Pixels, RenderOnce, TextRun,
+    base::TestTextExt as _,
+    component::{
+        input::{Copy, Cut, Paste, SelectAll},
+        native_menu::NativeMenu,
+        tooltip::Tooltip,
+    },
+    ClipboardItem, Focusable, MouseButton, MouseDownEvent, Pixels, Role,
 };
 
 /// Fallback character budget before the first prepaint measures the folder field width.
@@ -12,12 +20,16 @@ impl Render for ExportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
         let choose_folder = tr(language, Text::ExportChooseFolder);
-        let compact = window.viewport_size().height <= px(640.);
+        let compact = super::super::layout::layout_for_window(window).details_tabs;
         let hint = match self.cut {
             CutMode::Fast => Text::ExportCutFastHint,
             CutMode::Precise => Text::ExportCutPreciseHint,
         };
-        let folder_field = self.render_folder_field(window, cx);
+        let width_state = window.use_keyed_state("export-folder-width", cx, |_, _| None::<Pixels>);
+        let scroll = self.editor.read(cx).reveal_scroll();
+        let folder_focus = self.folder.read(cx).focus_handle(cx);
+        let stem_focus = self.stem.read(cx).focus_handle(cx);
+        let folder_field = self.render_folder_field(&width_state, window, cx);
         let stem_field = self.render_stem_field(window, cx);
         div()
             .id("export-panel")
@@ -28,72 +40,75 @@ impl Render for ExportPanel {
             .when(!compact, |this| this.gap_2())
             .child(label("export-title", tr(language, Text::ExportTitle)).font_semibold())
             .child(
-                div()
-                    .h_flex()
-                    .min_w_0()
-                    .gap_2()
-                    .items_start()
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                Radio::new("export-cut-fast")
-                                    .label(tr(language, Text::ExportCutFast))
-                                    .checked(self.cut == CutMode::Fast)
-                                    .on_change(cx.listener(|this, _, _, cx| {
-                                        this.cut = CutMode::Fast;
-                                        this.save_options(cx);
-                                        cx.notify();
-                                    })),
+                if compact {
+                    div().v_flex()
+                } else {
+                    div().h_flex()
+                }
+                .min_w_0()
+                .gap_2()
+                .items_start()
+                .child(
+                    div()
+                        .v_flex()
+                        .when(!compact, |this| this.flex_1())
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            Radio::new("export-cut-fast")
+                                .label(tr(language, Text::ExportCutFast))
+                                .checked(self.cut == CutMode::Fast)
+                                .on_change(cx.listener(|this, _, _, cx| {
+                                    this.cut = CutMode::Fast;
+                                    this.save_options(cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Radio::new("export-cut-precise")
+                                .label(tr(language, Text::ExportCutPrecise))
+                                .checked(self.cut == CutMode::Precise)
+                                .on_change(cx.listener(|this, _, _, cx| {
+                                    this.cut = CutMode::Precise;
+                                    this.save_options(cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .when(!compact, |this| {
+                            this.child(
+                                text_node("export-cut-hint", tr(language, hint))
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground),
                             )
-                            .child(
-                                Radio::new("export-cut-precise")
-                                    .label(tr(language, Text::ExportCutPrecise))
-                                    .checked(self.cut == CutMode::Precise)
-                                    .on_change(cx.listener(|this, _, _, cx| {
-                                        this.cut = CutMode::Precise;
-                                        this.save_options(cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(!compact, |this| {
-                                this.child(
-                                    text_node("export-cut-hint", tr(language, hint))
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                Radio::new("export-mode-separate")
-                                    .label(tr(language, Text::ExportModeSeparate))
-                                    .checked(self.mode == ExportMode::Separate)
-                                    .on_change(cx.listener(|this, _, _, cx| {
-                                        this.mode = ExportMode::Separate;
-                                        this.save_options(cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Radio::new("export-mode-merged")
-                                    .label(tr(language, Text::ExportModeMerged))
-                                    .checked(self.mode == ExportMode::Merged)
-                                    .on_change(cx.listener(|this, _, _, cx| {
-                                        this.mode = ExportMode::Merged;
-                                        this.save_options(cx);
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
+                        }),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .when(!compact, |this| this.flex_1())
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            Radio::new("export-mode-separate")
+                                .label(tr(language, Text::ExportModeSeparate))
+                                .checked(self.mode == ExportMode::Separate)
+                                .on_change(cx.listener(|this, _, _, cx| {
+                                    this.mode = ExportMode::Separate;
+                                    this.save_options(cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Radio::new("export-mode-merged")
+                                .label(tr(language, Text::ExportModeMerged))
+                                .checked(self.mode == ExportMode::Merged)
+                                .on_change(cx.listener(|this, _, _, cx| {
+                                    this.mode = ExportMode::Merged;
+                                    this.save_options(cx);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
             )
             .child(
                 div()
@@ -117,10 +132,37 @@ impl Render for ExportPanel {
                                     .min_w_0()
                                     .gap_1()
                                     .items_center()
-                                    .child(div().flex_1().min_w_0().child(folder_field))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .on_children_prepainted({
+                                                let width_state = width_state.clone();
+                                                let view_id = cx.entity_id();
+                                                move |parts, window, cx| {
+                                                    let Some(bounds) = parts.first() else {
+                                                        return;
+                                                    };
+                                                    let available =
+                                                        (bounds.size.width - px(18.)).max(px(0.));
+                                                    if available > px(0.)
+                                                        && *width_state.read(cx) != Some(available)
+                                                    {
+                                                        width_state.update(cx, |width, _| {
+                                                            *width = Some(available);
+                                                        });
+                                                        window.on_next_frame(move |_, cx| {
+                                                            cx.notify(view_id);
+                                                        });
+                                                    }
+                                                }
+                                            })
+                                            .child(folder_field),
+                                    )
                                     .child(
                                         Button::new("export-folder-pick")
                                             .small()
+                                            .flex_none()
                                             .icon(AppIcon::Folder.icon())
                                             .accessibility_label(choose_folder)
                                             .tooltip(choose_folder)
@@ -135,7 +177,8 @@ impl Render for ExportPanel {
                                         .text_sm()
                                         .text_color(cx.theme().danger),
                                 )
-                            }),
+                            })
+                            .map(|el| scroll.reveal_focused(el, &folder_focus, window, cx)),
                     )
                     .child(
                         div()
@@ -143,113 +186,45 @@ impl Render for ExportPanel {
                             .min_w_0()
                             .gap_1()
                             .child(div().text_sm().child(tr(language, Text::ExportNameStem)))
-                            .child(stem_field),
+                            .child(stem_field)
+                            .map(|el| scroll.reveal_focused(el, &stem_focus, window, cx)),
                     ),
             )
-    }
-}
-
-#[derive(IntoElement)]
-struct ExportActions {
-    export: Entity<ExportPanel>,
-}
-
-impl RenderOnce for ExportActions {
-    fn render(self, window: &mut Window, cx: &mut gpui_kit::App) -> impl IntoElement {
-        let export_to_observe = self.export.clone();
-        window.use_keyed_state("export-actions-observer", cx, |_, cx| {
-            cx.observe(&export_to_observe, |_, _, cx| cx.notify())
-        });
-        let panel = self.export.read(cx);
-        let language = panel.settings.read(cx).language();
-        let submitting = matches!(panel.status, Status::Submitting);
-        let can_export = panel.editor.read(cx).segments(cx).is_some()
-            && !submitting
-            && panel.default_folder_task.is_none();
-        let can_process_all = !submitting && {
-            let state = panel.state.read(cx);
-            state.scheduler().is_some() && state.batch_ready()
-        };
-        let status_el = match &panel.status {
-            Status::Idle => None,
-            Status::Submitting => Some(
-                text_node("export-status", tr(language, Text::ExportSubmitting)).into_any_element(),
-            ),
-            Status::Queued(id) => Some(
-                text_node(
-                    "export-status",
-                    tr_fmt(language, Text::ExportQueued, &[&id.0.to_string()]),
-                )
-                .into_any_element(),
-            ),
-            Status::Batch(outcome) => Some(
-                text_node("batch-status", outcome_message(language, outcome)).into_any_element(),
-            ),
-        };
-        let export_for_cut = self.export.clone();
-        let export_for_batch = self.export;
-        div()
-            .id("export-actions")
-            .test_support()
-            .v_flex()
-            .min_w_0()
-            .gap_1()
-            .child(
-                div()
-                    .h_flex()
-                    .min_w_0()
-                    .gap_2()
-                    .child(
-                        Button::new("export-button")
-                            .primary()
-                            .small()
-                            .flex_1()
-                            .min_w_0()
-                            .icon(AppIcon::Export.icon())
-                            .label(tr(language, Text::ExportButton))
-                            .disabled(!can_export)
-                            .on_click(move |_, window, cx| {
-                                export_for_cut.update(cx, |this, cx| this.export(window, cx));
-                            }),
-                    )
-                    .child(
-                        Button::new("process-all-button")
-                            .small()
-                            .flex_1()
-                            .min_w_0()
-                            .icon(AppIcon::Stack.icon())
-                            .label(tr(language, Text::ProcessAllButton))
-                            .disabled(!can_process_all)
-                            .on_click(move |_, window, cx| {
-                                export_for_batch
-                                    .update(cx, |this, cx| this.process_all(window, cx));
-                            }),
-                    ),
-            )
-            .when_some(status_el, |this, el| this.child(el))
     }
 }
 
 impl ExportPanel {
-    /// Returns the pinned export action bar (`export-button`, `process-all-button`, and status).
-    pub(in crate::ui::workspace) fn actions(export: Entity<Self>) -> impl IntoElement {
-        ExportActions { export }
-    }
     fn render_folder_field(
         &self,
+        width_state: &Entity<Option<Pixels>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let width_state = window.use_keyed_state("export-folder-width", cx, |_, _| None::<Pixels>);
+        let language = self.settings.read(cx).language();
+        let folder_label = tr(language, Text::ExportOutputFolder);
         let folder_focus = self.folder.read(cx).focus_handle(cx);
-        if folder_focus.is_focused(window) {
+        let full_path = self.folder.read(cx).value();
+        let measured = (*width_state.read(cx))
+            .filter(|width| *width > px(0.))
+            .or_else(|| {
+                self.folder
+                    .read(cx)
+                    .text_bounds()
+                    .map(|bounds| bounds.size.width)
+                    .filter(|width| *width > px(0.))
+            });
+        let fits = measured.map_or_else(
+            || full_path.chars().count() <= INITIAL_FOLDER_MAX_CHARS,
+            |width| text_fits_width(&full_path, width, window, cx),
+        );
+        if folder_focus.is_focused(window) || fits {
             return Input::new(&self.folder)
                 .id("export-folder")
+                .aria_label(folder_label)
                 .small()
                 .into_any_element();
         }
-        let full_path = self.folder.read(cx).value();
-        let display: SharedString = match *width_state.read(cx) {
+        let display: SharedString = match measured {
             Some(width) => {
                 fit_folder_path(
                     &full_path,
@@ -267,6 +242,7 @@ impl ExportPanel {
         div()
             .id("export-folder")
             .test_support()
+            .role(Role::TextInput)
             .tab_index(0)
             .track_focus(&folder_focus)
             .h_flex()
@@ -283,7 +259,7 @@ impl ExportPanel {
             .text_color(cx.theme().foreground)
             .cursor_text()
             .items_center()
-            .aria_label(display.clone())
+            .aria_label(folder_label)
             .aria_value(full_path.clone())
             .when(!full_path.is_empty(), |this| {
                 let tip = tip.clone();
@@ -294,6 +270,70 @@ impl ExportPanel {
                 this.folder.update(cx, |input, cx| input.focus(window, cx));
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &Cut, window, cx| {
+                let selected = {
+                    let input = this.folder.read(cx);
+                    let range = input.selected_range();
+                    (!range.is_empty())
+                        .then(|| input.value().as_str().get(range).map(str::to_owned))
+                        .flatten()
+                };
+                let Some(selected) = selected else {
+                    return;
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(selected));
+                this.folder
+                    .update(cx, |input, cx| input.replace("", window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                let input = this.folder.read(cx);
+                let range = input.selected_range();
+                if range.is_empty() {
+                    cx.propagate();
+                    return;
+                }
+                if let Some(selected) = input.value().as_str().get(range) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                let Some(text) = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .map(|text| text.replace('\n', ""))
+                    .filter(|text| !text.is_empty())
+                else {
+                    return;
+                };
+                this.folder
+                    .update(cx, |input, cx| input.replace(text, window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+                this.folder
+                    .update(cx, |input, cx| input.select_all(window, cx));
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.folder.update(cx, |input, cx| input.focus(window, cx));
+                    let (folder, lang, pos) = (
+                        this.folder.clone(),
+                        this.settings.read(cx).language(),
+                        event.position,
+                    );
+                    window.defer(cx, move |window, cx| {
+                        let has_sel = !folder.read(cx).selected_range().is_empty();
+                        NativeMenu::new()
+                            .menu_with_disabled(tr(lang, Text::InputCut), !has_sel, Box::new(Cut))
+                            .menu_with_disabled(tr(lang, Text::InputCopy), !has_sel, Box::new(Copy))
+                            .menu(tr(lang, Text::InputPaste), Box::new(Paste))
+                            .separator()
+                            .menu(tr(lang, Text::InputSelectAll), Box::new(SelectAll))
+                            .show(pos, window, cx);
+                    });
+                    cx.stop_propagation();
+                }),
+            )
             .child(
                 div()
                     .id("export-folder-text")
@@ -302,9 +342,8 @@ impl ExportPanel {
                     .min_w_0()
                     .h_full()
                     .overflow_hidden()
-                    .aria_label(display.clone())
                     .test_text(display)
-                    .child(fitted_folder_text(full_path, width_state)),
+                    .child(fitted_folder_text(full_path)),
             )
             .into_any_element()
     }
@@ -349,28 +388,11 @@ fn is_stem_truncated(
     window: &mut Window,
     cx: &gpui_kit::App,
 ) -> bool {
-    if stem.is_empty() {
-        return false;
-    }
-    let rem = window.rem_size();
-    let font_size = rem * 0.875;
-    let run = TextRun {
-        len: stem.len(),
-        font: window.text_style().font(),
-        color: cx.theme().foreground,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let text_width = window
-        .text_system()
-        .shape_line(SharedString::from(stem.to_owned()), font_size, &[run], None)
-        .width;
     let available = input
         .read(cx)
         .text_bounds()
         .map(|bounds| bounds.size.width)
         .filter(|width| *width > px(0.))
-        .unwrap_or_else(|| rem * 12.);
-    text_width > available
+        .unwrap_or_else(|| window.rem_size() * 12.);
+    !text_fits_width(stem, available, window, cx)
 }

@@ -18,7 +18,11 @@ pub(super) fn middle_ellipsis_fitting(path: &str, mut fits: impl FnMut(&str) -> 
         return String::new();
     }
     let trimmed = path.trim_end_matches(std::path::is_separator);
-    if let Some(sep_pos) = trimmed.rfind(std::path::is_separator) {
+    let path = if trimmed.is_empty() { path } else { trimmed };
+    if fits(path) {
+        return path.to_owned();
+    }
+    if let Some(sep_pos) = path.rfind(std::path::is_separator) {
         let tail = &path[sep_pos..];
         let only_tail = format!("…{tail}");
         if sep_pos > 0 && fits(&only_tail) {
@@ -93,6 +97,26 @@ pub(super) fn middle_ellipsis(path: &str, max_chars: usize) -> String {
     middle_ellipsis_fitting(path, |candidate| candidate.chars().count() <= max_chars)
 }
 
+fn shape_text(
+    text: &str,
+    font: gpui_kit::Font,
+    font_size: gpui_kit::Pixels,
+    color: gpui_kit::Hsla,
+    window: &Window,
+) -> gpui_kit::ShapedLine {
+    let run = gpui_kit::TextRun {
+        len: text.len(),
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(SharedString::from(text.to_owned()), font_size, &[run], None)
+}
+
 /// Shortens `path` once to fit within `max_width` pixels and returns the shaped line.
 pub(super) fn fit_folder_path(
     path: &str,
@@ -102,22 +126,7 @@ pub(super) fn fit_folder_path(
     color: gpui_kit::Hsla,
     window: &Window,
 ) -> (SharedString, gpui_kit::ShapedLine) {
-    let shape = |text: &str| {
-        let run = gpui_kit::TextRun {
-            len: text.len(),
-            font: font.clone(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        window.text_system().shape_line(
-            SharedString::from(text.to_owned()),
-            font_size,
-            &[run],
-            None,
-        )
-    };
+    let shape = |text: &str| shape_text(text, font.clone(), font_size, color, window);
     let fitted = if max_width <= px(0.) {
         String::new()
     } else {
@@ -127,14 +136,30 @@ pub(super) fn fit_folder_path(
     (SharedString::from(fitted), line)
 }
 
-/// Paints the unfocused folder path shortened once to its laid-out width and records
-/// that width so the enclosing label and test snapshots stay in sync.
-pub(super) fn fitted_folder_text(
-    full_path: SharedString,
-    width_state: Entity<Option<gpui_kit::Pixels>>,
-) -> impl IntoElement {
+pub(super) fn text_fits_width(
+    text: &str,
+    max_width: gpui_kit::Pixels,
+    window: &Window,
+    cx: &gpui_kit::App,
+) -> bool {
+    if text.is_empty() {
+        return true;
+    }
+    shape_text(
+        text,
+        window.text_style().font(),
+        window.rem_size() * 0.875,
+        cx.theme().foreground,
+        window,
+    )
+    .width
+        <= max_width
+}
+
+/// Paints the unfocused folder path shortened once to its laid-out width.
+pub(super) fn fitted_folder_text(full_path: SharedString) -> impl IntoElement {
     gpui_kit::canvas(
-        move |bounds, window, cx| {
+        move |bounds, window, _| {
             let text_style = window.text_style();
             let font_size = text_style.font_size.to_pixels(window.rem_size());
             let line_height = window.pixel_snap(
@@ -142,16 +167,9 @@ pub(super) fn fitted_folder_text(
                     .line_height
                     .to_pixels(font_size.into(), window.rem_size()),
             );
-            let available = bounds.size.width;
-            if available > px(0.) && *width_state.read(cx) != Some(available) {
-                width_state.update(cx, |width, cx| {
-                    *width = Some(available);
-                    cx.notify();
-                });
-            }
             let (_, line) = fit_folder_path(
                 &full_path,
-                available,
+                bounds.size.width,
                 text_style.font(),
                 font_size,
                 text_style.color,
@@ -301,60 +319,5 @@ impl ExportPanel {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn middle_ellipsis_keeps_short_paths_unchanged() {
-        assert_eq!(middle_ellipsis("", 32), "");
-        assert_eq!(middle_ellipsis("/a/b/c", 32), "/a/b/c");
-    }
-
-    #[test]
-    fn middle_ellipsis_preserves_the_last_vietnamese_component() {
-        let path = "/Users/người-dùng/Video/dự-án-cắt-video-rất-dài/thư-mục-đích";
-        let shortened = middle_ellipsis(path, 28);
-        assert!(shortened.chars().count() <= 28);
-        assert!(shortened.contains('…'));
-        assert!(shortened.ends_with("/thư-mục-đích"));
-    }
-
-    #[test]
-    fn middle_ellipsis_handles_windows_separators_and_tiny_limits() {
-        let win = r"C:\Users\someone\Videos\nested\output";
-        let shortened = middle_ellipsis(win, 18);
-        assert!(shortened.chars().count() <= 18);
-        assert!(shortened.ends_with(r"\output"));
-        assert_eq!(middle_ellipsis(win, 0), "");
-        assert_eq!(middle_ellipsis(win, 1), "…");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn middle_ellipsis_treats_backslash_as_part_of_unix_folder_name() {
-        let path = r"/Users/someone/Videos/very-long-archive-directory/my\output";
-        let shortened = middle_ellipsis(path, 22);
-        assert!(shortened.chars().count() <= 22);
-        assert!(
-            shortened.ends_with(r"/my\output"),
-            "backslash is part of the folder name on Unix, got {shortened:?}"
-        );
-    }
-
-    #[test]
-    fn output_extension_matches_cut_mode_and_source() {
-        assert_eq!(output_extension(None, CutMode::Fast), None);
-        assert_eq!(
-            output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Fast),
-            Some(".mkv".to_owned())
-        );
-        assert_eq!(
-            output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Precise),
-            Some(".mp4".to_owned())
-        );
-        assert_eq!(
-            output_extension(Some(Path::new("/tmp/noext")), CutMode::Fast),
-            Some(".mkv".to_owned())
-        );
-    }
-}
+#[path = "export_panel_folder_tests.rs"]
+mod tests;

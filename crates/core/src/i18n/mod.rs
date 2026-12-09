@@ -248,6 +248,11 @@ pub enum Text {
     UndoTakenTitle,
     UndoTakenBody,
     UndoOtherSourceBody,
+    SegmentMoreActions,
+    InputCut,
+    InputCopy,
+    InputPaste,
+    InputSelectAll,
 }
 
 /// Returns the plain-language reason to show for a failed export.

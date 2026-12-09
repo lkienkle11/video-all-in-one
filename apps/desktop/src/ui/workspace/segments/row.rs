@@ -1,17 +1,17 @@
 //! Renders one segment row using `SourceTimes` errors and unit-formatted fields.
-use super::{reveal::RevealScroll, text_node, SegmentEditor};
+use super::{inputs::RowView, text_node, SegmentEditor};
 use crate::ui::icons::AppIcon;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
-        input::{Input, InputEditsEvent, InputEvent, InputState},
-        ActiveTheme, Disableable, Sizable, StyledExt,
+        input::{Input, InputState},
+        menu::{DropdownMenu as _, PopupMenuItem},
+        ActiveTheme, Disableable, IconName, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, SharedString, TestSupportExt, Window,
+    Anchor, Context, Entity, IntoElement, SharedString, TestSupportExt,
 };
-use std::collections::HashMap;
 use vaio_core::{
     domain::time::{TimeMs, TimeParseError, TimeUnit},
     draft::{
@@ -20,142 +20,6 @@ use vaio_core::{
     },
     i18n::{tr, tr_fmt, Language, Text},
 };
-
-pub(super) struct RowInputs {
-    pub(super) start: Entity<InputState>,
-    pub(super) end: Entity<InputState>,
-    _subscriptions: Vec<gpui_kit::Subscription>,
-}
-
-impl RowInputs {
-    pub(super) fn new(
-        id: SegmentId,
-        start_text: String,
-        end_text: String,
-        window: &mut Window,
-        cx: &mut Context<SegmentEditor>,
-    ) -> Self {
-        let start = cx.new(|cx| InputState::new(window, cx).default_value(start_text));
-        let end = cx.new(|cx| InputState::new(window, cx).default_value(end_text));
-        let subscriptions = [(Edge::Start, &start), (Edge::End, &end)]
-            .into_iter()
-            .flat_map(|(edge, input)| {
-                [
-                    // Read the text at the time of the edit, before any draft-driven refresh.
-                    cx.subscribe(input, move |editor, input, event: &InputEditsEvent, cx| {
-                        if let Some((edit, text)) = event.edits().last() {
-                            let replaces_field = edit.start_byte == 0
-                                && edit.old_end_byte > 0
-                                && edit.new_end_byte > 0
-                                && edit.new_end_byte == text.len();
-                            editor.on_input_change(
-                                id,
-                                edge,
-                                &input,
-                                &text.to_string(),
-                                replaces_field,
-                                cx,
-                            );
-                        }
-                    }),
-                    cx.subscribe(input, move |editor, input, event: &InputEvent, _| {
-                        if matches!(event, InputEvent::Blur) {
-                            editor.on_input_blur(id, edge, &input);
-                        }
-                    }),
-                ]
-            })
-            .collect();
-        Self {
-            start,
-            end,
-            _subscriptions: subscriptions,
-        }
-    }
-
-    pub(super) fn input(&self, edge: Edge) -> &Entity<InputState> {
-        match edge {
-            Edge::Start => &self.start,
-            Edge::End => &self.end,
-        }
-    }
-}
-
-pub(super) struct RowView {
-    pub(super) id: SegmentId,
-    pub(super) number: u64,
-    pub(super) selected: bool,
-    pub(super) is_short: bool,
-    pub(super) start_error: Option<FieldError>,
-    pub(super) end_error: Option<FieldError>,
-    pub(super) preview_message: Option<(Edge, EditError)>,
-    pub(super) start: Entity<InputState>,
-    pub(super) end: Entity<InputState>,
-    /// Set while one of this row's fields still has to be scrolled into view.
-    pub(super) reveal: Option<(Edge, RevealScroll)>,
-}
-
-pub(super) fn desired_texts(
-    state: &crate::state::AppState,
-    unit: TimeUnit,
-) -> Option<Vec<(SegmentId, String, String)>> {
-    let times = state.selected_times()?;
-    Some(
-        times
-            .list()
-            .segments()
-            .iter()
-            .map(|s| {
-                let id = s.id();
-                (
-                    id,
-                    times.text(id, Edge::Start, unit),
-                    times.text(id, Edge::End, unit),
-                )
-            })
-            .collect(),
-    )
-}
-
-pub(super) fn collect_rows(
-    rows: &HashMap<SegmentId, RowInputs>,
-    state: &crate::state::AppState,
-    preview_message: Option<(SegmentId, Edge, EditError)>,
-    scroll: &RevealScroll,
-) -> (Option<TimeMs>, Vec<RowView>) {
-    let Some(source) = state.selected() else {
-        return (None, Vec::new());
-    };
-    let duration = source.info().duration;
-    let Some(draft) = state.draft(source.path()) else {
-        return (Some(duration), Vec::new());
-    };
-    let views = draft
-        .times
-        .list()
-        .segments()
-        .iter()
-        .filter_map(|segment| {
-            let id = segment.id();
-            let inputs = rows.get(&id)?;
-            Some(RowView {
-                id,
-                number: segment.number(),
-                selected: draft.selected == Some(id),
-                is_short: segment.segment().len_ms() < 1_000,
-                start_error: draft.times.error(id, Edge::Start, duration),
-                end_error: draft.times.error(id, Edge::End, duration),
-                preview_message: preview_message
-                    .filter(|(row, _, _)| *row == id)
-                    .map(|(_, edge, error)| (edge, error)),
-                start: inputs.start.clone(),
-                end: inputs.end.clone(),
-                reveal: scroll.pending_edge(id).map(|edge| (edge, scroll.clone())),
-            })
-        })
-        .collect();
-    (Some(duration), views)
-}
 
 pub(crate) fn add_error_text(error: AddError, language: Language) -> &'static str {
     let key = match error {
@@ -225,11 +89,14 @@ pub(super) fn render(
             )
             .child(
                 text_node(format!("segment-{num}-{key}-label"), tr(language, text))
+                    .min_w_0()
+                    .truncate()
                     .when(compact, |this| this.text_xs())
                     .when(!compact, |this| this.text_sm()),
             )
             .child(
                 div()
+                    .min_w_0()
                     .when(error.is_some(), |this| {
                         this.border_1()
                             .border_color(cx.theme().danger)
@@ -283,6 +150,8 @@ pub(super) fn render(
                 cx.listener(move |this, _, window, cx| this.set_from_preview(id, edge, window, cx)),
             )
     };
+    let editor = cx.entity();
+    let more_label = tr(language, Text::SegmentMoreActions);
 
     div()
         .id(SharedString::from(format!("segment-{num}")))
@@ -313,6 +182,7 @@ pub(super) fn render(
                         .h_flex()
                         .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .items_center()
                         .gap_2()
                         .child(
@@ -320,9 +190,10 @@ pub(super) fn render(
                                 format!("segment-{num}-name"),
                                 tr_fmt(language, Text::SegmentName, &[&row.number.to_string()]),
                             )
+                            .min_w_0()
+                            .truncate()
                             .text_sm()
-                            .font_semibold()
-                            .truncate(),
+                            .font_semibold(),
                         )
                         .when(row.is_short, |this| {
                             this.child(
@@ -330,20 +201,63 @@ pub(super) fn render(
                                     format!("segment-{num}-short"),
                                     tr(language, Text::SegmentShortHint),
                                 )
+                                .flex_none()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground),
                             )
                         }),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("segment-{num}-remove")))
-                        .ghost()
-                        .xsmall()
-                        .flex_shrink_0()
-                        .icon(AppIcon::Trash.icon())
-                        .label(tr(language, Text::SegmentRemove))
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.remove_row(id, window, cx)),
+                    div()
+                        .h_flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .when(compact, |this| {
+                            let editor = editor.clone();
+                            this.child(
+                                Button::new(SharedString::from(format!("segment-{num}-more")))
+                                    .ghost()
+                                    .xsmall()
+                                    .flex_none()
+                                    .icon(IconName::Ellipsis)
+                                    .accessibility_label(more_label)
+                                    .tooltip(more_label)
+                                    .dropdown_menu_with_anchor(
+                                        Anchor::TopRight,
+                                        move |menu, _, _| {
+                                            menu.item(preview_menu_item(
+                                                &editor,
+                                                id,
+                                                loaded,
+                                                language,
+                                                Text::SegmentStart,
+                                                Edge::Start,
+                                            ))
+                                            .item(
+                                                preview_menu_item(
+                                                    &editor,
+                                                    id,
+                                                    loaded,
+                                                    language,
+                                                    Text::SegmentEnd,
+                                                    Edge::End,
+                                                ),
+                                            )
+                                        },
+                                    ),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!("segment-{num}-remove")))
+                                .ghost()
+                                .xsmall()
+                                .flex_none()
+                                .icon(AppIcon::Trash.icon())
+                                .label(tr(language, Text::SegmentRemove))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.remove_row(id, window, cx)
+                                })),
                         ),
                 ),
         )
@@ -361,12 +275,35 @@ pub(super) fn render(
                 ))
                 .child(field(Edge::End, Text::SegmentEnd, &row.end, row.end_error)),
         )
-        .child(
-            div()
-                .h_flex()
-                .min_w_0()
-                .gap_1()
-                .child(preview_button("start", Edge::Start))
-                .child(preview_button("end", Edge::End)),
-        )
+        .when(!compact, |this| {
+            this.child(
+                div()
+                    .h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(preview_button("start", Edge::Start))
+                    .child(preview_button("end", Edge::End)),
+            )
+        })
+}
+
+fn preview_menu_item(
+    editor: &Entity<SegmentEditor>,
+    id: SegmentId,
+    loaded: bool,
+    language: Language,
+    edge_text: Text,
+    edge: Edge,
+) -> PopupMenuItem {
+    let editor = editor.clone();
+    let label = format!(
+        "{}: {}",
+        tr(language, edge_text),
+        tr(language, Text::SegmentSetFromPreview)
+    );
+    PopupMenuItem::new(label)
+        .disabled(!loaded)
+        .on_click(move |_, window, cx| {
+            editor.update(cx, |this, cx| this.set_from_preview(id, edge, window, cx));
+        })
 }

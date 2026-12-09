@@ -1,4 +1,6 @@
 //! Cut mode, export mode, output location and the Export command.
+#[path = "export_panel_actions.rs"]
+mod actions;
 #[path = "export_panel_folder.rs"]
 mod folder;
 #[path = "export_panel_view.rs"]
@@ -173,17 +175,27 @@ impl ExportPanel {
         let start_dir = self.folder_start_dir(cx);
         cx.spawn_in(window, async move |this, cx| {
             if let Some(folder) = pick_folder(start_dir.as_deref()).await {
-                let value = folder.to_string_lossy().into_owned();
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.default_folder_task = None;
-                    this.folder
-                        .update(cx, |input, cx| input.set_value(value, window, cx));
-                    this.save_options(cx);
-                    cx.notify();
+                    this.apply_picked_folder(folder, window, cx);
                 });
             }
         })
         .detach();
+    }
+
+    pub(super) fn apply_picked_folder(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = folder.to_string_lossy().into_owned();
+        self.default_folder_task = None;
+        self.folder
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+        self.save_options(cx);
+        self.check_folder(false, window, cx);
+        cx.notify();
     }
 
     /// Keeps the chosen options as the draft of the selected source, for Process All.

@@ -1516,6 +1516,8 @@ async fn stacked_export_fields_keep_folder_visible_and_show_tooltips(cx: &mut Te
 
     cx.update_window(harness.handle, |_, window, cx| {
         window.render_frame(cx);
+        window.within("details-tabs").click(1usize, cx);
+        window.render_frame(cx);
         let panel = window.find("export-panel").bounds();
         let folder = window.find("export-folder").bounds();
         let pick = window.find("export-folder-pick").bounds();
@@ -1578,10 +1580,10 @@ async fn stacked_export_fields_keep_folder_visible_and_show_tooltips(cx: &mut Te
     cx.update_window(harness.handle, |_, window, cx| {
         window.render_frame(cx);
         let folder = window.find("export-folder");
-        let label = folder.label().unwrap_or_default();
-        assert!(
-            label.contains("thư-mục-đích") && label.contains('…'),
-            "unfocused folder label should keep last component and ellipsis, got {label:?}"
+        assert_eq!(folder.role(), Some(gpui_kit::Role::TextInput));
+        assert_eq!(
+            folder.label(),
+            Some(tr(Language::English, Text::ExportOutputFolder))
         );
         let folder_id = ElementId::from("export-folder");
         let snapshot = gpui_kit::base::test_support::texts(window)
@@ -1593,7 +1595,6 @@ async fn stacked_export_fields_keep_folder_visible_and_show_tooltips(cx: &mut Te
             "laid-out folder text should keep last component and ellipsis, got {:?}",
             snapshot.text()
         );
-        assert_eq!(folder.label(), Some(snapshot.text()));
         assert_eq!(folder.description(), Some(long_folder_text.as_str()));
         assert_eq!(folder.value(), Some(long_folder_text.as_str()));
     })
@@ -1650,6 +1651,8 @@ async fn narrow_inspector_keeps_the_final_folder_whole_in_laid_out_text(cx: &mut
     let long_folder_text = long_folder.to_string_lossy().into_owned();
     cx.update_window(harness.handle, |_, window, cx| {
         window.render_frame(cx);
+        window.within("details-tabs").click(1usize, cx);
+        window.render_frame(cx);
         if !window.find("export-stem").visible() {
             window.scroll(
                 "inspector-content",
@@ -1695,7 +1698,294 @@ async fn narrow_inspector_keeps_the_final_folder_whole_in_laid_out_text(cx: &mut
             "laid-out folder text {displayed:?} ({shaped_width:?}) must fit its bounds ({:?}) without a second truncation",
             snapshot.bounds().size.width
         );
-        assert_eq!(folder.label(), Some(displayed));
+        assert_eq!(folder.role(), Some(gpui_kit::Role::TextInput));
+        assert_eq!(
+            folder.label(),
+            Some(tr(Language::English, Text::ExportOutputFolder))
+        );
+        assert_eq!(folder.value(), Some(long_folder_text.as_str()));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn short_folder_keeps_normal_input_and_caret_click_when_unfocused(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 1280., 720.);
+    add_source(cx, &harness, "clip.mp4").await;
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "inspector-content",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+    type_into(cx, &harness, "export-folder".into(), "/tmp/out");
+    click(cx, &harness, "export-stem");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let folder = window.find("export-folder");
+        assert_eq!(folder.role(), Some(gpui_kit::Role::TextInput));
+        assert_eq!(
+            folder.label(),
+            Some(tr(Language::English, Text::ExportOutputFolder))
+        );
+        assert_eq!(folder.value(), Some("/tmp/out"));
+        let bounds = folder.bounds();
+        window.click_at("export-folder", point(px(14.), bounds.size.height / 2.), cx);
+        window.input("X", cx);
+        window.render_frame(cx);
+        let updated = window.find("export-folder").value().unwrap().to_owned();
+        assert_ne!(
+            updated, "/tmp/outX",
+            "first click on short unfocused folder must place caret where clicked, got {updated:?}"
+        );
+        assert!(updated.contains('X'), "expected typed X in {updated:?}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn long_unfocused_folder_keeps_input_semantics_and_right_click_focuses(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 1280., 720.);
+    add_source(cx, &harness, "clip.mp4").await;
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "inspector-content",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let long_folder = harness
+        .dir
+        .join("thư-mục-lưu-trữ-video-tiếng-việt-rất-dài-một-hai-ba-bốn-năm-sáu-bảy-tám-chín-mười")
+        .join("thư-mục-con-tiếp-theo-cũng-rất-dài-để-vượt-quá-hai-trăm-ký-tự-trong-đường-dẫn-này")
+        .join("thư-mục-đích");
+    let long_folder_text = long_folder.to_string_lossy().into_owned();
+    type_into(cx, &harness, "export-folder".into(), &long_folder_text);
+    click(cx, &harness, "export-stem");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let folder = window.find("export-folder");
+        assert_eq!(folder.role(), Some(gpui_kit::Role::TextInput));
+        assert_eq!(
+            folder.label(),
+            Some(tr(Language::English, Text::ExportOutputFolder))
+        );
+        assert_eq!(folder.value(), Some(long_folder_text.as_str()));
+        assert_eq!(folder.description(), Some(long_folder_text.as_str()));
+        window.right_click("export-folder", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("export-folder").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn abbreviated_folder_routes_fallback_menu_select_all_copy_and_paste(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::input::{Copy, Paste, SelectAll};
+    use gpui_kit::ClipboardItem;
+
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 1280., 720.);
+    add_source(cx, &harness, "clip.mp4").await;
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "inspector-content",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    let long_folder = harness
+        .dir
+        .join("thư-mục-lưu-trữ-video-tiếng-việt-rất-dài-một-hai-ba-bốn-năm-sáu-bảy-tám-chín-mười")
+        .join("thư-mục-con-tiếp-theo-cũng-rất-dài-để-vượt-quá-hai-trăm-ký-tự-trong-đường-dẫn-này")
+        .join("thư-mục-đích");
+    let long_folder_text = long_folder.to_string_lossy().into_owned();
+    type_into(cx, &harness, "export-folder".into(), &long_folder_text);
+    click(cx, &harness, "export-stem");
+
+    // Simulate GPUI's fallback menu on Linux taking focus while the abbreviated display is mounted,
+    // then restoring focus and dispatching SelectAll / Copy / Paste against that rendered frame.
+    let (folder_focus, menu_focus) = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click("export-folder", cx);
+            let folder_focus = window.focused(cx).expect("right-click focuses folder");
+            let menu_focus = cx.focus_handle();
+            window.focus(&menu_focus, cx);
+            window.render_frame(cx);
+            (folder_focus, menu_focus)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        folder_focus.focus(window, cx);
+        window.dispatch_action(Box::new(SelectAll), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.focus(&menu_focus, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        folder_focus.focus(window, cx);
+        window.dispatch_action(Box::new(Copy), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert_eq!(
+            copied, long_folder_text,
+            "Select All + Copy via fallback menu must copy the full path"
+        );
+
+        cx.write_to_clipboard(ClipboardItem::new_string("/tmp/pasted-folder".into()));
+        window.focus(&menu_focus, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        folder_focus.focus(window, cx);
+        window.dispatch_action(Box::new(Paste), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("export-folder").value(),
+            Some("/tmp/pasted-folder")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn widening_inspector_restores_input_and_caret_click_for_previously_abbreviated_folder(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let harness = open_at_size(cx, Language::English, no_run(), 1280., 720.);
+    add_source(cx, &harness, "clip.mp4").await;
+
+    // Narrow the inspector to its minimum width (14 rem) first.
+    let (_narrow_width, wide_target) = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            let inspector = window.find("workspace-inspector").bounds();
+            let edge = point(inspector.origin.x, inspector.center().y);
+            window.drag(edge, edge + point(px(140.), px(0.)), cx);
+            window.render_frame(cx);
+            let narrow = window.find("workspace-inspector").bounds();
+            (narrow.size.width, narrow.origin.x)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let narrow_width = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("workspace-inspector").bounds().size.width
+        })
+        .unwrap();
+    assert!(narrow_width < px(260.), "got {narrow_width:?}");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "inspector-content",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    // Pick a path that overflows at 14 rem (~224 px) but fits comfortably once widened to 28 rem (~448 px).
+    let medium_folder = "/tmp/projects/clips/rendered-exports";
+    type_into(cx, &harness, "export-folder".into(), medium_folder);
+    click(cx, &harness, "export-stem");
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let folder_id = ElementId::from("export-folder");
+        let snapshot = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|text| text.visible() && text.path().contains(&folder_id))
+            .expect("expected laid-out TextSnapshot inside export-folder");
+        assert!(
+            snapshot.text().contains('…'),
+            "expected abbreviated path at narrow width, got {:?}",
+            snapshot.text()
+        );
+    })
+    .unwrap();
+
+    // Widen the inspector back toward 28 rem so the full path now fits.
+    cx.update_window(harness.handle, |_, window, cx| {
+        let inspector = window.find("workspace-inspector").bounds();
+        let edge = point(wide_target.min(inspector.origin.x), inspector.center().y);
+        window.drag(edge, edge - point(px(220.), px(0.)), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let widened_width = cx
+        .update_window(harness.handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.find("workspace-inspector").bounds().size.width
+        })
+        .unwrap();
+    assert!(
+        widened_width > narrow_width + px(140.),
+        "expected inspector to widen from {narrow_width:?}, got {widened_width:?}"
+    );
+
+    cx.update_window(harness.handle, |_, window, cx| {
+        let bounds = window.find("export-folder").bounds();
+        window.click_at("export-folder", point(px(14.), bounds.size.height / 2.), cx);
+        window.input("X", cx);
+        window.render_frame(cx);
+        let updated = window.find("export-folder").value().unwrap().to_owned();
+        assert_ne!(
+            updated,
+            format!("{medium_folder}X"),
+            "after widening, clicking near start must insert at click instead of appending, got {updated:?}"
+        );
+        assert!(updated.contains('X'), "expected typed X in {updated:?}");
     })
     .unwrap();
 }

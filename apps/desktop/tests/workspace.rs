@@ -716,7 +716,39 @@ fn open_with_stored_jobs(
     Entity<WorkspaceView>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    open_with_stored_jobs_at_size(cx, language, jobs, 1200., 800.)
+}
+
+fn open_with_stored_jobs_at_size(
+    cx: &mut TestAppContext,
+    language: Language,
+    jobs: Vec<StoredJob>,
+    width: f32,
+    height: f32,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
+    open_with_stored_jobs_zoom(cx, language, jobs, width, height, 16.)
+}
+
+fn open_with_stored_jobs_zoom(
+    cx: &mut TestAppContext,
+    language: Language,
+    jobs: Vec<StoredJob>,
+    width: f32,
+    height: f32,
+    font_size: f32,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
     cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::component::Theme::global_mut(cx).font_size = px(font_size);
+    });
     let (tx, rx) = mpsc::unbounded_channel();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let store = SettingsStore::new(directory(&format!(
@@ -757,7 +789,7 @@ fn open_with_stored_jobs(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Default::default(),
-                    size(px(1200.), px(800.)),
+                    size(px(width), px(height)),
                 ))),
                 ..Default::default()
             },
@@ -896,6 +928,85 @@ fn completed_row_says_completed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn queue_row_keeps_status_and_reason_visible_for_long_filename_at_minimum_width(
+    cx: &mut TestAppContext,
+) {
+    let long_source = format!(
+        "/tmp/videos/{}.mp4",
+        "very-long-recording-segment-".repeat(6)
+    );
+    let (handle, _, _) = open_with_stored_jobs_at_size(
+        cx,
+        Language::English,
+        vec![stored_job(
+            20,
+            JobState::Failed,
+            &long_source,
+            Some("disk full"),
+            Some(FailureKind::DiskFull),
+        )],
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("queue-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let queue_bounds = window.find("workspace-queue").bounds();
+        let reason = tr(Language::English, failure_text(Some(FailureKind::DiskFull)));
+        let status = window
+            .try_find("job-20-status")
+            .expect("expected separate status element so status and failure reason are not truncated with the filename");
+        assert!(status.visible(), "job-20-status must be visible");
+        let status_label = status.label().unwrap_or_default();
+        assert!(
+            status_label.contains("Failed")
+                && status_label.contains("0%")
+                && status_label.contains(reason),
+            "expected status and failure reason in job-20-status, got {status_label:?}"
+        );
+        let status_bounds = status.bounds();
+        assert!(
+            contains_bounds(queue_bounds, status_bounds),
+            "status ({status_bounds:?}) overflows workspace-queue ({queue_bounds:?})"
+        );
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let run = gpui_kit::TextRun {
+            len: status_label.len(),
+            font: style.font(),
+            color: gpui_kit::hsla(0., 0., 0., 1.),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped_width = window
+            .text_system()
+            .shape_line(gpui_kit::SharedString::from(status_label.to_owned()), font_size, &[run], None)
+            .width;
+        assert!(
+            shaped_width <= status_bounds.size.width + px(1.),
+            "status text {status_label:?} ({shaped_width:?}) must fit unclipped in {status_bounds:?}"
+        );
+        let name_bounds = window.find("job-20-name").bounds();
+        assert!(
+            name_bounds.size.width > px(0.) && name_bounds.right() <= status_bounds.origin.x,
+            "job-20-name ({name_bounds:?}) must sit to the left of job-20-status ({status_bounds:?})"
+        );
+        let copy_bounds = window.find("job-20-copy-details").bounds();
+        assert!(
+            contains_bounds(queue_bounds, copy_bounds),
+            "copy-details ({copy_bounds:?}) overflows workspace-queue ({queue_bounds:?})"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn panel_minimums_fit_the_window_minimum(cx: &mut TestAppContext) {
     let (handle, _, _) = open_with_tools_and_size(
         cx,
@@ -989,8 +1100,8 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
             "export-button",
             "segment-1-start",
             "segment-1-end",
-            "segment-1-start-preview",
-            "segment-1-end-preview",
+            "segment-1-more",
+            "segment-1-remove",
         ] {
             let elem = window.find(id);
             assert!(elem.visible(), "{id} should be visible");
@@ -1007,13 +1118,8 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
                 "{id} is outside minimum window bounds: {bounds:?}"
             );
         }
-        let start_preview = window.find("segment-1-start-preview").bounds();
-        let end_preview = window.find("segment-1-end-preview").bounds();
-        assert!(
-            start_preview.right() <= end_preview.origin.x
-                || start_preview.bottom() <= end_preview.origin.y,
-            "set-from-preview buttons overlap: start={start_preview:?}, end={end_preview:?}"
-        );
+        assert!(window.try_find("segment-1-start-preview").is_none());
+        assert!(window.try_find("segment-1-end-preview").is_none());
 
         for (id, label) in [
             ("workspace-add", Text::WorkspaceAddFile),
@@ -1034,7 +1140,10 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
             ),
             ("preview-play", tr(Language::English, Text::PreviewPlay)),
             ("preview-mute", tr(Language::English, Text::PreviewMute)),
-            ("export-folder-pick", "Choose folder…"),
+            (
+                "segment-1-more",
+                tr(Language::English, Text::SegmentMoreActions),
+            ),
         ] {
             let button = window.find(id);
             let size = button.bounds().size;
@@ -1046,6 +1155,19 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
                     button.description(),
                 ));
             }
+        }
+        window.within("details-tabs").click(1usize, cx);
+        window.render_frame(cx);
+        let pick = window.find("export-folder-pick");
+        let pick_size = pick.bounds().size;
+        assert_eq!(pick_size.width, pick_size.height, "export-folder-pick");
+        if pick.label() != Some("Choose folder…") || pick.description() != Some("Choose folder…")
+        {
+            failures.push(format!(
+                "export-folder-pick: expected name and tooltip \"Choose folder…\", got {:?} and {:?}",
+                pick.label(),
+                pick.description(),
+            ));
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     })
@@ -1241,10 +1363,44 @@ fn phosphor_assets_load_alongside_library_icons() {
 }
 
 #[test]
+fn layout_for_thresholds_match_breakpoints() {
+    use vaio_desktop::ui::workspace::layout::{layout_for, Layout};
+
+    assert_eq!(
+        layout_for(60.0, 37.5),
+        Layout {
+            toolbar_labels: true,
+            details_tabs: true,
+            source_rail: false,
+            queue_collapsed: true,
+        }
+    );
+    assert_eq!(
+        layout_for(80.0, 45.0),
+        Layout {
+            toolbar_labels: true,
+            details_tabs: false,
+            source_rail: false,
+            queue_collapsed: false,
+        }
+    );
+    assert_eq!(
+        layout_for(40.0, 25.0),
+        Layout {
+            toolbar_labels: false,
+            details_tabs: true,
+            source_rail: true,
+            queue_collapsed: true,
+        }
+    );
+}
+
+#[test]
 fn workspace_buttons_use_icons_with_the_expected_visible_labels() {
     let toolbar = include_str!("../src/ui/workspace/toolbar.rs");
     let preview = include_str!("../src/ui/workspace/preview/mod.rs");
     let export = include_str!("../src/ui/workspace/export_panel_view.rs");
+    let export_actions = include_str!("../src/ui/workspace/export_panel_actions.rs");
     let segment = include_str!("../src/ui/workspace/segments/row.rs");
 
     // GPUI Kit's button snapshots expose the accessible name even when its
@@ -1255,8 +1411,8 @@ fn workspace_buttons_use_icons_with_the_expected_visible_labels() {
         ("preview-mute", preview, false),
         ("export-folder-pick", export, false),
         ("workspace-add", toolbar, true),
-        ("export-button", export, true),
-        ("process-all-button", export, true),
+        ("export-button", export_actions, true),
+        ("process-all-button", export_actions, true),
         ("segment-{num}-remove", segment, true),
     ] {
         let builder_start = if id == "segment-{num}-remove" {
@@ -2243,6 +2399,740 @@ async fn dragging_playhead_without_redraw_between_events_seeks_and_releases(
         );
         window.render_frame(cx);
         assert_eq!(window.find("timeline-playhead").value(), Some("00:00:20"));
+    })
+    .unwrap();
+}
+
+fn contains_bounds(outer: Bounds<gpui_kit::Pixels>, inner: Bounds<gpui_kit::Pixels>) -> bool {
+    inner.origin.x >= outer.origin.x
+        && inner.origin.y >= outer.origin.y
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
+}
+
+fn bounds_disjoint(a: Bounds<gpui_kit::Pixels>, b: Bounds<gpui_kit::Pixels>) -> bool {
+    a.right() <= b.origin.x
+        || b.right() <= a.origin.x
+        || a.bottom() <= b.origin.y
+        || b.bottom() <= a.origin.y
+}
+
+fn open_with_zoom_and_scheduler(
+    cx: &mut TestAppContext,
+    language: Language,
+    font_size: f32,
+    width: f32,
+    height: f32,
+) -> (gpui_kit::AnyWindowHandle, Entity<WorkspaceView>) {
+    use std::sync::Arc;
+    use vaio_core::{
+        ports::{events::EventSender, export_runner::ExportRunner, JobStore},
+        services::job_scheduler::{JobScheduler, Limits},
+    };
+    use vaio_media::export_runner::FfmpegExportRunner;
+    use vaio_storage::{Database, SqliteJobStore};
+
+    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::component::Theme::global_mut(cx).font_size = px(font_size);
+    });
+    let (tx, rx) = mpsc::unbounded_channel();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = directory(&format!(
+        "zoom-settings-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let store = SettingsStore::new(&dir);
+    store
+        .save(&Settings {
+            language: Some(language),
+            ..Default::default()
+        })
+        .unwrap();
+    let tools = || FfmpegPaths {
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+    };
+    let job_store: Arc<dyn JobStore> = Arc::new(SqliteJobStore::new(
+        Database::open(&dir.join("jobs.db")).unwrap(),
+    ));
+    let runner: Arc<dyn ExportRunner> =
+        Arc::new(FfmpegExportRunner::new(job_store.clone(), tools()));
+    let scheduler = {
+        let _guard = runtime().enter();
+        JobScheduler::new(
+            job_store,
+            runner,
+            EventSender(tx),
+            Limits {
+                downloads: 0,
+                encodes: 0,
+            },
+        )
+    };
+    let (handle, view) = cx.update(|cx| {
+        let state = cx.new(|_| {
+            AppState::new(runtime().handle().clone(), Some(tools()), rx)
+                .with_scheduler(Arc::new(scheduler))
+        });
+        let settings = cx.new(|cx| {
+            SettingsView::new(
+                store,
+                Channel::Development,
+                UpdateState::Idle,
+                |_, _, _| {},
+                cx,
+            )
+        });
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(width), px(height)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| WorkspaceView::with_audio(state.clone(), settings, false, window, cx))
+            },
+        )
+        .unwrap()
+    });
+    cx.run_until_parked();
+    (handle, view)
+}
+
+fn open_with_zoom(
+    cx: &mut TestAppContext,
+    language: Language,
+    font_size: f32,
+    width: f32,
+    height: f32,
+) -> (gpui_kit::AnyWindowHandle, Entity<WorkspaceView>) {
+    open_with_zoom_and_scheduler(cx, language, font_size, width, height)
+}
+
+async fn make_named_clip(dir_name: &str, file_name: &str, secs: u32) -> PathBuf {
+    let path = directory(dir_name).join(file_name);
+    let fixture = path.clone();
+    let duration = secs.to_string();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=64x48:rate=30",
+                    "-t",
+                    &duration,
+                    "-c:v",
+                    "libx264",
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    path
+}
+
+fn check_in_region(
+    window: &gpui_kit::Window,
+    window_bounds: Bounds<gpui_kit::Pixels>,
+    tag: &str,
+    region_id: &'static str,
+    control_id: String,
+) {
+    let region = window.find(region_id).bounds();
+    let ctrl = window.find(control_id.clone());
+    let b = ctrl.bounds();
+    assert!(
+        ctrl.visible(),
+        "{tag}: {control_id} not visible (bounds={b:?}, region={:?})",
+        window.find(region_id).bounds()
+    );
+    assert!(
+        b.size.width > px(0.) && b.size.height > px(0.),
+        "{tag}: {control_id} non-positive: {b:?}"
+    );
+    assert!(
+        contains_bounds(region, b) && contains_bounds(window_bounds, b),
+        "{tag}: {control_id} ({b:?}) outside {region_id} ({region:?})"
+    );
+}
+
+#[gpui_kit::test]
+async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mut TestAppContext) {
+    use vaio_desktop::ui::workspace::layout::layout_for;
+
+    cx.executor().allow_parking();
+    let long_name = format!("video-tiếng-việt-rất-dài-{}.mp4", "a".repeat(91));
+    assert_eq!(long_name.chars().count(), 120);
+    let clip = make_named_clip("responsive-bounds", &long_name, 15).await;
+
+    for (width, height) in [(960., 600.), (1280., 720.), (1920., 1080.)] {
+        for font_size in [16., 20., 24.] {
+            let tag = format!("{width}x{height}@{font_size}");
+            let (handle, view) = open_with_zoom(cx, Language::Vietnamese, font_size, width, height);
+            let source_path = clip.clone();
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.add_source_path(source_path, window, cx))
+            })
+            .unwrap()
+            .await
+            .unwrap();
+            wait_for_preview_loaded(cx, handle).await;
+
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.rem_size(), px(font_size), "{tag}");
+                window.click("segment-add", cx);
+                window.render_frame(cx);
+                window.click("timeline-playhead", cx);
+                for _ in 0..6 {
+                    window.press("right", cx);
+                }
+                window.render_frame(cx);
+                if !window.find("segment-add").visible() {
+                    window.scroll(
+                        "inspector-content",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+                window.click("segment-add", cx);
+                window.render_frame(cx);
+                if !window.find("segment-1-start").visible() {
+                    window.scroll(
+                        "inspector-content",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(400.))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                }
+
+                let layout = layout_for(width / font_size, height / font_size);
+                let window_bounds = Bounds::new(Default::default(), size(px(width), px(height)));
+                let region_ids = [
+                    "workspace-toolbar",
+                    "workspace-sources",
+                    "workspace-preview",
+                    "workspace-inspector",
+                    "workspace-timeline",
+                    "workspace-queue",
+                ];
+                let mut region_bounds = Vec::new();
+                for id in region_ids {
+                    let elem = window.find(id);
+                    assert!(elem.visible(), "{tag}: {id} should be visible");
+                    let b = elem.bounds();
+                    assert!(
+                        b.size.width > px(0.) && b.size.height > px(0.),
+                        "{tag}: {id} non-positive: {b:?}"
+                    );
+                    assert!(
+                        contains_bounds(window_bounds, b),
+                        "{tag}: {id} outside window: {b:?}"
+                    );
+                    region_bounds.push((id, b));
+                }
+                for i in 0..region_bounds.len() {
+                    for j in (i + 1)..region_bounds.len() {
+                        let (id_a, a) = region_bounds[i];
+                        let (id_b, b) = region_bounds[j];
+                        assert!(
+                            bounds_disjoint(a, b),
+                            "{tag}: {id_a} ({a:?}) intersects {id_b} ({b:?})"
+                        );
+                    }
+                }
+
+                check_in_region(window, window_bounds, &tag, "workspace-toolbar", "workspace-add".into());
+                check_in_region(window, window_bounds, &tag, "workspace-toolbar", "workspace-settings".into());
+                assert_eq!(
+                    window.find("workspace-add").label(),
+                    Some(tr(Language::Vietnamese, Text::WorkspaceAddFile)),
+                    "{tag}: workspace-add must keep its text"
+                );
+
+                let source_id = format!("source:{}", clip.display());
+                check_in_region(window, window_bounds, &tag, "workspace-sources", source_id);
+                if !layout.source_rail {
+                    check_in_region(window, window_bounds, &tag, "workspace-sources", "sources-title".into());
+                }
+
+                for id in [
+                    "preview-title",
+                    "preview-play",
+                    "preview-mute",
+                    "preview-seek",
+                    "preview-position",
+                ] {
+                    check_in_region(window, window_bounds, &tag, "workspace-preview", id.into());
+                }
+
+                for id in ["timeline-track", "timeline-playhead"] {
+                    check_in_region(window, window_bounds, &tag, "workspace-timeline", id.into());
+                }
+
+                for id in ["queue-title", "queue-toggle", "activity-log-button"] {
+                    check_in_region(window, window_bounds, &tag, "workspace-queue", id.into());
+                }
+
+                for id in [
+                    "inspector-streams",
+                    "details-open",
+                    "export-button",
+                    "process-all-button",
+                ] {
+                    check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
+                }
+                assert_eq!(
+                    window.find("export-button").label(),
+                    Some(tr(Language::Vietnamese, Text::ExportButton)),
+                    "{tag}: export-button must keep its text"
+                );
+                let streams_elem = window.find("inspector-streams");
+                let streams = streams_elem.label().unwrap_or_default().to_owned();
+                if layout.details_tabs {
+                    assert!(
+                        !streams.contains("hình/giây"),
+                        "{tag}: secondary fps fact should hide in tabbed mode: {streams:?}"
+                    );
+                    for tab in [0usize, 1usize] {
+                        let inspector = window.find("workspace-inspector").bounds();
+                        let tab_bounds = window.within("details-tabs").find(tab).bounds();
+                        assert!(
+                            contains_bounds(inspector, tab_bounds)
+                                && contains_bounds(window_bounds, tab_bounds),
+                            "{tag}: tab {tab} ({tab_bounds:?}) outside inspector ({inspector:?})"
+                        );
+                    }
+                    for id in [
+                        "segment-1-start",
+                        "segment-1-end",
+                        "segment-1-more",
+                        "segment-1-remove",
+                    ] {
+                        check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
+                    }
+                    assert_eq!(
+                        window.find("segment-1-remove").label(),
+                        Some(tr(Language::Vietnamese, Text::SegmentRemove)),
+                        "{tag}: segment-1-remove must keep its label"
+                    );
+                    if !window.find("segment-2-remove").visible() {
+                        window.scroll(
+                            "inspector-content",
+                            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                            cx,
+                        );
+                        window.render_frame(cx);
+                    }
+                    check_in_region(window, window_bounds, &tag, "workspace-inspector", "segment-2-remove".into());
+                    window.within("details-tabs").click(1usize, cx);
+                    window.render_frame(cx);
+                    let inspector = window.find("workspace-inspector").bounds();
+                    let panel = window.find("export-panel").bounds();
+                    assert!(
+                        panel.size.width > px(0.) && panel.size.height > px(0.),
+                        "{tag}: export-panel non-positive: {panel:?}"
+                    );
+                    assert!(
+                        panel.origin.x >= inspector.origin.x && panel.right() <= inspector.right(),
+                        "{tag}: export-panel ({panel:?}) overflows inspector horizontally ({inspector:?})"
+                    );
+                    for id in ["export-title", "export-cut-fast", "export-mode-separate"] {
+                        check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
+                    }
+                    for id in ["export-folder", "export-folder-pick", "export-stem"] {
+                        let content = window.find("inspector-content").bounds();
+                        let ctrl = window.find(id);
+                        if !ctrl.visible() || ctrl.bounds().bottom() > content.bottom() {
+                            window.scroll(
+                                "inspector-content",
+                                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                                cx,
+                            );
+                            window.render_frame(cx);
+                        }
+                        check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
+                    }
+                } else {
+                    assert!(
+                        window.try_find("details-tabs").is_none(),
+                        "{tag}: details-tabs should be absent"
+                    );
+                    assert!(
+                        streams.contains("hình/giây"),
+                        "{tag}: secondary fps fact should show when not tabbed: {streams:?}"
+                    );
+                    for id in [
+                        "segment-1-start",
+                        "segment-1-end",
+                        "segment-1-start-preview",
+                        "segment-1-end-preview",
+                        "segment-1-remove",
+                    ] {
+                        check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
+                    }
+                }
+            })
+            .unwrap();
+            cx.update_window(handle, |_, window, _| window.remove_window())
+                .unwrap();
+            cx.run_until_parked();
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn process_all_with_invalid_field_switches_from_export_tab_to_segments_and_focuses(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (handle, view) = open_with_zoom(cx, Language::Vietnamese, 16., 960., 600.);
+    let clip = make_named_clip("tab-reveal", "clip.mp4", 10).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("segment-add", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("segment-1-end", cx);
+        window.input("nope", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.within("details-tabs").click(1usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("export-folder").visible());
+        assert!(window.try_find("segment-1-end").is_none());
+
+        window.click("process-all-button", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let field = window.find("segment-1-end");
+        assert!(field.visible(), "invalid field should become visible");
+        assert_eq!(field.focused(), Some(true), "invalid field must be focused");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn permission_denied_job_wraps_without_overlapping_action_button_at_150_zoom(
+    cx: &mut TestAppContext,
+) {
+    let (handle, _, _) = open_with_stored_jobs_zoom(
+        cx,
+        Language::English,
+        vec![stored_job(
+            21,
+            JobState::Failed,
+            "/tmp/videos/family-trip-recap.mp4",
+            Some("permission denied"),
+            Some(FailureKind::NoPermission),
+        )],
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+        24.,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("queue-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), px(24.));
+        let queue_bounds = window.find("workspace-queue").bounds();
+        let name = window.find("job-21-name");
+        let status = window.find("job-21-status");
+        let copy = window.find("job-21-copy-details");
+        assert!(name.visible() && name.bounds().size.width > px(0.));
+        assert!(status.visible());
+        assert!(copy.visible());
+        let name_bounds = name.bounds();
+        let status_bounds = status.bounds();
+        let copy_bounds = copy.bounds();
+        assert!(
+            contains_bounds(queue_bounds, copy_bounds),
+            "copy-details ({copy_bounds:?}) overflows workspace-queue ({queue_bounds:?})"
+        );
+        assert!(
+            name_bounds.right() <= status_bounds.origin.x,
+            "job-21-name ({name_bounds:?}) must sit to the left of job-21-status ({status_bounds:?})"
+        );
+        assert!(
+            status_bounds.right() <= copy_bounds.origin.x && bounds_disjoint(status_bounds, copy_bounds),
+            "job-21-status ({status_bounds:?}) overlaps or runs behind copy-details ({copy_bounds:?})"
+        );
+        let reason = tr(Language::English, failure_text(Some(FailureKind::NoPermission)));
+        let label = status.label().unwrap_or_default();
+        assert!(
+            label.contains("Failed") && label.contains("0%") && label.contains(reason),
+            "unexpected status label: {label:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn paused_preview_ticks_do_not_notify_workspace_while_tab_switch_rerenders(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    cx.executor().allow_parking();
+    let (handle, view) = open_with_zoom(cx, Language::English, 16., 960., 600.);
+    let clip = make_named_clip("paused-ticks", "clip.mp4", 5).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let counter = notifications.clone();
+    let _sub = cx.update(|cx| {
+        cx.observe(&view, move |_, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+
+    for _ in 0..7 {
+        runtime()
+            .spawn(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await })
+            .await
+            .unwrap();
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        notifications.load(Ordering::SeqCst),
+        0,
+        "paused preview ticks must not notify the workspace"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.within("details-tabs").click(1usize, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            notifications.load(Ordering::SeqCst) >= 1,
+            "switching details tab must still notify workspace"
+        );
+        assert!(window.find("export-panel").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn focusing_save_folder_wide_and_shrinking_selects_export_tab_and_keeps_typing(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (handle, view) = open_with_zoom(cx, Language::English, 16., 1280., 720.);
+    let clip = make_named_clip("shrink-focus", "clip.mp4", 5).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+
+    let before = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let content = window.find("inspector-content").bounds();
+            let folder = window.find("export-folder");
+            if !folder.visible() || folder.bounds().bottom() > content.bottom() {
+                window.scroll(
+                    "inspector-content",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            window.click("export-folder", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("export-folder").focused(), Some(true));
+            window
+                .find("export-folder")
+                .value()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .unwrap();
+
+    let visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(960.), px(600.)));
+    visual.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.within("details-tabs").find(0usize).visible());
+        assert!(
+            window.try_find("export-panel").is_some_and(|e| e.visible()),
+            "Export tab must be selected when shrinking with save-folder focused"
+        );
+        assert_eq!(window.find("export-folder").focused(), Some(true));
+        window.input("sub", cx);
+        window.render_frame(cx);
+        let after = window
+            .find("export-folder")
+            .value()
+            .unwrap_or_default()
+            .to_owned();
+        assert_ne!(
+            after, before,
+            "typing after shrink must reach export-folder"
+        );
+        assert!(after.contains("sub"), "expected 'sub' in {after:?}");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn focusing_file_name_wide_and_shrinking_scrolls_it_into_view(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view) = open_with_zoom(cx, Language::English, 16., 1280., 720.);
+    let clip = make_named_clip("shrink-stem-focus", "clip.mp4", 5).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let content = window.find("inspector-content").bounds();
+        let stem = window.find("export-stem");
+        if !stem.visible() || stem.bounds().bottom() > content.bottom() {
+            window.scroll(
+                "inspector-content",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+        window.click("export-stem", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("export-stem-input").focused(), Some(true));
+    })
+    .unwrap();
+
+    let visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(960.), px(600.)));
+    visual.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.within("details-tabs").find(0usize).visible());
+        assert!(
+            window.try_find("export-panel").is_some_and(|e| e.visible()),
+            "Export tab must be selected when shrinking with file name focused"
+        );
+        assert_eq!(window.find("export-stem-input").focused(), Some(true));
+        let viewport = window.find("inspector-content").bounds();
+        let field = window.find("export-stem").bounds();
+        assert!(
+            window.find("export-stem").visible() && contains_bounds(viewport, field),
+            "focused File name field ({field:?}) must lie inside inspector-content viewport ({viewport:?})"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn unmounting_focused_details_control_moves_focus_to_visible_element(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (handle, view) = open_with_zoom(cx, Language::English, 16., 1280., 720.);
+    let clip = make_named_clip("unmount-focus", "clip.mp4", 5).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    let hidden_focus = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("segment-add", cx);
+            window.render_frame(cx);
+            window.click("segment-1-end", cx);
+            window.press("tab", cx);
+            window.render_frame(cx);
+            let focused = window.focused(cx).expect("segment-1-start-preview focused");
+            assert_eq!(window.find("segment-1-start-preview").focused(), Some(true));
+            focused
+        })
+        .unwrap();
+
+    let visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(960.), px(600.)));
+    visual.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("segment-1-start-preview").is_none());
+        assert!(
+            !hidden_focus.is_focused(window),
+            "unmounted control must not keep window focus"
+        );
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_ne!(
+            window.find("workspace-add").focused(),
+            Some(true),
+            "Tab must not restart at Add files when details focus was unmounted"
+        );
     })
     .unwrap();
 }

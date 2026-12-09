@@ -217,5 +217,10 @@ pub(super) fn index(t: Text) -> usize {
         Text::UndoTakenTitle => 210,
         Text::UndoTakenBody => 211,
         Text::UndoOtherSourceBody => 212,
+        Text::SegmentMoreActions => 213,
+        Text::InputCut => 214,
+        Text::InputCopy => 215,
+        Text::InputPaste => 216,
+        Text::InputSelectAll => 217,
     }
 }

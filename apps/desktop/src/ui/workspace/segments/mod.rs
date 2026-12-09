@@ -1,4 +1,5 @@
 //! Segment rows driven by the core `SourceTimes` draft model.
+mod inputs;
 mod reveal;
 mod row;
 
@@ -9,10 +10,11 @@ use gpui_kit::{
     component::{button::Button, input::InputState, ActiveTheme, Disableable, Sizable, StyledExt},
     div,
     prelude::*,
-    px, App, Context, Entity, Focusable, IntoElement, Render, Subscription, TestSupportExt, Window,
+    App, Context, Entity, Focusable, IntoElement, Render, Subscription, TestSupportExt, Window,
 };
+use inputs::RowInputs;
+pub(in crate::ui::workspace) use reveal::DetailsTabChanged;
 pub(super) use row::add_error_text;
-use row::RowInputs;
 use std::{collections::HashMap, path::PathBuf};
 use vaio_core::{
     domain::{
@@ -23,6 +25,13 @@ use vaio_core::{
     draft::times::SourceTimes,
     i18n::{tr, Text},
 };
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::ui::workspace) enum DetailsTab {
+    #[default]
+    Segments = 0,
+    Export = 1,
+}
 
 pub(super) struct SegmentEditor {
     state: Entity<AppState>,
@@ -35,6 +44,8 @@ pub(super) struct SegmentEditor {
     add_hint: Option<AddError>,
     preview_message: Option<(SegmentId, Edge, EditError, SourceTimes)>,
     scroll: reveal::RevealScroll,
+    active_tab: DetailsTab,
+    preview_loaded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -48,6 +59,7 @@ impl SegmentEditor {
     ) -> Self {
         let source = selected_path(&state, cx);
         let unit = settings.read(cx).time_unit();
+        let preview_loaded = preview.read(cx).loaded();
         let subscriptions = vec![
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.sync_rows(window, cx);
@@ -64,7 +76,13 @@ impl SegmentEditor {
                 this.sync_rows(window, cx);
                 cx.notify();
             }),
-            cx.observe(&preview, |_, _, cx| cx.notify()),
+            cx.observe(&preview, |this, preview, cx| {
+                let loaded = preview.read(cx).loaded();
+                if this.preview_loaded != loaded {
+                    this.preview_loaded = loaded;
+                    cx.notify();
+                }
+            }),
         ];
         let mut editor = Self {
             state,
@@ -77,6 +95,8 @@ impl SegmentEditor {
             add_hint: None,
             preview_message: None,
             scroll: Default::default(),
+            active_tab: DetailsTab::Segments,
+            preview_loaded,
             _subscriptions: subscriptions,
         };
         editor.sync_rows(window, cx);
@@ -110,7 +130,7 @@ impl SegmentEditor {
             self.rows.clear();
             self.add_hint = None;
         }
-        let Some(desired) = row::desired_texts(state, unit) else {
+        let Some(desired) = inputs::desired_texts(state, unit) else {
             self.rows.clear();
             return;
         };
@@ -303,20 +323,25 @@ impl SegmentEditor {
 fn selected_path(state: &Entity<AppState>, cx: &App) -> Option<PathBuf> {
     state.read(cx).selected().map(|s| s.path().to_owned())
 }
-
 impl Render for SegmentEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.settings.read(cx);
         let language = settings.language();
         let unit = settings.time_unit();
         let loaded = self.preview.read(cx).loaded();
-        let compact = window.viewport_size().height <= px(640.);
+        let compact = super::layout::layout_for_window(window).details_tabs;
         let message = self
             .preview_message
             .as_ref()
             .map(|&(id, edge, error, _)| (id, edge, error));
-        let (duration, rows_data) =
-            row::collect_rows(&self.rows, self.state.read(cx), message, &self.scroll);
+        let (duration, rows_data) = inputs::collect_rows(
+            &self.rows,
+            self.state.read(cx),
+            message,
+            &self.scroll,
+            window,
+            cx,
+        );
         let duration_present = duration.is_some();
         let clip_duration = duration.unwrap_or_default();
         let rows: Vec<_> = rows_data
@@ -324,7 +349,6 @@ impl Render for SegmentEditor {
             .map(|data| row::render(data, clip_duration, unit, loaded, compact, language, cx))
             .collect();
         let empty = rows.is_empty();
-
         div()
             .id("segment-editor")
             .test_support()
@@ -360,6 +384,7 @@ impl Render for SegmentEditor {
             .child(
                 Button::new("segment-add")
                     .small()
+                    .min_w_0()
                     .label(tr(language, Text::SegmentAdd))
                     .disabled(!duration_present)
                     .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx))),

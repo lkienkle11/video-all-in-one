@@ -220,5 +220,10 @@ pub fn text(text: Text) -> &'static str {
         Text::UndoTakenTitle => "Không thể hoàn tác",
         Text::UndoTakenBody => "Một đoạn khác đang dùng khoảng thời gian này.",
         Text::UndoOtherSourceBody => "Chỉ hoàn tác được khi video đã xóa đoạn này đang được chọn.",
+        Text::SegmentMoreActions => "Thao tác khác",
+        Text::InputCut => "Cắt",
+        Text::InputCopy => "Sao chép",
+        Text::InputPaste => "Dán",
+        Text::InputSelectAll => "Chọn tất cả",
     }
 }
