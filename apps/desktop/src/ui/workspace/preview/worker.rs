@@ -94,7 +94,11 @@ pub(super) fn apply(
         }
     }
     if let Some((id, target)) = seek {
-        player.seek(target).map_err(|error| format!("{error:?}"))?;
+        // A seek that fails or times out is soft: keep the last shown frame and the loaded
+        // preview, and acknowledge the id so the UI shows the position it really has.
+        if let Err(error) = player.seek(target) {
+            eprintln!("Preview seek to {} ms failed: {error:?}", target.0);
+        }
         snapshot.seek_id = id;
     }
     Ok(())
@@ -225,6 +229,7 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         calls: Vec<String>,
+        fail_seek: bool,
     }
     impl VideoPlayer for Recorder {
         fn load(&mut self, _: &Path) -> Result<MediaInfo, PlayerError> {
@@ -249,6 +254,9 @@ mod tests {
         }
         fn seek(&mut self, to: TimeMs) -> Result<(), PlayerError> {
             self.calls.push(format!("seek {}", to.0));
+            if self.fail_seek {
+                return Err(PlayerError::Backend("timed out".into()));
+            }
             Ok(())
         }
         fn position(&self) -> TimeMs {
@@ -312,5 +320,25 @@ mod tests {
         let release = SliderEvent::Release(SliderValue::Single(1000.));
         assert_eq!(seek_for(&change, duration), Some(TimeMs(2_500)));
         assert_eq!(seek_for(&release, duration), Some(TimeMs(10_000)));
+    }
+
+    #[test]
+    fn a_seek_that_fails_keeps_the_preview_and_acknowledges_the_seek() {
+        let mut player = Recorder {
+            fail_seek: true,
+            ..Recorder::default()
+        };
+        let mut waiting = None;
+        let mut snapshot = Snapshot {
+            loaded: true,
+            ..Snapshot::default()
+        };
+        let commands = vec![Command::Seek {
+            id: 7,
+            target: TimeMs(9),
+        }];
+        assert!(apply(&mut player, &mut snapshot, commands, &mut waiting).is_ok());
+        assert!(snapshot.loaded && !snapshot.failed);
+        assert_eq!(snapshot.seek_id, 7);
     }
 }

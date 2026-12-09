@@ -229,3 +229,154 @@ fn set_muted_is_reported_by_is_muted_and_can_be_undone() {
     player.set_muted(false);
     assert!(!player.is_muted());
 }
+
+fn clip(name: &str, rate: u32, seconds: u32) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("vaio-{name}-{}.mp4", std::process::id()));
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size=320x240:rate={rate}"))
+        .args(["-t", &seconds.to_string(), "-c:v", "libx264"])
+        .args(["-pix_fmt", "yuv420p", "-g", "10"])
+        .arg(&path)
+        .output()
+        .expect("generate fixture with ffmpeg");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    path
+}
+
+#[test]
+fn seek_between_frames_of_a_10_fps_clip_returns_quickly_near_the_target() {
+    let path = clip("10fps", 10, 5);
+    let mut player = player();
+    player.load(&path).unwrap();
+    let started = Instant::now();
+    player.seek(TimeMs(2_050)).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(
+        player.position().0.abs_diff(2_050) <= 100,
+        "{:?}",
+        player.position()
+    );
+    assert!(player.current_frame().is_some());
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn seek_to_the_end_of_a_24_fps_clip_lands_on_the_last_frame() {
+    let path = clip("24fps", 24, 3);
+    let mut player = player();
+    let info = player.load(&path).unwrap();
+    for target in [info.duration, TimeMs(info.duration.0.saturating_sub(10))] {
+        let started = Instant::now();
+        player.seek(target).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(player.position().0.abs_diff(info.duration.0) <= 100);
+        assert!(player.current_frame().is_some());
+    }
+    std::fs::remove_file(&path).ok();
+}
+
+fn ffmpeg(args: &[&str]) {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-y"])
+        .args(args)
+        .output()
+        .expect("generate fixture with ffmpeg");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn assert_end_seek_stays_loaded(player: &mut MpvPlayer, duration: TimeMs) {
+    for target in [duration, TimeMs(duration.0.saturating_sub(10))] {
+        let started = Instant::now();
+        player.seek(target).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(player.current_frame().is_some());
+        assert!(
+            player.position().0.abs_diff(duration.0) <= 1_000,
+            "{:?} vs {duration:?}",
+            player.position()
+        );
+    }
+}
+
+#[test]
+fn seek_to_the_end_of_a_clip_whose_audio_outlasts_its_video_settles_quickly() {
+    let path = std::env::temp_dir().join(format!("vaio-long-audio-{}.mp4", std::process::id()));
+    let out = path.to_str().unwrap();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-t",
+        "2",
+        "-i",
+        "testsrc2=size=320x240:rate=24",
+        "-f",
+        "lavfi",
+        "-t",
+        "5",
+        "-i",
+        "sine=frequency=440:sample_rate=48000",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        "10",
+        "-c:a",
+        "aac",
+        out,
+    ]);
+    let mut player = player();
+    let info = player.load(&path).unwrap();
+    assert!(info.duration.0 >= 4_000, "{info:?}");
+    assert_end_seek_stays_loaded(&mut player, info.duration);
+    assert!(player.seek(TimeMs(info.duration.0 + 1)).is_err());
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn seek_to_the_end_of_a_clip_without_a_container_frame_rate_settles_quickly() {
+    let path = std::env::temp_dir().join(format!("vaio-nofps-{}.ts", std::process::id()));
+    let out = path.to_str().unwrap();
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-t",
+        "3",
+        "-i",
+        "testsrc2=size=320x240:rate=15",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        "10",
+        "-f",
+        "mpegts",
+        out,
+    ]);
+    let mut player = player();
+    let info = player.load(&path).unwrap();
+    assert_end_seek_stays_loaded(&mut player, info.duration);
+    std::fs::remove_file(&path).ok();
+}

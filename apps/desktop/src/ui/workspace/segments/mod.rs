@@ -285,7 +285,7 @@ impl SegmentEditor {
         if !preview.loaded() {
             return;
         }
-        let position = preview.position();
+        let position = preview.shown_position();
         let Some((path, duration)) = self.selected_source(cx) else {
             return;
         };

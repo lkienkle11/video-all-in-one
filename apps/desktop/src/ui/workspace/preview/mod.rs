@@ -11,10 +11,13 @@ use gpui_kit::{
     },
     div, img,
     prelude::*,
-    AppContext, Context, Entity, IntoElement, ObjectFit, Render, Subscription, Task,
+    AppContext, Context, Entity, IntoElement, ObjectFit, Render, RenderImage, Subscription, Task,
     TestSupportExt, Window,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{
+    path::PathBuf,
+    sync::{mpsc, Arc},
+};
 use tokio::{runtime::Handle, sync::watch};
 use vaio_core::{
     domain::time::TimeMs,
@@ -50,6 +53,11 @@ impl PreviewView {
             Some(pending) => pending.target,
             None => self.snapshot.position,
         }
+    }
+
+    /// The position of the frame the preview really shows, ignoring a seek that is still pending.
+    pub fn shown_position(&self) -> TimeMs {
+        self.snapshot.position
     }
 
     pub fn duration(&self) -> TimeMs {
@@ -103,6 +111,12 @@ impl PreviewView {
             }
         });
         let language = cx.observe(&settings, |_, _, cx| cx.notify());
+        // The view is gone: free its last frame in every window.
+        let release = cx.on_release(|view, cx| {
+            if let Some(image) = view.snapshot.image.take() {
+                cx.drop_image(image, None);
+            }
+        });
         Self {
             runtime,
             audio,
@@ -116,7 +130,7 @@ impl PreviewView {
             commands: None,
             seek,
             receiver_task: None,
-            _subscriptions: vec![subscription, language],
+            _subscriptions: vec![subscription, language, release],
         }
     }
 
@@ -126,7 +140,8 @@ impl PreviewView {
         self.receiver_task = None;
         self.selected = true;
         self.scrubbing = false;
-        self.snapshot = Snapshot::default();
+        let old = std::mem::take(&mut self.snapshot).image;
+        self.release(old, window, cx);
         self.pending_seek = None;
         self.seek
             .update(cx, |seek, cx| seek.set_value(0., window, cx));
@@ -168,24 +183,42 @@ impl PreviewView {
             .update(cx, |seek, cx| seek.set_value(fraction, window, cx));
     }
 
+    /// Frees the picture memory of a frame that is no longer shown (not the one now held).
+    fn release(&self, old: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(old) = old {
+            if !self
+                .snapshot
+                .image
+                .as_ref()
+                .is_some_and(|new| Arc::ptr_eq(new, &old))
+            {
+                cx.drop_image(old, Some(window));
+            }
+        }
+    }
+
     fn apply_snapshot(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         if snapshot.failed {
             self.pending_seek = None;
-            self.snapshot = snapshot;
+            let old = std::mem::replace(&mut self.snapshot, snapshot).image;
+            self.release(old, window, cx);
             cx.notify();
             return;
         }
         if let Some(pending) = self.pending_seek {
             if snapshot.seek_id < pending.id {
                 if let Some(image) = snapshot.image {
-                    self.snapshot.image = Some(image);
+                    let old = self.snapshot.image.replace(image);
+                    self.snapshot.position = snapshot.position;
+                    self.release(old, window, cx);
                     cx.notify();
                 }
                 return;
             }
             self.pending_seek = None;
         }
-        self.snapshot = snapshot;
+        let old = std::mem::replace(&mut self.snapshot, snapshot).image;
+        self.release(old, window, cx);
         if !self.scrubbing {
             self.sync_slider(self.snapshot.position, window, cx);
         }
