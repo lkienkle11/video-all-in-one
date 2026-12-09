@@ -3,7 +3,10 @@
 use super::settings::{label, SettingsView};
 use crate::{
     diagnostics::{diagnostics_text, last_audio},
-    ui::toast::{notify, ToastLevel},
+    ui::{
+        theme,
+        toast::{notify, ToastLevel},
+    },
 };
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{button::Button, radio::Radio, ActiveTheme, StyledExt};
@@ -113,8 +116,10 @@ pub(crate) fn theme_section(
         selected,
         language,
         error,
-        |this, theme, window, cx| {
-            this.choose_theme(theme, window, cx);
+        |this, preference, window, cx| {
+            if this.choose_theme(preference, window, cx) {
+                theme::apply(preference, Some(window), cx);
+            }
         },
         cx,
     )

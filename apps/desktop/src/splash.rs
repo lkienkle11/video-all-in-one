@@ -5,7 +5,10 @@
 //! visible for at least `SPLASH_MIN_VISIBLE` so that it never looks like a flash (owner decision,
 //! 2026-11-29); when start-up takes longer, it closes as soon as the main window is open.
 
-use crate::ui::settings::label;
+use crate::{
+    app::AppView,
+    ui::{settings::label, theme},
+};
 use gpui_kit::{
     component::{ActiveTheme, StyledExt},
     div, img,
@@ -18,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vaio_core::i18n::{tr, tr_fmt, Language, Text};
-use vaio_platform::channel::Channel;
+use vaio_platform::{channel::Channel, settings_store::SettingsStore};
 
 /// The shortest time the splash stays on screen.
 pub const SPLASH_MIN_VISIBLE: Duration = Duration::from_secs(1);
@@ -79,6 +82,7 @@ pub fn begin_startup<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     ready: impl FnOnce(&mut App, T, Option<AnyWindowHandle>, Instant) + 'static,
 ) {
+    apply_stored_theme(&AppView::settings_store(channel), cx);
     let splash = open_splash(cx, channel, language);
     let shown = Instant::now();
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -153,10 +157,38 @@ impl Render for SplashView {
     }
 }
 
+/// Dresses the app in the saved theme before the first window opens, so the main window does not
+/// change colour after the splash.
+fn apply_stored_theme(store: &SettingsStore, cx: &mut App) {
+    theme::install(cx);
+    theme::apply(store.read().theme, None, cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[gpui_kit::test]
+    fn the_splash_wears_the_stored_theme(cx: &mut gpui_kit::TestAppContext) {
+        use vaio_core::settings::{Settings, ThemePreference};
+        let dir = std::env::temp_dir().join(format!("vaio-splash-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::new(&dir);
+        store
+            .save(&Settings {
+                theme: ThemePreference::Dark,
+                ..Default::default()
+            })
+            .unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_stored_theme(&store, cx);
+            assert!(cx.theme().is_dark());
+            assert!(cx.theme().overlay.a >= 0.6);
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn fast_start_waits_for_the_rest_of_the_second() {

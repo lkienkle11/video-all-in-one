@@ -36,6 +36,7 @@ replace `TODO` with one sentence, commit the map with the code.
 apps/desktop | Presents the desktop interface and connects it to application services.
 apps/desktop/src/commands | Holds application commands, such as queuing an export job, that the UI runs on a blocking worker.
 apps/desktop/src/ui | Presents the workspace, language selection, Settings and error or update dialogs through the shared modal policy.
+apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
 apps/desktop/src/ui/workspace | Composes resizable local-source, preview, inspector, timeline and job queue panels, with asynchronous analysis and playback.
 apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
 crates/core | Defines domain policy, services and ports independently of adapters.

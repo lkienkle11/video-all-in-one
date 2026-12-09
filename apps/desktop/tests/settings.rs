@@ -824,3 +824,78 @@ fn failed_time_unit_and_theme_saves_show_setting_specific_messages_in_both_langu
         std::fs::remove_file(&dir).unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn choosing_a_theme_in_settings_changes_the_appearance_at_once(cx: &mut TestAppContext) {
+    use gpui_kit::component::{ActiveTheme, ThemeMode};
+    cx.update(gpui_kit::init);
+    let (handle, _dir) = open(cx, Channel::Development);
+    for (radio, mode) in [
+        ("settings-theme-dark", ThemeMode::Dark),
+        ("settings-theme-light", ThemeMode::Light),
+        ("settings-theme-dark", ThemeMode::Dark),
+        // The test platform reports a light system.
+        ("settings-theme-system", ThemeMode::Light),
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(radio, cx);
+        })
+        .unwrap();
+        cx.update(|cx| assert_eq!(cx.theme().mode, mode, "after choosing {radio}"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_theme_that_could_not_be_saved_is_not_applied(cx: &mut TestAppContext) {
+    use gpui_kit::component::{ActiveTheme, ThemeMode};
+    cx.update(gpui_kit::init);
+    let (handle, dir) = open(cx, Channel::Development);
+    block_save(&dir);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-theme-dark", cx);
+        assert_eq!(cx.theme().mode, ThemeMode::Light);
+    })
+    .unwrap();
+    std::fs::remove_file(&dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_stored_dark_theme_is_applied_at_start_up(cx: &mut TestAppContext) {
+    use gpui_kit::component::{ActiveTheme, ThemeMode};
+    use vaio_core::settings::ThemePreference;
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let runtime = RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+    cx.update(gpui_kit::init);
+    let dir = directory();
+    SettingsStore::new(&dir)
+        .save(&Settings {
+            language: Some(Language::English),
+            theme: ThemePreference::Dark,
+            ..Default::default()
+        })
+        .unwrap();
+    cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let (_, receiver) = tokio::sync::mpsc::unbounded_channel();
+            let state = cx.new(|_| {
+                vaio_desktop::state::AppState::new(runtime.handle().clone(), None, receiver)
+            });
+            cx.new(|cx| {
+                AppView::with_store(
+                    SettingsStore::new(&dir),
+                    Channel::Development,
+                    state,
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+    });
+    cx.update(|cx| {
+        assert_eq!(cx.theme().mode, ThemeMode::Dark);
+        assert!(cx.theme().overlay.a >= 0.6, "{}", cx.theme().overlay.a);
+    });
+}
