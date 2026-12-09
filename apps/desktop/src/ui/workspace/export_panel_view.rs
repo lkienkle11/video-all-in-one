@@ -1,8 +1,10 @@
 use super::*;
+use crate::ui::icons::AppIcon;
 
 impl Render for ExportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
+        let choose_folder = tr(language, Text::ExportChooseFolder);
         let compact = window.viewport_size().height <= px(640.);
         let submitting = matches!(self.status, Status::Submitting);
         let can_export = self.editor.read(cx).segments(cx).is_some()
@@ -130,8 +132,9 @@ impl Render for ExportPanel {
                                     .child(
                                         Button::new("export-folder-pick")
                                             .small()
-                                            .icon(IconName::Folder)
-                                            .tooltip(tr(language, Text::ExportOutputFolder))
+                                            .icon(AppIcon::Folder.icon())
+                                            .accessibility_label(choose_folder)
+                                            .tooltip(choose_folder)
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.pick_output_folder(window, cx);
                                             })),
@@ -158,6 +161,7 @@ impl Render for ExportPanel {
                             .small()
                             .flex_1()
                             .min_w_0()
+                            .icon(AppIcon::Export.icon())
                             .label(tr(language, Text::ExportButton))
                             .disabled(!can_export)
                             .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
@@ -167,6 +171,7 @@ impl Render for ExportPanel {
                             .small()
                             .flex_1()
                             .min_w_0()
+                            .icon(AppIcon::Stack.icon())
                             .label(tr(language, Text::ProcessAllButton))
                             .disabled(!can_process_all)
                             .on_click(

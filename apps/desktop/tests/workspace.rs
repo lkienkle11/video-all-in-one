@@ -994,8 +994,114 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
                 || start_preview.bottom() <= end_preview.origin.y,
             "set-from-preview buttons overlap: start={start_preview:?}, end={end_preview:?}"
         );
+
+        for (id, label) in [
+            ("workspace-add", Text::WorkspaceAddFile),
+            ("export-button", Text::ExportButton),
+            ("process-all-button", Text::ProcessAllButton),
+            ("segment-1-remove", Text::SegmentRemove),
+        ] {
+            let button = window.find(id);
+            assert!(button.visible(), "{id}");
+            assert_eq!(button.label(), Some(tr(Language::English, label)), "{id}");
+        }
+
+        let mut failures = Vec::new();
+        for (id, label) in [
+            (
+                "workspace-settings",
+                tr(Language::English, Text::WorkspaceSettings),
+            ),
+            ("preview-play", tr(Language::English, Text::PreviewPlay)),
+            ("export-folder-pick", "Choose folder…"),
+        ] {
+            let button = window.find(id);
+            let size = button.bounds().size;
+            assert_eq!(size.width, size.height, "{id}");
+            if button.label() != Some(label) || button.description() != Some(label) {
+                failures.push(format!(
+                    "{id}: expected name and tooltip {label:?}, got {:?} and {:?}",
+                    button.label(),
+                    button.description(),
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     })
     .unwrap();
+}
+
+#[test]
+fn phosphor_assets_load_alongside_library_icons() {
+    use gpui_kit::{assets::Assets, AssetSource};
+    use vaio_desktop::{assets::AppAssets, ui::icons::AppIcon};
+
+    let listed = AppAssets.list("icons/phosphor/").unwrap();
+    for icon in [
+        AppIcon::Plus,
+        AppIcon::Gear,
+        AppIcon::Play,
+        AppIcon::Pause,
+        AppIcon::SpeakerHigh,
+        AppIcon::SpeakerSlash,
+        AppIcon::Folder,
+        AppIcon::Export,
+        AppIcon::Stack,
+        AppIcon::Trash,
+        AppIcon::Bell,
+        AppIcon::Info,
+    ] {
+        let icon_path = icon.path();
+        let svg = AppAssets
+            .load(icon_path)
+            .unwrap_or_else(|error| panic!("{icon_path}: {error}"))
+            .unwrap_or_else(|| panic!("{icon_path} is missing"));
+        assert!(svg.starts_with(b"<svg"), "{icon_path} is not SVG");
+        assert!(listed.iter().any(|entry| entry.as_ref() == icon_path));
+    }
+
+    let library_icon = "icons/check.svg";
+    let expected = Assets.load(library_icon).unwrap().unwrap();
+    assert_eq!(AppAssets.load(library_icon).unwrap(), Some(expected));
+    assert!(AppAssets
+        .list("icons/")
+        .unwrap()
+        .iter()
+        .any(|entry| entry.as_ref() == library_icon));
+}
+
+#[test]
+fn workspace_buttons_use_icons_with_the_expected_visible_labels() {
+    let toolbar = include_str!("../src/ui/workspace/toolbar.rs");
+    let preview = include_str!("../src/ui/workspace/preview.rs");
+    let export = include_str!("../src/ui/workspace/export_panel_view.rs");
+    let segment = include_str!("../src/ui/workspace/segments/row.rs");
+
+    // GPUI Kit's button snapshots expose the accessible name even when its
+    // visible label is absent. Check the visible-label builder separately.
+    for (id, source, has_visible_label) in [
+        ("workspace-settings", toolbar, false),
+        ("preview-play", preview, false),
+        ("export-folder-pick", export, false),
+        ("workspace-add", toolbar, true),
+        ("export-button", export, true),
+        ("process-all-button", export, true),
+        ("segment-{num}-remove", segment, true),
+    ] {
+        let builder_start = if id == "segment-{num}-remove" {
+            format!("Button::new(SharedString::from(format!(\"{id}\")))")
+        } else {
+            format!("Button::new(\"{id}\")")
+        };
+        let (_, builder) = source.split_once(&builder_start).unwrap();
+        let (presentation, _) = builder.split_once(".on_click").unwrap();
+        assert_eq!(
+            presentation.contains(".label("),
+            has_visible_label,
+            "{id}: unexpected visible-label configuration"
+        );
+        assert!(presentation.contains(".icon("), "{id}: missing icon");
+    }
 }
 
 #[test]

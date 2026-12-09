@@ -1,5 +1,6 @@
 //! Retains preview controls; native calls and bitmap conversion run on a Tokio blocking worker.
 use crate::diagnostics::record_audio;
+use crate::ui::icons::AppIcon;
 use crate::ui::settings::{label, SettingsView};
 use gpui_kit::{
     component::{
@@ -160,6 +161,12 @@ impl Render for PreviewView {
         let settings = self.settings.read(cx);
         let language = settings.language();
         let unit = settings.time_unit();
+        let (play_icon, play_label) = if self.snapshot.playing {
+            (AppIcon::Pause, Text::PreviewPause)
+        } else {
+            (AppIcon::Play, Text::PreviewPlay)
+        };
+        let play_label = tr(language, play_label);
         div()
             .id("workspace-preview")
             .test_support()
@@ -206,14 +213,9 @@ impl Render for PreviewView {
                         .gap_3()
                         .child(
                             Button::new("preview-play")
-                                .label(tr(
-                                    language,
-                                    if self.snapshot.playing {
-                                        Text::PreviewPause
-                                    } else {
-                                        Text::PreviewPlay
-                                    },
-                                ))
+                                .icon(play_icon.icon())
+                                .accessibility_label(play_label)
+                                .tooltip(play_label)
                                 .disabled(!self.snapshot.loaded)
                                 .on_click(cx.listener(|view, _, _, _| {
                                     if let Some(commands) = &view.commands {

@@ -179,5 +179,6 @@ pub(super) fn index(t: Text) -> usize {
         Text::SegmentAddOverlaps => 172,
         Text::SegmentAddNoRoom => 173,
         Text::ProcessAllInvalidField => 174,
+        Text::ExportChooseFolder => 175,
     }
 }

@@ -188,5 +188,6 @@ pub fn text(text: Text) -> &'static str {
         Text::SegmentAddOverlaps => "A segment already covers this position.",
         Text::SegmentAddNoRoom => "Not enough free space here (at least 1 second is needed).",
         Text::ProcessAllInvalidField => "Nothing was started. {0}: fix the “{1}” time.",
+        Text::ExportChooseFolder => "Choose folder…",
     }
 }

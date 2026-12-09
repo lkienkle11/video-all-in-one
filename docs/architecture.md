@@ -25,6 +25,11 @@ Place code by responsibility and feature, with one responsibility per file:
 - A test belongs beside the behavior it verifies or in its crate's tests directory.
 - A project script belongs in xtask as a Rust command.
 
+`apps/desktop/assets/icons` holds desktop UI icon art.
+`apps/desktop/assets/icons/phosphor` holds the vendored Phosphor family and its license.
+Its `regular` directory holds default glyphs, `fill` holds active-state glyphs,
+`bold` holds small-size variants, and `duotone` holds emphasis variants.
+
 Do not create source directories or Rust files named `utils`, `helpers`,
 `common`, `misc`, `shared`, `manager`, or `stuff`. Keep source files at most
 400 lines and directories at most 12 Rust source files.

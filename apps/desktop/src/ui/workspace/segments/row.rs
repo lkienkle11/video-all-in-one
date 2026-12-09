@@ -1,5 +1,6 @@
 //! Renders one segment row using `SourceTimes` errors and unit-formatted fields.
 use super::{reveal::RevealScroll, text_node, SegmentEditor};
+use crate::ui::icons::AppIcon;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
@@ -337,6 +338,7 @@ pub(super) fn render(
                         .ghost()
                         .xsmall()
                         .flex_shrink_0()
+                        .icon(AppIcon::Trash.icon())
                         .label(tr(language, Text::SegmentRemove))
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.remove_row(id, window, cx)),

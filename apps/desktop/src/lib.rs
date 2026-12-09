@@ -1,4 +1,5 @@
 pub mod app;
+pub mod assets;
 pub mod commands;
 pub mod diagnostics;
 pub mod drafts;

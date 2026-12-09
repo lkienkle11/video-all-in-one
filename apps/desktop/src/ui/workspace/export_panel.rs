@@ -25,7 +25,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, IconName, Sizable, StyledExt,
+        ActiveTheme, Disableable, Sizable, StyledExt,
     },
     div,
     prelude::*,

@@ -17,6 +17,7 @@ use vaio_core::{
     services::job_scheduler::{JobScheduler, Limits},
 };
 use vaio_desktop::app::AppView;
+use vaio_desktop::assets::AppAssets;
 use vaio_desktop::quit_guard::{
     closing_last_window_quits, confirm_window_close, register_quit_action, should_open_on_reopen,
     Quit,
@@ -58,7 +59,7 @@ fn main() {
         }
     };
     let app = gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .with_quit_mode(QuitMode::Explicit);
     app.on_reopen(|cx| {
         if should_open_on_reopen(cx.windows().len()) {
