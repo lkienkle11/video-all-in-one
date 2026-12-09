@@ -94,6 +94,8 @@ fn info() -> MediaInfo {
     MediaInfo {
         duration: TimeMs(10_000),
         container: "mov,mp4,m4a,3gp,3g2,mj2".into(),
+        file_size: None,
+        bit_rate: None,
         video: None,
         audio: vec![],
     }

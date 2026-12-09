@@ -28,12 +28,15 @@ fn video_and_audio_fixture_is_parsed() {
     let info = parse_ffprobe_json(VIDEO_AUDIO).expect("fixture parses");
     assert_eq!(info.container, "mov,mp4,m4a,3gp,3g2,mj2");
     assert_eq!(info.duration, TimeMs(2000));
+    assert_eq!(info.file_size, Some(217_327));
+    assert_eq!(info.bit_rate, Some(869_308));
     assert_eq!(
         info.video,
         Some(VideoStream {
             codec: "h264".to_string(),
             width: 640,
             height: 360,
+            frame_rate: Some((30, 1)),
         })
     );
     assert_eq!(
@@ -41,6 +44,7 @@ fn video_and_audio_fixture_is_parsed() {
         vec![AudioStream {
             codec: "aac".to_string(),
             channels: 1,
+            sample_rate: Some(48_000),
         }]
     );
 }
@@ -48,12 +52,15 @@ fn video_and_audio_fixture_is_parsed() {
 #[test]
 fn video_only_fixture_has_no_audio_streams() {
     let info = parse_ffprobe_json(VIDEO_ONLY).expect("fixture parses");
+    assert_eq!(info.file_size, Some(69_049));
+    assert_eq!(info.bit_rate, Some(276_196));
     assert_eq!(
         info.video,
         Some(VideoStream {
             codec: "h264".to_string(),
             width: 320,
             height: 240,
+            frame_rate: Some((25, 1)),
         })
     );
     assert!(info.audio.is_empty());
@@ -63,12 +70,15 @@ fn video_only_fixture_has_no_audio_streams() {
 fn audio_only_fixture_has_no_video() {
     let info = parse_ffprobe_json(AUDIO_ONLY).expect("fixture parses");
     assert_eq!(info.container, "wav");
+    assert_eq!(info.file_size, Some(352_878));
+    assert_eq!(info.bit_rate, Some(1_411_512));
     assert_eq!(info.video, None);
     assert_eq!(
         info.audio,
         vec![AudioStream {
             codec: "pcm_s16le".to_string(),
             channels: 2,
+            sample_rate: Some(44_100),
         }]
     );
 }
@@ -76,12 +86,15 @@ fn audio_only_fixture_has_no_video() {
 #[test]
 fn cover_art_is_not_a_video_stream() {
     let info = parse_ffprobe_json(COVER_ART).expect("fixture parses");
+    assert_eq!(info.file_size, Some(17_158));
+    assert_eq!(info.bit_rate, Some(68_632));
     assert_eq!(info.video, None);
     assert_eq!(
         info.audio,
         vec![AudioStream {
             codec: "mp3".to_string(),
             channels: 1,
+            sample_rate: Some(44_100),
         }]
     );
 }
@@ -209,6 +222,7 @@ fn two_video_streams_use_the_first_non_cover_one() {
             codec: "h264".to_string(),
             width: 640,
             height: 360,
+            frame_rate: None,
         })
     );
 }
@@ -227,6 +241,71 @@ fn audio_channels_missing_is_zero() {
         vec![AudioStream {
             codec: "aac".to_string(),
             channels: 0,
+            sample_rate: None,
         }]
     );
+}
+
+#[test]
+fn format_size_is_parsed_and_na_or_missing_is_none() {
+    let json = VIDEO_AUDIO.replace("\"size\": \"217327\"", "\"size\": \"1048576\"");
+    assert_ne!(json, VIDEO_AUDIO);
+    let info = parse_ffprobe_json(&json).expect("size parses");
+    assert_eq!(info.file_size, Some(1_048_576));
+
+    let na = VIDEO_AUDIO.replace("\"size\": \"217327\"", "\"size\": \"N/A\"");
+    assert_eq!(parse_ffprobe_json(&na).unwrap().file_size, None);
+
+    let missing = VIDEO_AUDIO.replace("\"size\": \"217327\",", "");
+    assert_eq!(parse_ffprobe_json(&missing).unwrap().file_size, None);
+}
+
+#[test]
+fn bit_rate_na_or_missing_is_none() {
+    let json = VIDEO_AUDIO.replace("\"bit_rate\": \"869308\"", "\"bit_rate\": \"N/A\"");
+    assert_ne!(json, VIDEO_AUDIO);
+    let info = parse_ffprobe_json(&json).expect("N/A bit_rate parses");
+    assert_eq!(info.bit_rate, None);
+
+    let missing = VIDEO_AUDIO.replace("\"bit_rate\": \"869308\",", "");
+    assert_eq!(parse_ffprobe_json(&missing).unwrap().bit_rate, None);
+}
+
+#[test]
+fn avg_frame_rate_fraction_is_parsed_and_zero_or_invalid_is_none() {
+    let json = VIDEO_AUDIO.replace(
+        "\"avg_frame_rate\": \"30/1\"",
+        "\"avg_frame_rate\": \"30000/1001\"",
+    );
+    assert_ne!(json, VIDEO_AUDIO);
+    let info = parse_ffprobe_json(&json).expect("fractional frame rate parses");
+    assert_eq!(info.video.unwrap().frame_rate, Some((30_000, 1_001)));
+
+    for invalid in ["0/0", "0/1", "30/0", "N/A", "30", "abc/def"] {
+        let json = VIDEO_AUDIO.replace(
+            "\"avg_frame_rate\": \"30/1\"",
+            &format!("\"avg_frame_rate\": \"{invalid}\""),
+        );
+        assert_eq!(
+            parse_ffprobe_json(&json).unwrap().video.unwrap().frame_rate,
+            None,
+            "avg_frame_rate {invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn audio_sample_rate_is_parsed_and_na_or_missing_is_none() {
+    let json = r#"{
+        "streams": [
+            {"codec_type": "audio", "codec_name": "aac", "channels": 2, "sample_rate": "48000"},
+            {"codec_type": "audio", "codec_name": "aac", "channels": 2, "sample_rate": "N/A"},
+            {"codec_type": "audio", "codec_name": "aac", "channels": 2}
+        ],
+        "format": {"format_name": "mp4", "duration": "1.000000"}
+    }"#;
+    let info = parse_ffprobe_json(json).expect("sample rates parse");
+    assert_eq!(info.audio[0].sample_rate, Some(48_000));
+    assert_eq!(info.audio[1].sample_rate, None);
+    assert_eq!(info.audio[2].sample_rate, None);
 }

@@ -31,6 +31,8 @@ impl VideoPlayer for FakePlayer {
         Ok(MediaInfo {
             duration: TimeMs(60_000),
             container: "fake".into(),
+            file_size: None,
+            bit_rate: None,
             video: None,
             audio: vec![],
         })
