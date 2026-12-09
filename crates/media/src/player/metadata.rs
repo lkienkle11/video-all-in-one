@@ -15,6 +15,8 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
     let mut info = MediaInfo {
         duration,
         container: mpv.get_property("file-format").map_err(backend)?,
+        file_size: None,
+        bit_rate: None,
         video: None,
         audio: Vec::new(),
     };
@@ -32,6 +34,7 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
                         .map_err(backend)?,
                     width: picture_size(mpv, &format!("{prefix}/demux-w"), "video-params/w")?,
                     height: picture_size(mpv, &format!("{prefix}/demux-h"), "video-params/h")?,
+                    frame_rate: None,
                 });
             }
             "audio" => info.audio.push(AudioStream {
@@ -39,6 +42,7 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
                     .get_property(&format!("{prefix}/codec"))
                     .map_err(backend)?,
                 channels: dimension(mpv, &format!("{prefix}/demux-channel-count"))?,
+                sample_rate: None,
             }),
             _ => (),
         }

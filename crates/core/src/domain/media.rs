@@ -11,6 +11,8 @@ pub struct VideoStream {
     pub width: u32,
     /// Frame height in pixels.
     pub height: u32,
+    /// Average frame rate as `(numerator, denominator)` when reported.
+    pub frame_rate: Option<(u32, u32)>,
 }
 
 /// One audio stream of a media file.
@@ -20,6 +22,8 @@ pub struct AudioStream {
     pub codec: String,
     /// The number of audio channels.
     pub channels: u32,
+    /// Sample rate in Hz when reported.
+    pub sample_rate: Option<u32>,
 }
 
 /// What the analysis found in a media file.
@@ -29,6 +33,10 @@ pub struct MediaInfo {
     pub duration: TimeMs,
     /// The container format name as FFprobe reports it.
     pub container: String,
+    /// Total file size in bytes when reported.
+    pub file_size: Option<u64>,
+    /// Overall bit rate in bits per second when reported.
+    pub bit_rate: Option<u64>,
     /// The first video stream, when there is one.
     pub video: Option<VideoStream>,
     /// Every audio stream, in file order.
