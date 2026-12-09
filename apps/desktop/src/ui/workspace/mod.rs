@@ -32,8 +32,8 @@ use vaio_core::{
 use vaio_media::analysis::{analyze_source, check_source, AnalyzeError};
 use vaio_platform::file_dialog::pick_video_files;
 
+pub mod details;
 mod export_panel;
-mod inspector;
 mod job_queue_panel;
 mod preview;
 mod segments;
@@ -344,7 +344,7 @@ impl Render for WorkspaceView {
                                         resizable_panel()
                                             .size(rem * 19.)
                                             .size_range(rem * 14. ..rem * 28.)
-                                            .child(inspector::render(self, cx)),
+                                            .child(details::render(self, window, cx)),
                                     ),
                             ),
                         )

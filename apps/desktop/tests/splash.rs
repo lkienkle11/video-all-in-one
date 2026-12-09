@@ -6,13 +6,17 @@ use gpui_kit::{
 use std::time::Duration;
 use std::{cell::RefCell, rc::Rc, sync::mpsc};
 use vaio_core::i18n::Language;
+#[cfg(debug_assertions)]
 use vaio_desktop::app::AppView;
 use vaio_desktop::splash::{
     begin_startup, debug_delay, enable_window_markers, open_splash, splash_options,
     SPLASH_FRAME_TIMEOUT, SPLASH_MIN_VISIBLE, SPLASH_SLOW_HINT,
 };
+#[cfg(debug_assertions)]
 use vaio_desktop::state::AppState;
-use vaio_platform::{channel::Channel, settings_store::SettingsStore};
+use vaio_platform::channel::Channel;
+#[cfg(debug_assertions)]
+use vaio_platform::settings_store::SettingsStore;
 
 #[test]
 fn the_splash_window_has_no_title_bar_and_cannot_be_resized() {

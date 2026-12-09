@@ -4,7 +4,7 @@ use super::Text;
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 179] = [
+    pub const ALL: [Text; 200] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -184,5 +184,26 @@ impl Text {
         Text::SplashSlow,
         Text::ActivityLog,
         Text::ActivityLogEmpty,
+        Text::DetailsOpen,
+        Text::DetailsTitle,
+        Text::DetailsFile,
+        Text::DetailsVideo,
+        Text::DetailsAudio,
+        Text::DetailsName,
+        Text::DetailsFolder,
+        Text::DetailsSize,
+        Text::DetailsCodec,
+        Text::DetailsFrameRate,
+        Text::DetailsBitRate,
+        Text::DetailsDuration,
+        Text::DetailsNoAudio,
+        Text::DetailsAudioCount,
+        Text::DetailsTrack,
+        Text::DetailsMono,
+        Text::DetailsStereo,
+        Text::DetailsChannels,
+        Text::DetailsFps,
+        Text::DetailsHertz,
+        Text::DetailsRawFormat,
     ];
 }

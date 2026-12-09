@@ -44,6 +44,7 @@ apps/desktop/src/ui | Presents the workspace, language selection, Settings and e
 apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
 apps/desktop/src/ui/toast | Draws the app-owned toasts with a countdown and close button above every dialog, runs their one timer, and shows the activity log.
 apps/desktop/src/ui/workspace | Composes resizable local-source, preview, inspector, timeline and job queue panels, with asynchronous analysis and playback.
+apps/desktop/src/ui/workspace/details | Shows a short summary of the selected video and provides full metadata in a copyable dialog.
 apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.

@@ -1270,3 +1270,221 @@ fn only_running_jobs_are_stopped_when_the_app_quits() {
     // because the process exit does not run the code that kills FFmpeg.
     assert_eq!(state.running_job_ids(), [JobId(1), JobId(5)]);
 }
+
+#[cfg(unix)]
+async fn open_details_fixture(
+    cx: &mut TestAppContext,
+    name: &str,
+    tracks: usize,
+    sample_rate: u32,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    PathBuf,
+    vaio_core::domain::media::MediaInfo,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    cx.executor().allow_parking();
+    let dir = directory(name);
+    let source = dir.join("clip.mp4");
+    let probe = dir.join("probe");
+    let audio = vec![
+        format!(
+            r#",{{"codec_type":"audio","codec_name":"aac","channels":2,"sample_rate":"{sample_rate}"}}"#
+        );
+        tracks
+    ]
+    .concat();
+    std::fs::write(&source, "fixture for the controlled probe").unwrap();
+    std::fs::write(
+        &probe,
+        format!(
+            r#"#!/bin/sh
+cat <<'JSON'
+{{"streams":[{{"codec_type":"video","codec_name":"h264","width":1280,"height":720,"avg_frame_rate":"0/1"}}{audio}],
+"format":{{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"1.0","bit_rate":"0"}}}}
+JSON
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: probe,
+        }),
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
+    let info = cx
+        .update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.add_source_path(source.clone(), window, cx)
+            })
+        })
+        .unwrap()
+        .await
+        .unwrap();
+    cx.run_until_parked();
+    (handle, source, info)
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_summary_lists_three_audio_tracks_once(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-three", 3, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let summary = window.find("inspector-streams");
+        let lines = summary.label().unwrap();
+        assert_eq!(
+            lines
+                .lines()
+                .filter(|line| *line == "3 audio tracks")
+                .count(),
+            1,
+            "{lines}"
+        );
+        assert!(!lines.contains("channels"), "{lines}");
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_summary_omits_single_audio_track(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-one", 1, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let summary = window.find("inspector-streams");
+        let lines = summary.label().unwrap();
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            ["00:00:01", "1280 × 720"]
+        );
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_dialog_shows_each_audio_track_and_a_human_container_name(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-rows", 3, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("modal-title").label(), Some("Video details"));
+        assert_eq!(
+            window.find("details-format").label(),
+            Some("File type: MP4")
+        );
+        for track in 1..=3 {
+            let row = window.find(format!("details-audio-{track}"));
+            let text = row.label().unwrap();
+            assert!(text.starts_with(&format!("{track}. ")), "{text}");
+            assert!(
+                text.contains("AAC") && text.contains("Stereo") && text.contains("48"),
+                "{text}"
+            );
+        }
+        assert!(window.try_find("details-audio-4").is_none());
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_dialog_hides_unknown_and_zero_fields(cx: &mut TestAppContext) {
+    use vaio_desktop::ui::workspace::details::{full_text, summary};
+
+    let (handle, source, mut info) = open_details_fixture(cx, "details-zero", 1, 0).await;
+    assert_eq!(info.audio[0].sample_rate, Some(0));
+    assert_eq!(info.bit_rate, Some(0));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.render_frame(cx);
+        for id in ["details-size", "details-frame-rate", "details-bit-rate"] {
+            assert!(window.try_find(id).is_none(), "{id}");
+        }
+        let row = window.find("details-audio-1");
+        assert_eq!(row.label(), Some("1. AAC · Stereo"));
+    })
+    .unwrap();
+
+    // The probe discards a zero frame rate. Check the presentation boundary too.
+    info.video.as_mut().unwrap().frame_rate = Some((0, 1));
+    assert_eq!(
+        summary(&info, Language::English),
+        ["00:00:01", "1280 × 720"]
+    );
+    let text = full_text(&source, &info, Language::English);
+    for label in ["Size:", "Frame rate:", "Bit rate:", "Sample rate:"] {
+        assert!(!text.contains(label), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_open_is_full_width(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-width", 1, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let summary = window.find("inspector-streams").bounds();
+        let trigger = window.find("details-open").bounds();
+        assert_eq!(trigger.left(), summary.left());
+        assert_eq!(trigger.right(), summary.right());
+        assert!(trigger.size.width > px(200.));
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_escape_closes_the_dialog_and_restores_focus(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-focus", 1, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.render_frame(cx);
+        assert!(window.find("modal-title").visible());
+        assert_ne!(window.find("details-open").focused(), Some(true));
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("modal-title").is_none());
+        assert_eq!(window.find("details-open").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_copy_writes_the_full_details(cx: &mut TestAppContext) {
+    use vaio_desktop::ui::workspace::details::full_text;
+
+    let (handle, source, info) = open_details_fixture(cx, "details-copy", 3, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.click("details-copy", cx);
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap();
+        assert!(text.contains("clip.mp4"), "{text}");
+        assert!(
+            text.contains(&source.parent().unwrap().display().to_string()),
+            "{text}"
+        );
+        assert!(text.contains("1280 × 720"), "{text}");
+        assert!(text.contains("mov,mp4,m4a,3gp,3g2,mj2"), "{text}");
+        assert_eq!(text.matches("AAC · Stereo").count(), 3);
+        assert_eq!(text, full_text(&source, &info, Language::English));
+    })
+    .unwrap();
+}
