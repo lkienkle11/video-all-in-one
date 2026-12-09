@@ -433,13 +433,18 @@ def load_plan(topic, strict=None):
                     errors.append(f"{tid}: a reviewer row has the writer's vendor of {worst['id']}; pick other vendors "
                                   "or mark independence 'low' and tell the user")
 
+    _anc_memo = {}
+
     def ancestors(tid, seen=()):
         if tid in seen:
             errors.append(f"dependency cycle through {tid}")
             return set()
+        if tid in _anc_memo:
+            return _anc_memo[tid]
         out = set()
         for d in by_id.get(tid, {}).get("depends_on", []):
             out |= {d} | ancestors(d, seen + (tid,))
+        _anc_memo[tid] = out
         return out
 
     anc = {i: ancestors(i) for i in by_id}
