@@ -181,5 +181,6 @@ pub fn text(text: Text) -> &'static str {
         Text::SegmentAddAtEnd => "Hãy lùi khỏi cuối video để thêm đoạn.",
         Text::SegmentAddOverlaps => "Vị trí này đã nằm trong một đoạn khác.",
         Text::SegmentAddNoRoom => "Không đủ khoảng trống tại đây (cần ít nhất 1 giây).",
+        Text::ProcessAllInvalidField => "Chưa có gì được bắt đầu. {0}: hãy sửa ô “{1}”.",
     }
 }

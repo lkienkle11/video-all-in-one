@@ -209,6 +209,7 @@ pub enum Text {
     SegmentAddAtEnd,
     SegmentAddOverlaps,
     SegmentAddNoRoom,
+    ProcessAllInvalidField,
 }
 
 /// Returns the plain-language reason to show for a failed export.

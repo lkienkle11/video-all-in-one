@@ -187,5 +187,6 @@ pub fn text(text: Text) -> &'static str {
         Text::SegmentAddAtEnd => "Move back from the end of the video to add a segment.",
         Text::SegmentAddOverlaps => "A segment already covers this position.",
         Text::SegmentAddNoRoom => "Not enough free space here (at least 1 second is needed).",
+        Text::ProcessAllInvalidField => "Nothing was started. {0}: fix the “{1}” time.",
     }
 }

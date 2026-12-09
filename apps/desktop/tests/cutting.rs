@@ -12,6 +12,7 @@ use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
         job::{Job, JobKind, JobState},
+        time::TimeMs,
     },
     i18n::{tr, tr_fmt, Language, Text},
     ports::{
@@ -432,12 +433,21 @@ async fn switching_to_milliseconds_revalidates_a_pending_fraction(cx: &mut TestA
         Some(tr(Language::English, Text::SegmentErrorFraction))
     );
     assert_eq!(field_value(cx, &harness, "segment-1-start"), "1.5");
-    assert!(button_disabled(cx, &harness, "process-all-button"));
+    // The field in error keeps Process All clickable, so that it can show the field.
+    assert!(!button_disabled(cx, &harness, "process-all-button"));
+    let first_error = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let draft = harness.state.read(cx).draft(&source).unwrap();
+            draft.times.first_error(TimeMs(8_000))
+        })
+    };
+    assert!(first_error(cx).is_some());
     add_source(cx, &harness, "other.mp4").await;
     switch_time_unit(cx, &harness, "settings-unit-ms");
-    assert!(
-        !button_disabled(cx, &harness, "process-all-button"),
-        "the accepted fraction must make the unselected draft ready for Process All"
+    assert_eq!(
+        first_error(cx),
+        None,
+        "the accepted fraction must leave the unselected draft without an error"
     );
     select_source_now(cx, &harness, &source);
     cx.run_until_parked();

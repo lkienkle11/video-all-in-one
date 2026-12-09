@@ -227,12 +227,13 @@ impl AppState {
             })
             .collect()
     }
-    /// Whether Process All has at least one source to queue.
+    /// Whether Process All has anything to act on: a source with a segment to queue, or with a
+    /// field in error to show. Errors only exist on segments.
     pub fn batch_ready(&self) -> bool {
         self.sources.iter().any(|source| {
             self.drafts
                 .get(&source.path)
-                .is_some_and(|draft| draft.times.export_segments(source.info.duration).is_some())
+                .is_some_and(|draft| !draft.times.list().segments().is_empty())
         })
     }
     pub fn scheduler(&self) -> Option<&Arc<JobScheduler>> {

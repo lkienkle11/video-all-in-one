@@ -1,14 +1,15 @@
 //! Segment rows driven by the core `SourceTimes` draft model.
+mod reveal;
 mod row;
 
+pub(super) use super::export_panel::text_node;
 use super::preview::PreviewView;
-use crate::{drafts::SourceDraft, state::AppState, ui::settings::SettingsView};
+use crate::{state::AppState, ui::settings::SettingsView};
 use gpui_kit::{
     component::{button::Button, input::InputState, ActiveTheme, Disableable, Sizable, StyledExt},
     div,
     prelude::*,
-    px, App, Context, Entity, Focusable, IntoElement, Render, SharedString, Subscription,
-    TestSupportExt, Window,
+    px, App, Context, Entity, Focusable, IntoElement, Render, Subscription, TestSupportExt, Window,
 };
 use row::RowInputs;
 use std::{collections::HashMap, path::PathBuf};
@@ -18,6 +19,7 @@ use vaio_core::{
         time::{TimeMs, TimeUnit},
     },
     draft::list::{AddError, Edge, EditError, SegmentId},
+    draft::times::SourceTimes,
     i18n::{tr, Text},
 };
 
@@ -30,7 +32,8 @@ pub(super) struct SegmentEditor {
     unit: TimeUnit,
     editing: Option<(SegmentId, Edge, TimeMs)>,
     add_hint: Option<AddError>,
-    preview_message: Option<(SegmentId, Edge, EditError, SourceDraft)>,
+    preview_message: Option<(SegmentId, Edge, EditError, SourceTimes)>,
+    scroll: reveal::RevealScroll,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -72,6 +75,7 @@ impl SegmentEditor {
             editing: None,
             add_hint: None,
             preview_message: None,
+            scroll: Default::default(),
             _subscriptions: subscriptions,
         };
         editor.sync_rows(window, cx);
@@ -95,8 +99,8 @@ impl SegmentEditor {
         let unit = self.settings.read(cx).time_unit();
         let state = self.state.read(cx);
         let draft = selected.as_deref().and_then(|path| state.draft(path));
-        let message_draft = self.preview_message.as_ref().map(|(_, _, _, draft)| draft);
-        if selected != self.source || message_draft != draft {
+        let message_times = self.preview_message.as_ref().map(|(.., times)| times);
+        if selected != self.source || message_times != draft.map(|draft| &draft.times) {
             self.preview_message = None;
         }
         if selected != self.source {
@@ -295,7 +299,7 @@ impl SegmentEditor {
                 }
                 None
             }
-            Err(error) => draft.map(|draft| (id, edge, error, draft.clone())),
+            Err(error) => draft.map(|draft| (id, edge, error, draft.times.clone())),
         };
         self.sync_rows(window, cx);
         cx.notify();
@@ -304,19 +308,6 @@ impl SegmentEditor {
 
 fn selected_path(state: &Entity<AppState>, cx: &App) -> Option<PathBuf> {
     state.read(cx).selected().map(|s| s.path().to_owned())
-}
-
-/// A text element with a runtime id that tests and assistive tools can find.
-pub(super) fn text_node(
-    id: impl Into<SharedString>,
-    text: impl Into<SharedString>,
-) -> impl IntoElement + gpui_kit::Styled {
-    let text = text.into();
-    div()
-        .id(id.into())
-        .test_support()
-        .aria_label(text.clone())
-        .child(text)
 }
 
 impl Render for SegmentEditor {
@@ -330,7 +321,8 @@ impl Render for SegmentEditor {
             .preview_message
             .as_ref()
             .map(|&(id, edge, error, _)| (id, edge, error));
-        let (duration, rows_data) = row::collect_rows(&self.rows, self.state.read(cx), message);
+        let (duration, rows_data) =
+            row::collect_rows(&self.rows, self.state.read(cx), message, &self.scroll);
         let duration_present = duration.is_some();
         let clip_duration = duration.unwrap_or_default();
         let rows: Vec<_> = rows_data
@@ -339,7 +331,7 @@ impl Render for SegmentEditor {
             .collect();
         let empty = rows.is_empty();
 
-        let rows_view = div()
+        div()
             .id("segment-editor")
             .test_support()
             .v_flex()
@@ -384,7 +376,6 @@ impl Render for SegmentEditor {
                         .text_sm()
                         .text_color(cx.theme().muted_foreground),
                 )
-            });
-        rows_view
+            })
     }
 }

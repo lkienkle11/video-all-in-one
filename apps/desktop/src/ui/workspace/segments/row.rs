@@ -1,5 +1,5 @@
 //! Renders one segment row using `SourceTimes` errors and unit-formatted fields.
-use super::{text_node, SegmentEditor};
+use super::{reveal::RevealScroll, text_node, SegmentEditor};
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
@@ -89,6 +89,8 @@ pub(super) struct RowView {
     pub(super) preview_message: Option<(Edge, EditError)>,
     pub(super) start: Entity<InputState>,
     pub(super) end: Entity<InputState>,
+    /// Set while one of this row's fields still has to be scrolled into view.
+    pub(super) reveal: Option<(Edge, RevealScroll)>,
 }
 
 pub(super) fn desired_texts(
@@ -117,6 +119,7 @@ pub(super) fn collect_rows(
     rows: &HashMap<SegmentId, RowInputs>,
     state: &crate::state::AppState,
     preview_message: Option<(SegmentId, Edge, EditError)>,
+    scroll: &RevealScroll,
 ) -> (Option<TimeMs>, Vec<RowView>) {
     let Some(source) = state.selected() else {
         return (None, Vec::new());
@@ -145,6 +148,7 @@ pub(super) fn collect_rows(
                     .map(|(_, edge, error)| (edge, error)),
                 start: inputs.start.clone(),
                 end: inputs.end.clone(),
+                reveal: scroll.pending_edge(id).map(|edge| (edge, scroll.clone())),
             })
         })
         .collect();
@@ -208,6 +212,15 @@ pub(super) fn render(
             .flex_1()
             .min_w_0()
             .when(!compact, |this| this.gap_1())
+            .when_some(
+                row.reveal.as_ref().filter(|(target, _)| *target == edge),
+                |this, (_, scroll)| {
+                    let scroll = scroll.clone();
+                    this.on_children_prepainted(move |parts, window, cx| {
+                        scroll.bring_into_view(&parts, window, cx);
+                    })
+                },
+            )
             .child(
                 text_node(format!("segment-{num}-{key}-label"), tr(language, text))
                     .when(compact, |this| this.text_xs())

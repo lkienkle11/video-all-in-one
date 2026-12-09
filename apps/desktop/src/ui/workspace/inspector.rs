@@ -53,6 +53,7 @@ pub(super) fn render(view: &WorkspaceView, cx: &Context<WorkspaceView>) -> impl 
                 .min_h_0()
                 .min_w_0()
                 .overflow_y_scroll()
+                .track_scroll(view.editor.read(cx).scroll_handle())
                 .px_3()
                 .py_2()
                 .v_flex()
