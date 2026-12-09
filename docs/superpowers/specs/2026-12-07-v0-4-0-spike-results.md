@@ -5,8 +5,8 @@
 | System | Hidden window works (Y/N) | First-frame API | Frames with two windows | Empty frames on fallback |
 | --- | --- | --- | --- | --- |
 | macOS 27.2 | No, fallback needed | `Window::on_next_frame` | Unmeasured | Unmeasured |
-| Windows | pending CI (needs the owner's permission to push) | `Window::on_next_frame` | pending CI | pending CI |
-| Linux (X11) | pending CI (needs the owner's permission to push) | `Window::on_next_frame` | pending CI | pending CI |
+| Windows | No, the callback never fires: fallback needed | `Window::on_next_frame` | Unmeasured | Unmeasured |
+| Linux (X11) | Yes | `Window::on_next_frame` | Unmeasured | Unmeasured |
 
 The locked window implementation is GPUI Pre 0.3.14. `App::open_window`
 draws synchronously. In the native frame-request handler, GPUI invokes
@@ -32,9 +32,15 @@ refused Screen Recording permission remains open.
 | System | Resize and move events | Maximized opening and restore | Position restore | `bounds()` while minimized |
 | --- | --- | --- | --- | --- |
 | macOS 27.2 | Resize event fired. Manual move untested. | `is_maximized()` was `true`. `zoom_window()` restored to (240, 160). | Requested and got (240, 160). | Unchanged at (240, 160), 1000 × 736 after `minimize_window()`. Actual minimization unconfirmed. |
-| Windows | pending CI (needs the owner's permission to push) | pending CI | pending CI | pending CI |
-| Linux (X11) | pending CI (needs the owner's permission to push) | pending CI | pending CI | pending CI |
-| Linux (Wayland) | pending CI (needs the owner's permission to push) | pending CI | pending CI | pending CI |
+| Windows | Not tested | Opening maximized works; `window_bounds()` is `Maximized(restore rect)`. `zoom_window()` did not restore it. | Not tested | While minimized `bounds()` is (-32000, -32000): never save it. `window_bounds()` returns the requested rectangle; `bounds()` is 12 px lower, so save `window_bounds()`. |
+| Linux (X11, openbox) | Not tested | `WindowBounds::Maximized` was ignored. | Not honoured: asked (240, 160), got (300, 137). | Minimized state is real (Iconic); `bounds()` stays unchanged. |
+| Linux (Wayland) | Unmeasured: headless weston has no `wl_seat` and GPUI panics | Unmeasured | Unmeasured | Unmeasured |
+
+CI run 48084439203 (2026-12-08) measured the Windows and Linux X11 cells.
+On macOS `bounds()` and `window_bounds()` include the 32 px title bar while the
+requested size does not, so reopening with the saved value grows the window by
+32 px each time; `window_bounds()` says `Windowed` while maximized, so use
+`is_maximized()`. Position restore works on macOS.
 
 GPUI wires both native resize and move callbacks to
 `Context::observe_window_bounds`. The example requests explicit coordinates

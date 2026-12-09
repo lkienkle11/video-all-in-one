@@ -138,9 +138,9 @@ jobs:
           "LIBMPV_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      - name: Build the app, the window spike and xtask
+      - name: Build the app and xtask
         run: |
-          cargo build --locked -p vaio-desktop --bin vaio-desktop --example spike_windows
+          cargo build --locked -p vaio-desktop --bin vaio-desktop
           cargo build --locked -p xtask
 
       - name: Start Xvfb and a window manager
@@ -227,59 +227,6 @@ jobs:
             fi
           done
           exit "$failed"
-
-      - name: Measure resize, position, maximize and minimize
-        if: always() && !cancelled()
-        run: |
-          set -eu
-          mkdir -p window-evidence
-          if [ "$RUNNER_OS" = Windows ]; then
-            target/debug/examples/spike_windows.exe --bounds >window-evidence/bounds.log 2>&1
-          else
-            target/debug/examples/spike_windows --bounds >window-evidence/bounds.log 2>&1 &
-            spike=$!
-            for attempt in {1..40}; do
-              if grep -q 'move probe ready' window-evidence/bounds.log; then
-                wmctrl -r 'Video All-in-One' -e '0,120,140,-1,-1'
-                break
-              fi
-              sleep 0.1
-            done
-            for attempt in {1..150}; do
-              if grep -q 'minimize requested' window-evidence/bounds.log; then
-                sleep 0.3
-                xprop -name 'Video All-in-One' _NET_WM_STATE WM_STATE \
-                  >window-evidence/x11-minimized.log 2>&1 || true
-                break
-              fi
-              sleep 0.1
-            done
-            wait "$spike"
-          fi
-          cat window-evidence/bounds.log
-
-      - name: Try the position and bounds probe under headless Wayland
-        if: runner.os == 'Linux' && always() && !cancelled()
-        run: |
-          set -eu
-          mkdir -p window-evidence
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/window-checks-wayland"
-          export WAYLAND_DISPLAY=wayland-spike
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          weston --backend=headless-backend.so --use-pixman --width=1600 --height=900 \
-            --socket="$WAYLAND_DISPLAY" --idle-time=0 >window-evidence/weston.log 2>&1 &
-          for attempt in {1..50}; do
-            if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then
-              if ! env -u DISPLAY timeout 15s target/debug/examples/spike_windows --bounds \
-                >window-evidence/bounds-wayland.log 2>&1; then
-                echo 'Wayland bounds probe could not complete' >> window-evidence/bounds-wayland.log
-              fi
-              cat window-evidence/bounds-wayland.log
-              exit 0
-            fi
-            sleep 0.1
-          done
-          echo 'Headless Weston did not create a Wayland socket' | tee window-evidence/bounds-wayland.log
 
       # openbox does not honour a requested position, so only the size is checked on X11.
       - name: Check that a restart restores the window size (Ubuntu)
