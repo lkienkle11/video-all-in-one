@@ -4,7 +4,7 @@
 //! FFmpeg and FFprobe live in its `bin` subfolder with `$ORIGIN/..` as their run path.
 
 use super::elf;
-use super::license::{bundled_tools, check_bundle_license};
+use super::license::{bundled_tools, check_bundle_license, copy_app_licenses};
 use super::{channel_icon, run_tool, stage_name, Release};
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -112,6 +112,11 @@ pub(super) fn build(
     for dir in [&bin_dir, &apps_dir, &control_dir, &lib_dir] {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
+    let licenses = tree.join(licenses_dir(channel));
+    copy_licenses(&bundle.libmpv_dir.join("LICENSES"), &licenses)?;
+    for name in copy_app_licenses(root, &licenses)? {
+        set_mode(&licenses.join(name), 0o644)?;
+    }
     let tool_dir = lib_dir.join("bin");
     fs::create_dir_all(&tool_dir)?;
     let mut installed_tools = Vec::new();
@@ -170,8 +175,6 @@ pub(super) fn build(
     }
     let depends = elf::system_depends(&needed, &bundled)?;
     println!("Depends: {}", depends.join(", "));
-    let licenses = tree.join(licenses_dir(channel));
-    copy_licenses(&bundle.libmpv_dir.join("LICENSES"), &licenses)?;
     let desktop = apps_dir.join(format!("{binary_name}.desktop"));
     fs::write(&desktop, desktop_entry(channel))?;
     set_mode(&desktop, 0o644)?;
@@ -314,10 +317,32 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{control_file, desktop_entry, icon_path, lib_dir, licenses_dir, run_path};
+    use super::super::{
+        tests::{assert_phosphor_notices, ToolFixture},
+        Release,
+    };
+    use super::{control_file, lib_dir, licenses_dir, run_path};
     use vaio_platform::channel::Channel;
 
     const PRODUCTION: Channel = Channel::Production;
+
+    #[test]
+    fn deb_stages_the_phosphor_notices_in_the_binary_doc_folder() {
+        let dir = ToolFixture::new();
+        let bundle = super::Bundle {
+            libmpv_dir: &dir.0,
+            allow_gpl: false,
+        };
+        let _ = super::build(
+            &dir.0,
+            &dir.0.join("app"),
+            &dir.0.join("out"),
+            &Release::production("1.2.3", "linux-x86_64"),
+            &bundle,
+        );
+        let tree = dir.0.join("out/stage-deb/video-all-in-one_1.2.3_amd64");
+        assert_phosphor_notices(&tree.join("usr/share/doc/video-all-in-one/third-party"));
+    }
 
     fn field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         text.lines()
@@ -363,30 +388,6 @@ mod tests {
         assert_eq!(
             licenses_dir(PRODUCTION),
             "usr/share/doc/video-all-in-one/third-party"
-        );
-    }
-
-    #[test]
-    fn desktop_entry_starts_the_executable_from_usr_bin() {
-        let entry = desktop_entry(PRODUCTION);
-        assert!(entry.starts_with("[Desktop Entry]\n"));
-        for line in [
-            "Type=Application",
-            "Name=Video All-in-One",
-            "Exec=/usr/bin/video-all-in-one",
-            "Terminal=false",
-            "Icon=video-all-in-one",
-            "Categories=AudioVideo;Video;",
-        ] {
-            assert!(entry.lines().any(|l| l == line), "missing {line}\n{entry}");
-        }
-    }
-
-    #[test]
-    fn icon_is_installed_where_the_desktop_entry_finds_it_by_name() {
-        assert_eq!(
-            icon_path(PRODUCTION),
-            "usr/share/icons/hicolor/512x512/apps/video-all-in-one.png"
         );
     }
 }

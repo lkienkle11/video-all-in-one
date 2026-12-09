@@ -1,8 +1,11 @@
+pub mod icons;
 pub mod language_modal;
 pub mod missing_tools;
 pub mod modal;
 pub(crate) mod quit_dialog;
 pub mod settings;
+mod settings_preferences;
+pub mod theme;
 pub mod toast;
 pub mod uninstall;
 pub mod update_dialog;

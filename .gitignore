@@ -2,3 +2,4 @@
 .context/
 .superpowers/
 target/
+__pycache__/

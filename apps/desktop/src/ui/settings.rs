@@ -1,17 +1,19 @@
 //! Language and update settings.
 
-use crate::{
-    diagnostics::{diagnostics_text, last_audio},
-    ui::toast::{notify, ToastLevel},
+use crate::ui::settings_preferences::{
+    apply_error_scroll, diagnostics_button, focus_row, preference_rows, FailedSetting,
 };
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::{button::Button, radio::Radio, ActiveTheme, StyledExt};
+use gpui_kit::component::{button::Button, scroll::ScrollableElement as _, ActiveTheme};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, App, ClipboardItem, Context, IntoElement, Render, SharedString, Window};
+use gpui_kit::{
+    div, px, App, Context, FocusHandle, IntoElement, Render, ScrollHandle, SharedString, Window,
+};
 use std::rc::Rc;
 use vaio_core::{
+    domain::time::TimeUnit,
     i18n::{tr, tr_fmt, Language, Text},
-    settings::Settings,
+    settings::{Settings, ThemePreference},
     update::UpdateState,
 };
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
@@ -34,10 +36,13 @@ pub struct SettingsView {
     channel: Channel,
     state: UpdateState,
     callback: UpdateCallback,
-    save_failed: bool,
+    save_failed: Option<FailedSetting>,
+    reveal_error: bool,
     updates_unavailable: bool,
     update_waiting: bool,
     uninstall: Option<UninstallHandler>,
+    scroll: ScrollHandle,
+    last_focused: Option<FocusHandle>,
 }
 impl SettingsView {
     /// Creates a view of caller-supplied update state. No update I/O is started.
@@ -55,10 +60,13 @@ impl SettingsView {
             channel,
             state,
             callback: Rc::new(callback),
-            save_failed: false,
+            save_failed: None,
+            reveal_error: false,
             updates_unavailable: false,
             update_waiting: false,
             uninstall: None,
+            scroll: ScrollHandle::new(),
+            last_focused: None,
         }
     }
     /// Shows the Uninstall button; without a handler the section is hidden.
@@ -90,8 +98,35 @@ impl SettingsView {
     pub(crate) fn tool_dir(&self) -> Option<&std::path::Path> {
         self.settings.tool_dir.as_deref()
     }
+    /// The smallest unit times are shown and typed in.
+    pub fn time_unit(&self) -> TimeUnit {
+        self.settings.time_unit
+    }
+    /// The UI appearance theme preference.
+    pub fn theme(&self) -> ThemePreference {
+        self.settings.theme
+    }
     pub(crate) fn save_failed(&self) -> bool {
-        self.save_failed
+        self.save_failed.is_some()
+    }
+
+    fn save_settings(
+        &mut self,
+        setting: FailedSetting,
+        settings: Settings,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let failed = self.store.save(&settings).is_err();
+        if failed {
+            self.save_failed = Some(setting);
+            self.reveal_error = true;
+        } else {
+            self.save_failed = None;
+            self.reveal_error = false;
+            self.settings = settings;
+        }
+        cx.notify();
+        !failed
     }
 
     pub(crate) fn choose_language(
@@ -100,30 +135,59 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let settings = Settings {
-            language: Some(language),
-            ..self.settings.clone()
-        };
-        self.save_failed = self.store.save(&settings).is_err();
-        if !self.save_failed {
-            self.settings = settings;
+        let saved = self.save_settings(
+            FailedSetting::Language,
+            Settings {
+                language: Some(language),
+                ..self.settings.clone()
+            },
+            cx,
+        );
+        if saved {
             window.set_window_title(tr(language, Text::AppTitle));
         }
-        cx.notify();
-        !self.save_failed
+        saved
+    }
+
+    /// Saves the time unit preference; keeps the previous unit when saving fails.
+    pub fn choose_time_unit(&mut self, unit: TimeUnit, cx: &mut Context<Self>) -> bool {
+        self.save_settings(
+            FailedSetting::TimeUnit,
+            Settings {
+                time_unit: unit,
+                ..self.settings.clone()
+            },
+            cx,
+        )
+    }
+
+    /// Saves the theme preference; keeps the previous preference when saving fails.
+    pub fn choose_theme(
+        &mut self,
+        theme: ThemePreference,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.save_settings(
+            FailedSetting::Theme,
+            Settings {
+                theme,
+                ..self.settings.clone()
+            },
+            cx,
+        )
     }
 
     /// Remembers the tool folder; the settings in memory change only when the file was written.
     pub(crate) fn set_tool_dir(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
-        let settings = Settings {
-            tool_dir: Some(dir),
-            ..self.settings.clone()
-        };
-        self.save_failed = self.store.save(&settings).is_err();
-        if !self.save_failed {
-            self.settings = settings;
-        }
-        cx.notify();
+        self.save_settings(
+            FailedSetting::Other,
+            Settings {
+                tool_dir: Some(dir),
+                ..self.settings.clone()
+            },
+            cx,
+        );
     }
 
     fn update_section(&self, language: Language) -> impl IntoElement {
@@ -212,89 +276,89 @@ impl SettingsView {
     }
 }
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.language();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .p_6()
-            .gap_6()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(
-                label("settings-title", tr(language, Text::SettingsTitle))
-                    .text_xl()
-                    .font_semibold(),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(label(
-                        "language-label",
-                        tr(language, Text::SettingsLanguage),
-                    ))
-                    .child(
-                        Radio::new("settings-en")
-                            .label(tr(language, Text::LanguageEnglish))
-                            .checked(language == Language::English)
-                            .on_change(cx.listener(|this, _, window, cx| {
-                                this.choose_language(Language::English, window, cx);
-                            })),
-                    )
-                    .child(
-                        Radio::new("settings-vi")
-                            .label(tr(language, Text::LanguageVietnamese))
-                            .checked(language == Language::Vietnamese)
-                            .on_change(cx.listener(|this, _, window, cx| {
-                                this.choose_language(Language::Vietnamese, window, cx);
-                            })),
-                    ),
-            )
-            .when(self.save_failed, |this| {
-                this.child(
-                    label("settings-error", tr(language, Text::SettingsSaveFailed))
-                        .text_color(cx.theme().danger),
-                )
-            })
-            .child(label(
+        let rem = window.rem_size();
+        // Keep SettingsView's scroll viewport within the enclosing Dialog body so this view owns scrolling and can reveal focused controls.
+        let max_h = (window.viewport_size().height
+            - cx.theme().spacing_tokens().lg * 2.
+            - px(52.)
+            - rem * 4.)
+            .max(rem * 8.);
+        let mut rows = preference_rows(
+            language,
+            self.time_unit(),
+            self.theme(),
+            self.save_failed,
+            window,
+            cx,
+        );
+        rows.push((
+            None,
+            label(
                 "version",
                 tr_fmt(
                     language,
                     Text::SettingsVersion,
                     &[env!("CARGO_PKG_VERSION")],
                 ),
-            ))
-            .when(self.channel.updates_enabled(), |this| {
-                this.child(self.update_section(language))
-            })
-            .when_some(self.uninstall.clone(), |this, uninstall| {
-                this.child(
-                    Button::new("settings-uninstall")
-                        .label(tr(language, Text::UninstallButton))
-                        .on_click(move |_, window, cx| uninstall(language, window, cx)),
-                )
-            })
-            .child(
-                Button::new("settings-copy-diagnostics")
-                    .label(tr(language, Text::SettingsCopyDiagnostics))
-                    .on_click(move |_, window, cx| {
-                        let text = diagnostics_text(
-                            env!("CARGO_PKG_VERSION"),
-                            std::env::consts::OS,
-                            last_audio().as_ref(),
-                        );
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        notify(
-                            window,
-                            cx,
-                            ToastLevel::Success,
-                            tr(language, Text::SettingsDiagnosticsCopied),
-                        );
-                    }),
             )
+            .into_any_element(),
+        ));
+        if self.channel.updates_enabled() {
+            rows.push(focus_row(
+                "settings-updates-row",
+                self.update_section(language),
+                window,
+                cx,
+            ));
+        }
+        if let Some(uninstall) = self.uninstall.clone() {
+            rows.push(focus_row(
+                "settings-uninstall-row",
+                Button::new("settings-uninstall")
+                    .label(tr(language, Text::UninstallButton))
+                    .on_click(move |_, window, cx| uninstall(language, window, cx)),
+                window,
+                cx,
+            ));
+        }
+        rows.push(focus_row(
+            "settings-diagnostics-row",
+            diagnostics_button(language),
+            window,
+            cx,
+        ));
+        apply_error_scroll(
+            &rows,
+            &self.scroll,
+            &mut self.last_focused,
+            &mut self.reveal_error,
+            self.save_failed,
+            window,
+            cx,
+        );
+        div()
+            .relative()
+            .w_full()
+            .max_h(max_h)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                div()
+                    .id("settings-scroll")
+                    .test_support()
+                    .w_full()
+                    .max_h(max_h)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .p_4()
+                    .gap_3()
+                    .children(rows.into_iter().map(|(_, row)| row)),
+            )
+            .vertical_scrollbar(&self.scroll)
     }
 }
 

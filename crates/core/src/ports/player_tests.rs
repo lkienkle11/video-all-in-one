@@ -9,6 +9,7 @@ struct FakePlayer {
     duration: Option<TimeMs>,
     position: TimeMs,
     playing: bool,
+    muted: bool,
 }
 
 impl FakePlayer {
@@ -17,6 +18,7 @@ impl FakePlayer {
             duration: None,
             position: TimeMs(0),
             playing: false,
+            muted: false,
         }
     }
 }
@@ -31,6 +33,8 @@ impl VideoPlayer for FakePlayer {
         Ok(MediaInfo {
             duration: TimeMs(60_000),
             container: "fake".into(),
+            file_size: None,
+            bit_rate: None,
             video: None,
             audio: vec![],
         })
@@ -40,6 +44,9 @@ impl VideoPlayer for FakePlayer {
     }
     fn pause(&mut self) {
         self.playing = false;
+    }
+    fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
     }
     fn seek(&mut self, to: TimeMs) -> Result<(), PlayerError> {
         let duration = self.duration.ok_or(PlayerError::NotLoaded)?;
@@ -113,4 +120,13 @@ fn frame_checks_its_buffer_length() {
     assert!(Frame::new(2, 2, Arc::from(vec![0u8; 15]), TimeMs(0)).is_none());
     assert!(Frame::new(2, 2, Arc::from(vec![0u8; 17]), TimeMs(0)).is_none());
     assert!(Frame::new(u32::MAX, u32::MAX, Arc::from(vec![0u8; 4]), TimeMs(0)).is_none());
+}
+
+#[test]
+fn muting_is_a_player_command_that_can_be_undone() {
+    let mut player = FakePlayer::new();
+    player.set_muted(true);
+    assert!(player.muted);
+    player.set_muted(false);
+    assert!(!player.muted);
 }

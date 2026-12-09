@@ -17,6 +17,12 @@ use vaio_core::{
 };
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
+const MIN_TOLERANCE_MS: u64 = 40;
+const MAX_TOLERANCE_MS: u64 = 250;
+const MIN_FPS: f64 = 0.1;
+const MAX_FPS: f64 = 1000.;
+/// A frame shown after a seek that stays settled this long is the frame the clip can show there.
+const STABLE_AFTER_SEEK: Duration = Duration::from_millis(200);
 
 /// Plays local video into a fixed RGBA surface; resizing is a later step.
 ///
@@ -75,8 +81,25 @@ impl MpvPlayer {
         })
     }
 
-    fn wait_for_frame(&self, started: Instant, target: Option<TimeMs>) -> Result<(), PlayerError> {
+    /// Whether mpv currently mutes the sound; `false` when mpv cannot tell.
+    pub fn is_muted(&self) -> bool {
+        self.mpv.get_property::<bool>("mute").unwrap_or(false)
+    }
+
+    /// One frame of the loaded clip, never below the 40 ms a 25 fps clip needs.
+    fn frame_ms(&self, duration: TimeMs) -> u64 {
+        frame_tolerance_ms(self.mpv.get_property::<f64>("container-fps").ok(), duration)
+    }
+
+    fn wait_for_frame(
+        &self,
+        started: Instant,
+        target: Option<TimeMs>,
+        tolerance: u64,
+        end_seek: bool,
+    ) -> Result<(), PlayerError> {
         let deadline = started + SETTLE_TIMEOUT;
+        let mut settle = Settle::new(end_seek);
         loop {
             // A paused seek may render before seeking clears, with no further
             // notification. Retain that frame while polling the flag and time.
@@ -87,12 +110,15 @@ impl MpvPlayer {
                     .ok()
                     .and_then(TimeMs::from_secs_f64);
                 let settled = !self.mpv.get_property::<bool>("seeking").map_err(backend)?;
-                if frame.at >= started
-                    && settled
+                let fresh = frame.at >= started && settled;
+                if fresh
                     && position.is_some_and(|position| {
-                        target.is_none_or(|target| position.0.abs_diff(target.0) <= 40)
+                        target.is_none_or(|target| position.0.abs_diff(target.0) <= tolerance)
                     })
                 {
+                    return Ok(());
+                }
+                if target.is_some() && settle.observe(Instant::now(), frame.at, position, fresh) {
                     return Ok(());
                 }
             }
@@ -120,7 +146,7 @@ impl VideoPlayer for MpvPlayer {
         self.mpv
             .command("loadfile", &[path, "replace"])
             .map_err(|error| PlayerError::Unsupported(error.to_string()))?;
-        self.wait_for_frame(started, None)
+        self.wait_for_frame(started, None, MIN_TOLERANCE_MS, false)
             .map_err(|error| PlayerError::Unsupported(format!("{path}: {error:?}")))?;
         let info = metadata::read(&self.mpv)?;
         self.info = Some(info.clone());
@@ -141,6 +167,12 @@ impl VideoPlayer for MpvPlayer {
         }
     }
 
+    fn set_muted(&mut self, muted: bool) {
+        if let Err(error) = self.mpv.set_property("mute", muted) {
+            self.renderer.record_error(backend(error));
+        }
+    }
+
     fn seek(&mut self, to: TimeMs) -> Result<(), PlayerError> {
         let duration = self.info.as_ref().ok_or(PlayerError::NotLoaded)?.duration;
         if to > duration {
@@ -149,6 +181,11 @@ impl VideoPlayer for MpvPlayer {
                 duration,
             });
         }
+        // One frame is the finest the clip can show: accept a position within it, and land a
+        // seek to the very end on the last frame, which starts a frame before the duration.
+        let frame = self.frame_ms(duration);
+        let end_seek = is_end_seek(to, duration, frame);
+        let to = TimeMs(to.0.min(duration.0.saturating_sub((frame / 2).min(duration.0 / 4))));
         // Freeze the target until its pixels and playback time agree, then
         // restore the caller's playback state even when the seek fails.
         let paused = self.mpv.get_property::<bool>("pause").map_err(backend)?;
@@ -161,7 +198,7 @@ impl VideoPlayer for MpvPlayer {
                 &[&format!("{:.6}", to.as_secs_f64()), "absolute+exact"],
             )
             .map_err(backend)
-            .and_then(|()| self.wait_for_frame(started, Some(to)));
+            .and_then(|()| self.wait_for_frame(started, Some(to), frame, end_seek));
         let restored = self.mpv.set_property("pause", paused).map_err(backend);
         result.and(restored)
     }
@@ -197,6 +234,69 @@ impl VideoPlayer for MpvPlayer {
     }
 }
 
+/// One frame of the clip in milliseconds: never below the 40 ms a 25 fps clip needs, and never
+/// above 250 ms or a fifth of the clip. A missing, zero, NaN or absurd rate gives 40 ms.
+fn frame_tolerance_ms(fps: Option<f64>, duration: TimeMs) -> u64 {
+    let frame = match fps {
+        Some(fps) if fps.is_finite() && (MIN_FPS..=MAX_FPS).contains(&fps) => {
+            ((1000. / fps).ceil() as u64).max(MIN_TOLERANCE_MS)
+        }
+        _ => MIN_TOLERANCE_MS,
+    };
+    frame
+        .min(MAX_TOLERANCE_MS)
+        .min(duration.0 / 5)
+        .max(MIN_TOLERANCE_MS)
+}
+
+/// A target at or beyond `duration - 2 * tolerance` may lie past the last decodable frame
+/// (audio longer than video), so only such a seek may settle on the frame that stays.
+fn is_end_seek(target: TimeMs, duration: TimeMs, tolerance: u64) -> bool {
+    target.0.saturating_add(2 * tolerance) >= duration.0
+}
+
+/// Decides when an end seek has settled: a fresh frame with a known position that has stayed
+/// unchanged for `STABLE_AFTER_SEEK`. Any other seek relies on the tolerance check alone.
+struct Settle {
+    end_seek: bool,
+    seen: Option<(Instant, TimeMs)>,
+    since: Option<Instant>,
+}
+
+impl Settle {
+    fn new(end_seek: bool) -> Self {
+        Self {
+            end_seek,
+            seen: None,
+            since: None,
+        }
+    }
+
+    fn observe(
+        &mut self,
+        now: Instant,
+        frame_at: Instant,
+        position: Option<TimeMs>,
+        fresh: bool,
+    ) -> bool {
+        let Some(position) = position.filter(|_| self.end_seek && fresh) else {
+            self.seen = None;
+            self.since = None;
+            return false;
+        };
+        if self.seen != Some((frame_at, position)) {
+            self.seen = Some((frame_at, position));
+            self.since = Some(now);
+            return false;
+        }
+        self.since
+            .is_some_and(|since| now.duration_since(since) >= STABLE_AFTER_SEEK)
+    }
+}
+
 fn backend(error: impl std::fmt::Display) -> PlayerError {
     PlayerError::Backend(error.to_string())
 }
+
+#[cfg(test)]
+mod tests;

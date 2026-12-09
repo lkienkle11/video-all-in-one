@@ -25,6 +25,11 @@ Place code by responsibility and feature, with one responsibility per file:
 - A test belongs beside the behavior it verifies or in its crate's tests directory.
 - A project script belongs in xtask as a Rust command.
 
+`apps/desktop/assets/icons` holds desktop UI icon art.
+`apps/desktop/assets/icons/phosphor` holds the vendored Phosphor family and its license.
+Its `regular` directory holds default glyphs, `fill` holds active-state glyphs,
+`bold` holds small-size variants, and `duotone` holds emphasis variants.
+
 Do not create source directories or Rust files named `utils`, `helpers`,
 `common`, `misc`, `shared`, `manager`, or `stuff`. Keep source files at most
 400 lines and directories at most 12 Rust source files.
@@ -36,9 +41,17 @@ replace `TODO` with one sentence, commit the map with the code.
 apps/desktop | Presents the desktop interface and connects it to application services.
 apps/desktop/src/commands | Holds application commands, such as queuing an export job, that the UI runs on a blocking worker.
 apps/desktop/src/ui | Presents the workspace, language selection, Settings and error or update dialogs through the shared modal policy.
-apps/desktop/src/ui/workspace | Composes resizable local-source, preview, inspector, timeline and job queue panels, with asynchronous analysis and playback.
+apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
+apps/desktop/src/ui/toast | Draws the app-owned toasts with a countdown and close button above every dialog, runs their one timer, and shows the activity log.
+apps/desktop/src/ui/workspace | Composes resizable local-source, preview, details, timeline and job queue panels, with asynchronous analysis and playback.
+apps/desktop/src/ui/workspace/details | Shows a short summary of the selected video and provides full metadata in a copyable dialog.
+apps/desktop/src/ui/workspace/preview | Runs the preview player on a blocking worker and draws its play, mute and seek controls.
+apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
+apps/desktop/src/ui/workspace/timeline | Draws the time ruler, segment track and draggable, keyboard-accessible playhead for the selected source.
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.
+crates/core/src/draft | Holds the segments being edited for a source: the non-overlapping segment list and the typed time text not yet accepted into it.
+crates/core/src/feedback | Holds the toast queue rules, auto-dismiss durations, eviction policy and 50-entry activity log.
 crates/core/src/i18n | Holds the languages, UI text keys and English and Vietnamese string tables.
 crates/core/src/ports | Declares adapter contracts for updates, artifact verification, job storage, export execution, scheduler events and video playback.
 crates/core/src/services | Plans media exports and schedules durable jobs with separate capacity limits, cancellation, retry and restart recovery.

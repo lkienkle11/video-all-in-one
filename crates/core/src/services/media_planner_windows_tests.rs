@@ -12,14 +12,18 @@ fn info() -> MediaInfo {
     MediaInfo {
         duration: TimeMs(120_000),
         container: "mov,mp4,m4a,3gp,3g2,mj2".to_string(),
+        file_size: None,
+        bit_rate: None,
         video: Some(VideoStream {
             codec: "h264".to_string(),
             width: 1920,
             height: 1080,
+            frame_rate: None,
         }),
         audio: vec![AudioStream {
             codec: "aac".to_string(),
             channels: 2,
+            sample_rate: None,
         }],
     }
 }

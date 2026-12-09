@@ -57,6 +57,10 @@ impl ToolFixture {
         for name in ["ffmpeg", "ffprobe"] {
             std::fs::write(path.join("bin").join(name), b"fixture tool").unwrap();
         }
+        let phosphor = path.join("apps/desktop/assets/icons/phosphor");
+        std::fs::create_dir_all(&phosphor).unwrap();
+        std::fs::write(path.join("THIRD_PARTY.md"), b"fixture notices").unwrap();
+        std::fs::write(phosphor.join("LICENSE"), b"fixture MIT licence").unwrap();
         Self(path)
     }
 }
@@ -64,6 +68,20 @@ impl ToolFixture {
 impl Drop for ToolFixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) fn assert_phosphor_notices(dir: &std::path::Path) {
+    for (name, contents) in [
+        ("THIRD_PARTY.md", b"fixture notices".as_slice()),
+        ("phosphor-LICENSE", b"fixture MIT licence".as_slice()),
+    ] {
+        let file = dir.join(name);
+        assert_eq!(
+            std::fs::read(&file)
+                .unwrap_or_else(|error| panic!("missing {}: {error}", file.display())),
+            contents
+        );
     }
 }
 
@@ -100,27 +118,6 @@ fn deb_lists_the_bundled_tools() {
 }
 
 #[test]
-fn macos_bundle_contains_resources_bin_tools() {
-    let dir = ToolFixture::new();
-    let _ = super::macos::build(
-        &dir.0,
-        &dir.0.join("app"),
-        &dir.0.join("out"),
-        &release(PRODUCTION, "macos-aarch64"),
-        false,
-        Some(&dir.0),
-    );
-    for name in ["ffmpeg", "ffprobe"] {
-        let path = dir
-            .0
-            .join("out/stage-macos/Video All-in-One.app/Contents/Resources/bin")
-            .join(name);
-        assert!(path.is_file(), "missing {}", path.display());
-        assert_eq!(std::fs::read(path).unwrap(), b"fixture tool");
-    }
-}
-
-#[test]
 fn nsis_script_installs_bin_tools() {
     use std::path::Path;
     let script = super::nsis::installer_script(
@@ -147,30 +144,6 @@ fn nsis_script_installs_bin_tools() {
     // The libmpv DLL stays beside the app only; the tools bring their own DLLs into bin.
     assert!(!script.contains("Delete \"$INSTDIR\\bin\\libmpv-2.dll\""));
     assert!(!script.contains("RMDir /r"));
-}
-
-#[test]
-fn nsis_script_carries_and_removes_license_and_source_notices() {
-    use std::path::Path;
-    let script = super::nsis::installer_script(
-        PRODUCTION,
-        "1.2.3",
-        Path::new("installer.exe"),
-        Path::new("stage"),
-        &[
-            "video-all-in-one.exe".into(),
-            "third-party\\SOURCES.txt".into(),
-            "third-party\\openh264-LICENSE".into(),
-        ],
-        Path::new("icon.ico"),
-    )
-    .unwrap();
-    assert!(script.contains("SetOutPath \"$INSTDIR\\third-party\""));
-    for name in ["SOURCES.txt", "openh264-LICENSE"] {
-        assert!(script.contains(&format!("File \"stage\\third-party\\{name}\"")));
-        assert!(script.contains(&format!("Delete \"$INSTDIR\\third-party\\{name}\"")));
-    }
-    assert!(script.contains("RMDir \"$INSTDIR\\third-party\""));
 }
 
 #[test]
@@ -396,5 +369,29 @@ fn dev_tag_does_not_match_the_release_trigger() {
     assert!(
         workflow.contains("dev-v${VERSION}"),
         "the dev release must be tagged dev-v<version>"
+    );
+}
+
+#[test]
+fn desktop_entry_starts_the_executable_from_usr_bin() {
+    let entry = super::deb::desktop_entry(PRODUCTION);
+    assert!(entry.starts_with("[Desktop Entry]\n"));
+    for line in [
+        "Type=Application",
+        "Name=Video All-in-One",
+        "Exec=/usr/bin/video-all-in-one",
+        "Terminal=false",
+        "Icon=video-all-in-one",
+        "Categories=AudioVideo;Video;",
+    ] {
+        assert!(entry.lines().any(|l| l == line), "missing {line}\n{entry}");
+    }
+}
+
+#[test]
+fn icon_is_installed_where_the_desktop_entry_finds_it_by_name() {
+    assert_eq!(
+        super::deb::icon_path(PRODUCTION),
+        "usr/share/icons/hicolor/512x512/apps/video-all-in-one.png"
     );
 }

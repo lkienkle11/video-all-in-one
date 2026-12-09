@@ -4,7 +4,7 @@
 //! FFmpeg and FFprobe live in `bin` with DLL copies for the Windows loader; licence texts
 //! and source URLs from the build's `LICENSES` folder live in `third-party`.
 
-use super::license::{bundled_tools, check_bundle_license};
+use super::license::{bundled_tools, check_bundle_license, copy_app_licenses};
 use super::{channel_icon, run_tool, stage_name, Release};
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -297,7 +297,6 @@ pub(super) fn build(
     if stage.exists() {
         fs::remove_dir_all(&stage).with_context(|| format!("clearing {}", stage.display()))?;
     }
-    fs::create_dir_all(&stage)?;
     fs::create_dir_all(stage.join("bin"))?;
     for tool in &tools {
         fs::copy(
@@ -331,7 +330,6 @@ pub(super) fn build(
     }
     // The DLLs of a shared FFmpeg sit in `bin` beside the tools, never beside the app.
     if tools_dir != libs {
-        fs::create_dir_all(stage.join("bin"))?;
         for entry in fs::read_dir(tools_dir)? {
             let path = entry?.path();
             let is_dll = path
@@ -358,7 +356,8 @@ pub(super) fn build(
     {
         bail!("{} has no libmpv-2.dll", libs.display());
     }
-    fs::create_dir_all(stage.join("third-party"))?;
+    let third_party = stage.join("third-party");
+    fs::create_dir_all(&third_party)?;
     let mut licenses = Vec::new();
     for entry in fs::read_dir(libs.join("LICENSES"))
         .context("the --libs folder must contain LICENSES with licence texts and source URLs")?
@@ -366,13 +365,15 @@ pub(super) fn build(
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         check_file_name(&name)?;
-        fs::copy(entry.path(), stage.join("third-party").join(&name))?;
+        fs::copy(entry.path(), third_party.join(&name))?;
         licenses.push(format!("third-party\\{name}"));
     }
     if licenses.is_empty() {
         bail!("the --libs LICENSES folder is empty");
     }
-    licenses.sort();
+    licenses
+        .extend(copy_app_licenses(root, &third_party)?.map(|name| format!("third-party\\{name}")));
+    licenses.sort_unstable();
     files.extend(licenses);
     let installer = out.join(release.file_name("exe"));
     if installer.exists() {
@@ -390,7 +391,6 @@ pub(super) fn build(
     println!("wrote {} with {} files", installer.display(), files.len());
     Ok(())
 }
-
 #[cfg(test)]
 #[path = "nsis_tests.rs"]
 mod tests;

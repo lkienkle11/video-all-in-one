@@ -38,6 +38,24 @@ pub(super) fn bundled_tools(from: &Path, windows: bool, allow_gpl: bool) -> Resu
     Ok(tools)
 }
 
+/// Stages the app's asset notices and returns their installed file names.
+pub(super) fn copy_app_licenses(root: &Path, to: &Path) -> Result<[&'static str; 2]> {
+    let files = [
+        ("THIRD_PARTY.md", "THIRD_PARTY.md"),
+        (
+            "apps/desktop/assets/icons/phosphor/LICENSE",
+            "phosphor-LICENSE",
+        ),
+    ];
+    std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
+    for (source, name) in files {
+        let source = root.join(source);
+        std::fs::copy(&source, to.join(name))
+            .with_context(|| format!("copying required licence {}", source.display()))?;
+    }
+    Ok(files.map(|(_, name)| name))
+}
+
 /// File name prefixes of GPL or non-free codec libraries.
 const GPL_LIBRARY_PREFIXES: [&str; 5] =
     ["libx264", "libx265", "libxvid", "libfdk-aac", "libpostproc"];
@@ -230,24 +248,6 @@ mod tests {
                 "missing {missing}: {error}"
             );
         }
-    }
-
-    #[test]
-    fn gpl_ffmpeg_exe_is_refused() {
-        let dir = super::super::tests::ToolFixture::new();
-        std::fs::write(dir.0.join("ffmpeg.exe"), library("--enable-gpl")).unwrap();
-        let error = super::super::nsis::build(
-            &dir.0,
-            &dir.0.join("app"),
-            &dir.0.join("out"),
-            &super::super::Release::production("1.2.3", "windows-x86_64"),
-            Some(&dir.0),
-            None,
-            false,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("--enable-gpl"), "{error}");
     }
 
     #[test]

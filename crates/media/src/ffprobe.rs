@@ -91,6 +91,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaInfo, AnalyzeError> {
         codec: text_field(s, "codec_name").to_string(),
         width: u32_field(s, "width"),
         height: u32_field(s, "height"),
+        frame_rate: frame_rate_field(s, "avg_frame_rate"),
     });
     let audio_streams: Vec<&Value> = streams
         .iter()
@@ -101,6 +102,7 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaInfo, AnalyzeError> {
         .map(|s| AudioStream {
             codec: text_field(s, "codec_name").to_string(),
             channels: u32_field(s, "channels"),
+            sample_rate: u32_opt_field(s, "sample_rate"),
         })
         .collect();
 
@@ -115,6 +117,8 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaInfo, AnalyzeError> {
     Ok(MediaInfo {
         duration,
         container,
+        file_size: format.and_then(|f| u64_field(f, "size")),
+        bit_rate: format.and_then(|f| u64_field(f, "bit_rate")),
         video,
         audio,
     })
@@ -145,6 +149,26 @@ fn u32_field(value: &Value, key: &str) -> u32 {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0)
+}
+
+/// A non-negative integer field encoded as a JSON number or decimal string.
+fn u64_field(value: &Value, key: &str) -> Option<u64> {
+    let field = value.get(key)?;
+    field
+        .as_u64()
+        .or_else(|| field.as_str()?.trim().parse().ok())
+}
+
+fn u32_opt_field(value: &Value, key: &str) -> Option<u32> {
+    u64_field(value, key).and_then(|n| u32::try_from(n).ok())
+}
+
+/// A rational `num/den` frame rate where both parts are positive `u32` values.
+fn frame_rate_field(stream: &Value, key: &str) -> Option<(u32, u32)> {
+    let (num, den) = stream.get(key)?.as_str()?.split_once('/')?;
+    let num: u32 = num.trim().parse().ok()?;
+    let den: u32 = den.trim().parse().ok()?;
+    (num > 0 && den > 0).then_some((num, den))
 }
 
 /// The format duration, or when it is missing or `N/A`, the longest duration of the used streams.

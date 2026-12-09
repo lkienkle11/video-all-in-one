@@ -2,7 +2,7 @@ use crate::{
     quit_guard::set_quit_menu,
     state::AppState,
     ui::{
-        language_modal::LanguageModal, missing_tools::ensure_tools, settings::SettingsView,
+        language_modal::LanguageModal, missing_tools::ensure_tools, settings::SettingsView, theme,
         uninstall, update_error::show_update_error, workspace::WorkspaceView,
     },
     update_wiring::{UpdateController, UpdateSetup},
@@ -67,6 +67,13 @@ impl AppView {
             )
         });
         controller.attach(settings.downgrade());
+        theme::install(cx);
+        theme::apply(settings.read(cx).theme(), Some(window), cx);
+        let preferences = settings.clone();
+        cx.observe_window_appearance(window, move |_, window, cx| {
+            theme::follow_system(preferences.read(cx).theme(), window, cx);
+        })
+        .detach();
         let mut menu_language = settings.read(cx).language();
         cx.observe(&settings, move |_, settings, cx| {
             let language = settings.read(cx).language();

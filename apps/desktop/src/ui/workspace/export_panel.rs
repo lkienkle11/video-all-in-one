@@ -1,12 +1,16 @@
 //! Cut mode, export mode, output location and the Export command.
+#[path = "export_panel_actions.rs"]
+mod actions;
 #[path = "export_panel_folder.rs"]
 mod folder;
 #[path = "export_panel_view.rs"]
 mod view;
-use super::segment_editor::{text_node, SegmentEditor};
+use super::segments::SegmentEditor;
 use crate::{
     commands::{
-        batch::{outcome_message, process_all, BatchError, BatchOutcome},
+        batch::{
+            first_invalid, outcome_message, process_all, BatchError, BatchOutcome, InvalidField,
+        },
         export::{default_stem, error_key, submit_export, ExportCommandError, ExportOptions},
     },
     state::AppState,
@@ -23,11 +27,11 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, IconName, Sizable, StyledExt,
+        ActiveTheme, Disableable, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+    px, AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
 };
 use std::path::{Path, PathBuf};
 use vaio_core::{
@@ -35,6 +39,7 @@ use vaio_core::{
         export::{CutMode, ExportMode},
         job::JobId,
     },
+    draft::list::Edge,
     i18n::{tr, tr_fmt, Language, Text},
 };
 use vaio_platform::file_dialog::pick_folder;
@@ -170,17 +175,27 @@ impl ExportPanel {
         let start_dir = self.folder_start_dir(cx);
         cx.spawn_in(window, async move |this, cx| {
             if let Some(folder) = pick_folder(start_dir.as_deref()).await {
-                let value = folder.to_string_lossy().into_owned();
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.default_folder_task = None;
-                    this.folder
-                        .update(cx, |input, cx| input.set_value(value, window, cx));
-                    this.save_options(cx);
-                    cx.notify();
+                    this.apply_picked_folder(folder, window, cx);
                 });
             }
         })
         .detach();
+    }
+
+    pub(super) fn apply_picked_folder(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = folder.to_string_lossy().into_owned();
+        self.default_folder_task = None;
+        self.folder
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+        self.save_options(cx);
+        self.check_folder(false, window, cx);
+        cx.notify();
     }
 
     /// Keeps the chosen options as the draft of the selected source, for Process All.
@@ -191,8 +206,8 @@ impl ExportPanel {
         let (cut, mode) = (self.cut, self.mode);
         let folder = self.folder.read(cx).value().trim().to_owned();
         let stem = self.stem.read(cx).value().trim().to_owned();
-        self.state.update(cx, |state, _| {
-            state.edit_draft(&path, |draft| {
+        self.state.update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |draft| {
                 draft.cut = cut;
                 draft.mode = mode;
                 draft.folder = folder;
@@ -201,7 +216,8 @@ impl ExportPanel {
         });
     }
 
-    /// Queues one job per source that has at least one valid segment row, all or none.
+    /// Queues one job per source that has segments, all or none. A time field in error in any
+    /// source stops the whole batch and is shown to the user.
     fn process_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !ensure_tools(&self.state, &self.settings, window, cx) {
             return;
@@ -212,6 +228,10 @@ impl ExportPanel {
             return;
         };
         let inputs = state.batch_inputs();
+        if let Some(field) = first_invalid(&inputs) {
+            self.show_invalid(&field, window, cx);
+            return;
+        }
         let runtime = state.runtime().clone();
         self.status = Status::Submitting;
         cx.notify();
@@ -236,6 +256,45 @@ impl ExportPanel {
             });
         })
         .detach();
+    }
+
+    /// Takes the user to the field that stopped Process All and says what to fix.
+    fn show_invalid(&mut self, field: &InvalidField, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |editor, cx| editor.reveal(field, window, cx));
+        let language: Language = self.settings.read(cx).language();
+        let number = self
+            .state
+            .read(cx)
+            .selected_times()
+            .and_then(|times| {
+                let rows = times.list().segments();
+                rows.iter().find(|segment| segment.id() == field.segment)
+            })
+            .map(|segment| segment.number().to_string())
+            .unwrap_or_default();
+        let edge = match field.edge {
+            Edge::Start => Text::SegmentStart,
+            Edge::End => Text::SegmentEnd,
+        };
+        let segment = tr_fmt(language, Text::SegmentName, &[&number]);
+        notify_titled(
+            window,
+            cx,
+            ToastLevel::Error,
+            tr_fmt(
+                language,
+                Text::ToastExportFailedTitle,
+                &[&file_name(&field.source)],
+            ),
+            tr_fmt(
+                language,
+                Text::ProcessAllInvalidField,
+                &[&segment, tr(language, edge)],
+            ),
+        );
+        self.status = Status::Idle;
+        cx.notify();
     }
 
     /// Tells the user what failed as an error toast; the panel shows no inline error.
@@ -315,4 +374,17 @@ impl ExportPanel {
         })
         .detach();
     }
+}
+
+/// A text element with a runtime id that tests and assistive tools can find.
+pub(super) fn text_node(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+) -> impl IntoElement + gpui_kit::Styled {
+    let text = text.into();
+    div()
+        .id(id.into())
+        .test_support()
+        .aria_label(text.clone())
+        .child(text)
 }
