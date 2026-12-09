@@ -138,8 +138,10 @@ jobs:
           "LIBMPV_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
-      - name: Build the app and the window spike
-        run: cargo build --locked -p vaio-desktop --bin vaio-desktop --example spike_windows
+      - name: Build the app, the window spike and xtask
+        run: |
+          cargo build --locked -p vaio-desktop --bin vaio-desktop --example spike_windows
+          cargo build --locked -p xtask
 
       - name: Start Xvfb and a window manager
         if: runner.os == 'Linux'
@@ -161,81 +163,70 @@ jobs:
           done
           exit 1
 
-      - name: Record both handovers at 30 fps
-        run: |
-          set -eu
-          mkdir -p window-evidence
-          if [ "$RUNNER_OS" = Linux ]; then
-            capture=(-f x11grab -video_size 1600x900 -framerate 30 -i "${DISPLAY}.0")
-            executable=target/debug/examples/spike_windows
-          else
-            capture=(-f gdigrab -framerate 30 -draw_mouse 0 -i desktop)
-            executable=target/debug/examples/spike_windows.exe
-          fi
-          for mode in hidden fallback; do
-            ffmpeg -hide_banner -loglevel warning -nostdin "${capture[@]}" -t 6 \
-              -vf scale=320:180:flags=area -vsync 0 -pix_fmt bgr0 -c:v ffv1 "window-evidence/$mode.mkv" \
-              >"window-evidence/$mode-capture.log" 2>&1 &
-            recorder=$!
-            sleep 1
-            args=()
-            if [ "$mode" = fallback ]; then args=(--fallback); fi
-            "$executable" "${args[@]}" >"window-evidence/$mode.log" 2>&1
-            wait "$recorder"
-          done
-
-      - name: Count visible splash and main markers in captured frames
+      # The real app in a debug build: it paints a magenta square in the splash and a green one in
+      # the main window, and check-frames fails if one recorded frame holds both.
+      - name: Record a fast, a slow and a failed start and check every frame
+        timeout-minutes: 3
         run: |
           set -euo pipefail
-          python - <<'PY' | tee window-evidence/frame-counts.txt
-          from collections import Counter
-          from pathlib import Path
-          import subprocess
-
-          for mode in ("hidden", "fallback"):
-              path = Path("window-evidence") / mode
-              markers = {}
-              for line in path.with_suffix(".log").read_text().splitlines():
-                  if mode == "hidden" and line.startswith("hidden: FAILED"):
-                      print(line)
-                  if line.startswith("marker "):
-                      _, name, *channels = line.split()
-                      markers[name] = tuple(map(int, channels))
-              if markers.keys() != {"splash", "main"}:
-                  raise SystemExit(f"{mode}: missing GPUI marker colors")
-              raw = subprocess.check_output([
-                  "ffmpeg", "-v", "error", "-i", str(path.with_suffix(".mkv")),
-                  "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
-              ])
-              frame_size = 320 * 180 * 3
-              frames = []
-              for offset in range(0, len(raw), frame_size):
-                  frame = raw[offset:offset + frame_size]
-                  pixels = Counter(zip(frame[::3], frame[1::3], frame[2::3]))
-                  visible = []
-                  for name, rgb in markers.items():
-                      matching = sum(count for pixel, count in pixels.items()
-                                     if max(abs(a - b) for a, b in zip(pixel, rgb)) <= 12)
-                      if matching >= 40:
-                          visible.append(name)
-                  frames.append(frozenset(visible))
-              splash_only = frozenset({"splash"})
-              main_only = frozenset({"main"})
-              both = frozenset({"splash", "main"})
-              start = next((i for i, frame in enumerate(frames) if "splash" in frame), None)
-              stop = next((i for i in reversed(range(len(frames)))
-                           if "main" in frames[i]), None)
-              print(f"{mode}: sampled={len(frames)} splash-only={frames.count(splash_only)} "
-                    f"main-only={frames.count(main_only)} two-windows={frames.count(both)}")
-              if start is not None and stop is not None and start < stop:
-                  empty = [i for i in range(start, stop + 1) if not frames[i]]
-                  overlap = [i for i in range(start, stop + 1) if frames[i] == both]
-                  print(f"{mode}: empty handover frames={empty}; two-window frames={overlap}")
-              else:
-                  print(f"{mode}: handover gap unmeasured; splash or main lacked visible samples")
-              if not frames.count(splash_only) or (mode == "fallback" and not frames.count(main_only)):
-                  raise SystemExit(f"{mode}: capture lacks required window markers")
-          PY
+          mkdir -p window-evidence
+          app=target/debug/vaio-desktop
+          if [ "$RUNNER_OS" = Linux ]; then
+            capture=(-f x11grab -video_size 1600x900 -framerate 30 -draw_mouse 0 -i "${DISPLAY}.0")
+            data_variable=XDG_DATA_HOME
+          else
+            app="$app.exe"
+            capture=(-f gdigrab -framerate 30 -draw_mouse 0 -i desktop)
+            data_variable=APPDATA
+          fi
+          failed=0
+          for mode in fast slow failed; do
+            base="$RUNNER_TEMP/start-$mode"
+            data="$base/app.videoallinone.dev"
+            mkdir -p "$data"
+            # A saved language: the first-run dialog would dim the main window's square.
+            echo '{"language":"en"}' > "$data/settings.json"
+            delay=0
+            if [ "$mode" = slow ]; then delay=4000; fi
+            if [ "$mode" = failed ]; then echo 'not a database' > "$data/jobs.db"; fi
+            video="window-evidence/start-$mode.mkv"
+            ffmpeg -hide_banner -loglevel warning -nostdin "${capture[@]}" -t 12 \
+              -c:v ffv1 -pix_fmt bgr0 "$video" >"window-evidence/start-$mode-capture.log" 2>&1 &
+            recorder=$!
+            sleep 1
+            env "$data_variable=$base" VAIO_WINDOW_MARKERS=1 VAIO_SPLASH_DELAY_MS="$delay" \
+              "$app" >"window-evidence/start-$mode.log" 2>&1 &
+            running=$!
+            wait "$recorder"
+            kill "$running" 2>/dev/null || true
+            if [ "$RUNNER_OS" = Windows ]; then
+              # $running is env.exe; the native app is a child that kill does not reach.
+              taskkill //F //IM vaio-desktop.exe //T >/dev/null 2>&1 || true
+            fi
+            wait "$running" 2>/dev/null || true
+            size=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height \
+              -of csv=s=x:p=0 "$video" | tr -d '\r')
+            if ! counts=$(cargo run --locked -q -p xtask -- check-frames --video "$video" --size "$size"); then
+              echo "::error::$mode start: check-frames failed"
+              failed=1
+            fi
+            echo "$mode: $counts" | tee -a window-evidence/frame-counts.txt
+            # check-frames accepts one window alone, so also require the windows of this start.
+            if ! grep -q 'splash-only=[1-9]' <<<"$counts"; then
+              echo "::error::$mode start: the splash was never recorded"
+              failed=1
+            fi
+            if [ "$mode" = failed ]; then
+              if ! grep -q 'main-only=0 ' <<<"$counts"; then
+                echo "::error::failed start: the main window appeared"
+                failed=1
+              fi
+            elif ! grep -q 'main-only=[1-9]' <<<"$counts"; then
+              echo "::error::$mode start: the main window was never recorded"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Measure resize, position, maximize and minimize
         if: always() && !cancelled()

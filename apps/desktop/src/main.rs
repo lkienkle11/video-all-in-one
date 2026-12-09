@@ -1,11 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode, Window};
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
     sync::mpsc,
@@ -72,6 +68,9 @@ fn main() {
     let handle = runtime.handle().clone();
     app.run(move |cx| {
         gpui_kit::init(cx);
+        // Both variables do nothing in a release build; the window checks use them.
+        splash::enable_window_markers(cx, std::env::var("VAIO_WINDOW_MARKERS").ok().as_deref());
+        let delay = splash::debug_delay(std::env::var("VAIO_SPLASH_DELAY_MS").ok().as_deref());
         // The splash opens first and the app data is opened behind it, so the customer sees the
         // start-up from the first moment this process can draw. A reopen from the Dock never
         // shows it.
@@ -79,25 +78,22 @@ fn main() {
             cx,
             channel,
             AppView::settings_store(channel).read().language,
-            move || initialize(&handle, channel),
-            move |cx, result, splash, shown| match result {
-                Ok(state) => finish_start(cx, state, channel, splash, shown),
-                Err(failure) => {
-                    eprintln!("Failed to open application data: {}", failure.message());
-                    let opened = startup_error::open_in(cx, failure, channel);
-                    if let Some(splash) = splash {
-                        let _ = splash.update(cx, |_, window, _| window.remove_window());
-                    }
-                    if opened {
-                        cx.on_window_closed(|cx, _| {
-                            if cx.windows().is_empty() {
-                                cx.quit();
-                            }
-                        })
-                        .detach();
-                    } else {
-                        cx.quit();
-                    }
+            move || {
+                std::thread::sleep(delay);
+                initialize(&handle, channel)
+            },
+            move |cx, state| finish_start(cx, state, channel),
+            move |cx, failure: StartupFailure| {
+                eprintln!("Failed to open application data: {}", failure.message());
+                if startup_error::open_in(cx, failure, channel) {
+                    cx.on_window_closed(|cx, _| {
+                        if cx.windows().is_empty() {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
+                } else {
+                    cx.quit();
                 }
             },
         );
@@ -106,15 +102,9 @@ fn main() {
     drop(runtime);
 }
 
-/// The app data is open: register the global state and the quit behavior, open the main window
-/// and let the splash go once it has been visible long enough.
-fn finish_start(
-    cx: &mut App,
-    state: AppState,
-    channel: Channel,
-    splash: Option<AnyWindowHandle>,
-    shown: Instant,
-) {
+/// The app data is open: register the global state and the quit behavior and open the main
+/// window.
+fn finish_start(cx: &mut App, state: AppState, channel: Channel) -> Option<AnyWindowHandle> {
     let state = cx.new(|_| state);
     cx.set_global(MainWindow {
         channel,
@@ -144,14 +134,7 @@ fn finish_start(
         })
         .detach();
     }
-    if open_main_window(cx).is_none() {
-        if let Some(splash) = splash {
-            let _ = splash.update(cx, |_, window, _| window.remove_window());
-        }
-        cx.quit();
-    } else if let Some(splash) = splash {
-        splash::close_after_minimum(cx, splash, shown.elapsed());
-    }
+    open_main_window(cx)
 }
 
 struct MainWindow {

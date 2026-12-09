@@ -180,5 +180,6 @@ pub(super) fn index(t: Text) -> usize {
         Text::SegmentAddNoRoom => 173,
         Text::ProcessAllInvalidField => 174,
         Text::ExportChooseFolder => 175,
+        Text::SplashSlow => 176,
     }
 }

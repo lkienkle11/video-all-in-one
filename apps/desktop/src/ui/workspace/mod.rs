@@ -1,4 +1,5 @@
 //! The local-media workspace shell.
+use crate::splash::{window_marker, Marker};
 use crate::ui::{
     modal::{open_dynamic_modal, ModalAction},
     toast::{notify_grouped, notify_titled, FailedExports, FinishedExports, ToastLevel},
@@ -364,6 +365,8 @@ impl Render for WorkspaceView {
                         .child(job_queue_panel::render(self, queue_collapsed, cx)),
                 )
             })
+            // Last, so that nothing in the workspace covers it.
+            .children(window_marker(cx, Marker::Main))
     }
 }
 

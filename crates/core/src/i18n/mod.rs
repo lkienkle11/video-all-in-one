@@ -211,6 +211,7 @@ pub enum Text {
     SegmentAddNoRoom,
     ProcessAllInvalidField,
     ExportChooseFolder,
+    SplashSlow,
 }
 
 /// Returns the plain-language reason to show for a failed export.
