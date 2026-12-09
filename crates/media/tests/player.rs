@@ -218,3 +218,14 @@ fn a_video_whose_demuxer_gives_no_picture_size_still_loads_with_the_decoded_size
     assert_eq!((video.width, video.height), (320, 240));
     std::fs::remove_file(&path).ok();
 }
+
+#[test]
+fn set_muted_is_reported_by_is_muted_and_can_be_undone() {
+    let mut player = player();
+    assert!(!player.is_muted());
+    player.set_muted(true);
+    assert!(player.is_muted());
+    player.load(fixture()).unwrap();
+    player.set_muted(false);
+    assert!(!player.is_muted());
+}

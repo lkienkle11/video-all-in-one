@@ -75,6 +75,11 @@ impl MpvPlayer {
         })
     }
 
+    /// Whether mpv currently mutes the sound; `false` when mpv cannot tell.
+    pub fn is_muted(&self) -> bool {
+        self.mpv.get_property::<bool>("mute").unwrap_or(false)
+    }
+
     fn wait_for_frame(&self, started: Instant, target: Option<TimeMs>) -> Result<(), PlayerError> {
         let deadline = started + SETTLE_TIMEOUT;
         loop {
@@ -137,6 +142,12 @@ impl VideoPlayer for MpvPlayer {
 
     fn pause(&mut self) {
         if let Err(error) = self.mpv.set_property("pause", true) {
+            self.renderer.record_error(backend(error));
+        }
+    }
+
+    fn set_muted(&mut self, muted: bool) {
+        if let Err(error) = self.mpv.set_property("mute", muted) {
             self.renderer.record_error(backend(error));
         }
     }

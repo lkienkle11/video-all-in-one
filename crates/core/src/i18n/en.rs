@@ -213,5 +213,7 @@ pub fn text(text: Text) -> &'static str {
         Text::DetailsFps => "{0}\u{a0}fps",
         Text::DetailsHertz => "Sample rate: {0}\u{a0}Hz",
         Text::DetailsRawFormat => "FFprobe format: {0}",
+        Text::PreviewMute => "Mute",
+        Text::PreviewUnmute => "Unmute",
     }
 }

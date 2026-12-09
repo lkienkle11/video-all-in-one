@@ -207,5 +207,7 @@ pub fn text(text: Text) -> &'static str {
         Text::DetailsFps => "{0}\u{a0}hình/giây",
         Text::DetailsHertz => "Tần số lấy mẫu: {0}\u{a0}Hz",
         Text::DetailsRawFormat => "Định dạng FFprobe: {0}",
+        Text::PreviewMute => "Tắt tiếng",
+        Text::PreviewUnmute => "Bật tiếng",
     }
 }

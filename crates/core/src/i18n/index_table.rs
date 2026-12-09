@@ -204,5 +204,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::DetailsFps => 197,
         Text::DetailsHertz => 198,
         Text::DetailsRawFormat => 199,
+        Text::PreviewMute => 200,
+        Text::PreviewUnmute => 201,
     }
 }

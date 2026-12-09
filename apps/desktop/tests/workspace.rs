@@ -1013,6 +1013,7 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
                 tr(Language::English, Text::WorkspaceSettings),
             ),
             ("preview-play", tr(Language::English, Text::PreviewPlay)),
+            ("preview-mute", tr(Language::English, Text::PreviewMute)),
             ("export-folder-pick", "Choose folder…"),
         ] {
             let button = window.find(id);
@@ -1220,7 +1221,7 @@ fn phosphor_assets_load_alongside_library_icons() {
 #[test]
 fn workspace_buttons_use_icons_with_the_expected_visible_labels() {
     let toolbar = include_str!("../src/ui/workspace/toolbar.rs");
-    let preview = include_str!("../src/ui/workspace/preview.rs");
+    let preview = include_str!("../src/ui/workspace/preview/mod.rs");
     let export = include_str!("../src/ui/workspace/export_panel_view.rs");
     let segment = include_str!("../src/ui/workspace/segments/row.rs");
 
@@ -1229,6 +1230,7 @@ fn workspace_buttons_use_icons_with_the_expected_visible_labels() {
     for (id, source, has_visible_label) in [
         ("workspace-settings", toolbar, false),
         ("preview-play", preview, false),
+        ("preview-mute", preview, false),
         ("export-folder-pick", export, false),
         ("workspace-add", toolbar, true),
         ("export-button", export, true),

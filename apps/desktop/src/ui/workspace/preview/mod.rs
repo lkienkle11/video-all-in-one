@@ -1,60 +1,31 @@
 //! Retains preview controls; native calls and bitmap conversion run on a Tokio blocking worker.
-use crate::diagnostics::record_audio;
+mod worker;
+
 use crate::ui::icons::AppIcon;
 use crate::ui::settings::{label, SettingsView};
 use gpui_kit::{
     component::{
         button::Button,
-        slider::{Slider, SliderEvent, SliderState, SliderValue},
+        slider::{Slider, SliderEvent, SliderState},
         ActiveTheme, Disableable, StyledExt,
     },
     div, img,
     prelude::*,
-    AppContext, Context, Entity, Image, ImageFormat, IntoElement, ObjectFit, Render, RenderImage,
-    Subscription, SvgRenderer, Task, TestSupportExt, Window,
+    AppContext, Context, Entity, IntoElement, ObjectFit, Render, Subscription, Task,
+    TestSupportExt, Window,
 };
-use std::{
-    path::PathBuf,
-    sync::{mpsc, Arc},
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, sync::mpsc};
 use tokio::{runtime::Handle, sync::watch};
 use vaio_core::{
     domain::time::TimeMs,
     i18n::{tr, Text},
-    ports::player::{Frame, VideoPlayer},
 };
-use vaio_media::player::MpvPlayer;
-
-#[derive(Clone)]
-struct Snapshot {
-    image: Option<Arc<RenderImage>>,
-    position: TimeMs,
-    duration: TimeMs,
-    loaded: bool,
-    playing: bool,
-    failed: bool,
-}
-impl Default for Snapshot {
-    fn default() -> Self {
-        Self {
-            image: None,
-            position: TimeMs(0),
-            duration: TimeMs(0),
-            loaded: false,
-            playing: false,
-            failed: false,
-        }
-    }
-}
-enum Command {
-    Toggle,
-    Seek(TimeMs),
-}
+use worker::{playback, seek_for, Command, Snapshot};
 
 pub(super) struct PreviewView {
     runtime: Handle,
     audio: bool,
+    muted: bool,
     settings: Entity<SettingsView>,
     selected: bool,
     /// True from the first user change until release: playback snapshots must not move the thumb.
@@ -70,6 +41,18 @@ impl PreviewView {
         self.snapshot.position
     }
 
+    pub fn duration(&self) -> TimeMs {
+        self.snapshot.duration
+    }
+
+    /// Asks the worker to show the frame at `target`; the slider follows the next snapshot.
+    pub fn seek_to(&mut self, target: TimeMs, cx: &mut Context<Self>) {
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(Command::Seek(target));
+        }
+        cx.notify();
+    }
+
     pub(super) fn loaded(&self) -> bool {
         self.snapshot.loaded
     }
@@ -82,24 +65,23 @@ impl PreviewView {
         cx: &mut Context<Self>,
     ) -> Self {
         let seek = cx.new(|_| SliderState::new().min(0.).max(1000.).step(1.));
-        let subscription = cx.subscribe_in(&seek, window, |view, _, event, _, _| {
-            // Release gives one seek per gesture. The worker also drops queued stale targets.
+        let subscription = cx.subscribe_in(&seek, window, |view, _, event, _, cx| {
+            // Every change seeks while the thumb moves; the worker keeps only the newest target.
             if matches!(event, SliderEvent::Change(_)) {
                 view.scrubbing = true;
             }
-            if let SliderEvent::Release(SliderValue::Single(value)) = event {
+            if matches!(event, SliderEvent::Release(_)) {
                 view.scrubbing = false;
-                let target =
-                    TimeMs((view.snapshot.duration.0 as f64 * f64::from(*value) / 1000.) as u64);
-                if let Some(commands) = &view.commands {
-                    let _ = commands.send(Command::Seek(target));
-                }
+            }
+            if let Some(target) = seek_for(event, view.duration()) {
+                view.seek_to(target, cx);
             }
         });
         let language = cx.observe(&settings, |_, _, cx| cx.notify());
         Self {
             runtime,
             audio,
+            muted: false,
             settings,
             selected: false,
             scrubbing: false,
@@ -124,8 +106,9 @@ impl PreviewView {
         let (sender, mut snapshots) = watch::channel(Snapshot::default());
         let svg = cx.svg_renderer();
         let audio = self.audio;
+        let muted = self.muted;
         self.runtime.spawn_blocking(move || {
-            if let Err(error) = playback(path, audio, receiver, &sender, svg) {
+            if let Err(error) = playback(&path, audio, muted, receiver, &sender, svg) {
                 eprintln!("Preview failed: {error}");
                 let _ = sender.send(Snapshot {
                     failed: true,
@@ -167,6 +150,12 @@ impl Render for PreviewView {
             (AppIcon::Play, Text::PreviewPlay)
         };
         let play_label = tr(language, play_label);
+        let (mute_icon, mute_label) = if self.muted {
+            (AppIcon::SpeakerSlash, Text::PreviewUnmute)
+        } else {
+            (AppIcon::SpeakerHigh, Text::PreviewMute)
+        };
+        let mute_label = tr(language, mute_label);
         div()
             .id("workspace-preview")
             .test_support()
@@ -224,6 +213,20 @@ impl Render for PreviewView {
                                 })),
                         )
                         .child(
+                            Button::new("preview-mute")
+                                .icon(mute_icon.icon())
+                                .accessibility_label(mute_label)
+                                .tooltip(mute_label)
+                                .disabled(!self.snapshot.loaded)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.muted = !view.muted;
+                                    if let Some(commands) = &view.commands {
+                                        let _ = commands.send(Command::Mute(view.muted));
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
                             div()
                                 .id("preview-seek")
                                 .test_support()
@@ -240,113 +243,10 @@ impl Render for PreviewView {
                             format!(
                                 "{} / {}",
                                 self.snapshot.position.format(unit),
-                                self.snapshot.duration.format(unit)
+                                self.duration().format(unit)
                             ),
                         )),
                 )
             })
     }
-}
-
-fn playback(
-    path: PathBuf,
-    audio: bool,
-    receiver: mpsc::Receiver<Command>,
-    sender: &watch::Sender<Snapshot>,
-    svg: SvgRenderer,
-) -> Result<(), String> {
-    let mut player = MpvPlayer::new(640, 360).map_err(|error| format!("{error:?}"))?;
-    if !audio {
-        player = player
-            .with_audio(false)
-            .map_err(|error| format!("{error:?}"))?;
-    }
-    let info = player.load(&path).map_err(|error| format!("{error:?}"))?;
-    let mut snapshot = Snapshot {
-        loaded: true,
-        duration: info.duration,
-        ..Snapshot::default()
-    };
-    let mut pixels: Option<Arc<[u8]>> = None;
-    if let Some(report) = player.audio_report() {
-        record_audio(report);
-    }
-    // The decoder and the output start with playback, so the report is read again after Play
-    // until a decoder is named (at most 3 seconds) and kept for "Copy information for support".
-    let mut waiting_for_audio: Option<Instant> = None;
-    loop {
-        if let Some(since) = waiting_for_audio {
-            if let Some(report) = player.audio_report() {
-                if report.codec.is_some() || since.elapsed() > Duration::from_secs(3) {
-                    record_audio(report);
-                    waiting_for_audio = None;
-                }
-            }
-        }
-        if let Some(frame) = player.current_frame() {
-            if !pixels
-                .as_ref()
-                .is_some_and(|previous| Arc::ptr_eq(previous, &frame.rgba))
-            {
-                snapshot.image = Some(frame_image(&frame, svg.clone())?);
-                pixels = Some(frame.rgba);
-            }
-        }
-        snapshot.position = player.position();
-        if sender.send(snapshot.clone()).is_err() {
-            return Ok(());
-        }
-        let command = match receiver.recv_timeout(Duration::from_millis(33)) {
-            Ok(command) => command,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-        };
-        let mut seek = None;
-        for command in std::iter::once(command).chain(receiver.try_iter()) {
-            match command {
-                Command::Toggle => {
-                    snapshot.playing = !snapshot.playing;
-                    if snapshot.playing {
-                        player.play();
-                        waiting_for_audio = Some(Instant::now());
-                    } else {
-                        player.pause();
-                    }
-                }
-                Command::Seek(target) => seek = Some(target),
-            }
-        }
-        if let Some(target) = seek {
-            player.seek(target).map_err(|error| format!("{error:?}"))?;
-        }
-    }
-}
-
-/// GPUI Kit exposes the BMP decoder but not its image::Frame type.
-/// Decode a top-down, uncompressed bitmap on the worker, as in the player spike.
-fn frame_image(frame: &Frame, svg: SvgRenderer) -> Result<Arc<RenderImage>, String> {
-    let mut bmp = vec![0_u8; 54 + frame.rgba.len()];
-    let bytes = u32::try_from(bmp.len()).map_err(|error| error.to_string())?;
-    let width = i32::try_from(frame.width).map_err(|error| error.to_string())?;
-    let height = i32::try_from(frame.height).map_err(|error| error.to_string())?;
-    bmp[0..2].copy_from_slice(b"BM");
-    bmp[2..6].copy_from_slice(&bytes.to_le_bytes());
-    bmp[10..14].copy_from_slice(&54_u32.to_le_bytes());
-    bmp[14..18].copy_from_slice(&40_u32.to_le_bytes());
-    bmp[18..22].copy_from_slice(&width.to_le_bytes());
-    bmp[22..26].copy_from_slice(&(-height).to_le_bytes());
-    bmp[26..28].copy_from_slice(&1_u16.to_le_bytes());
-    bmp[28..30].copy_from_slice(&32_u16.to_le_bytes());
-    for (source, target) in frame
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(bmp[54..].as_chunks_mut::<4>().0.iter_mut())
-    {
-        target.copy_from_slice(&[source[2], source[1], source[0], 255]);
-    }
-    Image::from_bytes(ImageFormat::Bmp, bmp)
-        .to_image_data(svg)
-        .map_err(|error| error.to_string())
 }

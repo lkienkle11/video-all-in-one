@@ -61,6 +61,8 @@ pub trait VideoPlayer {
     fn play(&mut self);
     /// Pauses playback and keeps the position.
     fn pause(&mut self);
+    /// Silences or restores the sound without changing playback or position.
+    fn set_muted(&mut self, muted: bool);
     /// Moves to an exact time; the frame at that time becomes current.
     fn seek(&mut self, to: TimeMs) -> Result<(), PlayerError>;
     /// The current media time.

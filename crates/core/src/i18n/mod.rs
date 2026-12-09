@@ -235,6 +235,8 @@ pub enum Text {
     DetailsFps,
     DetailsHertz,
     DetailsRawFormat,
+    PreviewMute,
+    PreviewUnmute,
 }
 
 /// Returns the plain-language reason to show for a failed export.
