@@ -207,5 +207,15 @@ pub(super) fn index(t: Text) -> usize {
         Text::PreviewMute => 200,
         Text::PreviewUnmute => 201,
         Text::TimelinePlayhead => 202,
+        Text::DeleteSegmentTitle => 203,
+        Text::DeleteSegmentConfirm => 204,
+        Text::DeleteSegmentCancel => 205,
+        Text::DeleteSegmentHint => 206,
+        Text::DeleteSegmentDoneTitle => 207,
+        Text::DeleteSegmentDoneBody => 208,
+        Text::DeleteSegmentUndo => 209,
+        Text::UndoTakenTitle => 210,
+        Text::UndoTakenBody => 211,
+        Text::UndoOtherSourceBody => 212,
     }
 }

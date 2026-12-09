@@ -1,5 +1,6 @@
 //! The video timeline: time ruler, segment track and playhead.
 
+pub(super) mod delete;
 pub mod geometry;
 pub mod view;
 

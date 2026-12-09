@@ -14,7 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+    px, AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
 };
 use std::{
     collections::HashSet,
@@ -49,6 +49,7 @@ pub struct WorkspaceView {
     editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
     queue_collapsed_override: Option<bool>,
+    focus: FocusHandle,
     /// How many failed and finished jobs the toasts have already reported.
     /// Jobs that had already failed or finished when the window opened: history, never reported.
     old_failed: HashSet<JobId>,
@@ -99,6 +100,7 @@ impl WorkspaceView {
                 cx,
             )
         });
+        let focus = timeline::delete::init(&timeline, window, cx);
         ToastCenter::set_language(window, settings.read(cx).language(), cx);
         let subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
@@ -121,6 +123,7 @@ impl WorkspaceView {
             editor,
             export,
             queue_collapsed_override: None,
+            focus,
             old_failed,
             old_finished,
             reported_failed: 0,
@@ -320,7 +323,7 @@ impl Render for WorkspaceView {
         let rem = window.rem_size();
         let compact_height = window.viewport_size().height <= px(640.);
         let queue_collapsed = self.queue_collapsed_override.unwrap_or(compact_height);
-        div()
+        timeline::delete::wire(div(), &self.focus, cx)
             .size_full()
             .flex()
             .flex_col()

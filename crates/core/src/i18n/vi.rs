@@ -210,5 +210,15 @@ pub fn text(text: Text) -> &'static str {
         Text::PreviewMute => "Tắt tiếng",
         Text::PreviewUnmute => "Bật tiếng",
         Text::TimelinePlayhead => "Đầu phát",
+        Text::DeleteSegmentTitle => "Xóa \"{0}\"?",
+        Text::DeleteSegmentConfirm => "Xóa",
+        Text::DeleteSegmentCancel => "Hủy",
+        Text::DeleteSegmentHint => "Hãy chọn một đoạn, hoặc đặt đầu phát vào đoạn, để xóa.",
+        Text::DeleteSegmentDoneTitle => "Đã xóa \"{0}\"",
+        Text::DeleteSegmentDoneBody => "Bạn có thể hoàn tác khi thông báo này còn hiện.",
+        Text::DeleteSegmentUndo => "Hoàn tác",
+        Text::UndoTakenTitle => "Không thể hoàn tác",
+        Text::UndoTakenBody => "Một đoạn khác đang dùng khoảng thời gian này.",
+        Text::UndoOtherSourceBody => "Chỉ hoàn tác được khi video đã xóa đoạn này đang được chọn.",
     }
 }

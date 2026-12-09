@@ -238,6 +238,16 @@ pub enum Text {
     PreviewMute,
     PreviewUnmute,
     TimelinePlayhead,
+    DeleteSegmentTitle,
+    DeleteSegmentConfirm,
+    DeleteSegmentCancel,
+    DeleteSegmentHint,
+    DeleteSegmentDoneTitle,
+    DeleteSegmentDoneBody,
+    DeleteSegmentUndo,
+    UndoTakenTitle,
+    UndoTakenBody,
+    UndoOtherSourceBody,
 }
 
 /// Returns the plain-language reason to show for a failed export.

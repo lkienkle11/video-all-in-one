@@ -1114,6 +1114,7 @@ async fn invalid_time_text_marks_the_row_and_blocks_export(cx: &mut TestAppConte
     );
     assert!(button_disabled(cx, &harness, "export-button"));
     click(cx, &harness, "segment-1-remove");
+    click(cx, &harness, "delete-confirm");
     assert!(label_of(cx, &harness, "segment-1-error".into()).is_none());
     assert!(button_disabled(cx, &harness, "export-button"));
     assert!(harness.store.list().unwrap().is_empty());
@@ -1697,4 +1698,315 @@ async fn narrow_inspector_keeps_the_final_folder_whole_in_laid_out_text(cx: &mut
         assert_eq!(folder.label(), Some(displayed));
     })
     .unwrap();
+}
+
+// ---- Task 19: delete with confirmation and undo ----
+
+fn press_key(cx: &mut TestAppContext, harness: &Harness, key: &'static str) {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press(key, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    render(cx, harness);
+}
+
+fn modal_title(cx: &mut TestAppContext, harness: &Harness) -> Option<String> {
+    label_of(cx, harness, "modal-title".to_owned())
+}
+
+fn segment_count(cx: &mut TestAppContext, harness: &Harness, path: &std::path::Path) -> usize {
+    cx.update(|cx| {
+        harness
+            .state
+            .read(cx)
+            .draft(path)
+            .map_or(0, |draft| draft.times.list().segments().len())
+    })
+}
+
+fn only_source(cx: &mut TestAppContext, harness: &Harness) -> PathBuf {
+    cx.update(|cx| harness.state.read(cx).selected().unwrap().path().to_owned())
+}
+
+#[gpui_kit::test]
+async fn task19_backspace_deletes_the_selected_segment_after_confirmation(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    click(cx, &harness, "timeline-segment-2");
+    press_key(cx, &harness, "backspace");
+    assert_eq!(
+        modal_title(cx, &harness).as_deref(),
+        Some("Delete \"Segment 2\"?")
+    );
+    assert_eq!(
+        label_of(cx, &harness, "delete-range".to_owned()).as_deref(),
+        Some("00:00:04 \u{2013} 00:00:06")
+    );
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("delete-cancel").focused(), Some(true));
+    })
+    .unwrap();
+    assert!(
+        try_find(cx, &harness, "segment-2"),
+        "nothing is deleted before the answer"
+    );
+    click(cx, &harness, "delete-confirm");
+    assert!(!try_find(cx, &harness, "segment-2"));
+    assert!(try_find(cx, &harness, "segment-1"));
+    assert!(!try_find(cx, &harness, "modal-title"));
+}
+
+#[gpui_kit::test]
+async fn task19_escape_keeps_the_segment(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    click(cx, &harness, "timeline-segment-2");
+    press_key(cx, &harness, "delete");
+    assert!(try_find(cx, &harness, "modal-title"));
+    press_key(cx, &harness, "escape");
+    assert!(!try_find(cx, &harness, "modal-title"));
+    assert!(try_find(cx, &harness, "segment-2"));
+}
+
+#[gpui_kit::test]
+async fn task19_without_a_selection_the_segment_under_the_playhead_is_targeted(
+    cx: &mut TestAppContext,
+) {
+    // The playhead starts at 0, inside segment 1.
+    let harness = timeline_fixture(cx, &[(0, 2_000), (4_000, 6_000)]).await;
+    press_key(cx, &harness, "backspace");
+    assert_eq!(
+        modal_title(cx, &harness).as_deref(),
+        Some("Delete \"Segment 1\"?")
+    );
+}
+
+#[gpui_kit::test]
+async fn task19_with_no_target_a_hint_shows_and_nothing_opens(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(4_000, 6_000)]).await;
+    press_key(cx, &harness, "backspace");
+    assert!(!try_find(cx, &harness, "modal-title"));
+    assert!(try_find(cx, &harness, "toast-1"), "a hint toast is shown");
+    assert!(try_find(cx, &harness, "segment-1"));
+}
+
+/// Adds one segment at 0 to a source whose preview has not loaded; optionally selects it.
+async fn unready_with_segment_at_zero(cx: &mut TestAppContext, select: bool) -> Harness {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    let path = add_source(cx, &harness, "clip.mp4").await;
+    select_source_now(cx, &harness, &path);
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |draft| {
+                let id = draft
+                    .times
+                    .create_drag(
+                        TimeMs(0),
+                        TimeMs(2_000),
+                        TimeMs(8_000),
+                        vaio_core::domain::time::TimeUnit::Milliseconds,
+                    )
+                    .unwrap();
+                draft.selected = select.then_some(id);
+            })
+        })
+    });
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("preview-play").disabled(), Some(true));
+    })
+    .unwrap();
+    harness
+}
+
+#[gpui_kit::test]
+async fn task19_without_a_selection_a_loading_preview_has_no_playhead_target(
+    cx: &mut TestAppContext,
+) {
+    let harness = unready_with_segment_at_zero(cx, false).await;
+    press_key(cx, &harness, "backspace");
+    assert!(!try_find(cx, &harness, "modal-title"));
+    assert!(try_find(cx, &harness, "toast-1"), "the hint is shown");
+    assert!(try_find(cx, &harness, "segment-1"));
+}
+
+#[gpui_kit::test]
+async fn task19_an_explicit_selection_still_deletes_while_the_preview_loads(
+    cx: &mut TestAppContext,
+) {
+    let harness = unready_with_segment_at_zero(cx, true).await;
+    press_key(cx, &harness, "backspace");
+    assert_eq!(
+        modal_title(cx, &harness).as_deref(),
+        Some("Delete \"Segment 1\"?")
+    );
+}
+
+#[gpui_kit::test]
+async fn task19_backspace_in_a_time_input_edits_the_text_and_opens_nothing(
+    cx: &mut TestAppContext,
+) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000)]).await;
+    click(cx, &harness, "timeline-segment-1");
+    click(cx, &harness, "segment-1-start");
+    let before = field_value(cx, &harness, "segment-1-start");
+    press_key(cx, &harness, "backspace");
+    assert!(!try_find(cx, &harness, "modal-title"));
+    assert!(try_find(cx, &harness, "segment-1"));
+    assert_ne!(field_value(cx, &harness, "segment-1-start"), before);
+}
+
+#[gpui_kit::test]
+async fn task19_the_row_remove_button_opens_the_same_dialog(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    click(cx, &harness, "segment-1-remove");
+    assert_eq!(
+        modal_title(cx, &harness).as_deref(),
+        Some("Delete \"Segment 1\"?")
+    );
+    assert!(try_find(cx, &harness, "segment-1"));
+    click(cx, &harness, "delete-confirm");
+    assert!(!try_find(cx, &harness, "segment-1"));
+}
+
+#[gpui_kit::test]
+async fn task19_with_another_dialog_open_delete_does_nothing(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000)]).await;
+    click(cx, &harness, "timeline-segment-1");
+    click(cx, &harness, "workspace-settings");
+    press_key(cx, &harness, "backspace");
+    assert_eq!(modal_title(cx, &harness).as_deref(), Some("Settings"));
+    click(cx, &harness, "settings-close");
+    assert!(
+        !try_find(cx, &harness, "modal-title"),
+        "no delete dialog was queued"
+    );
+    assert!(try_find(cx, &harness, "segment-1"));
+}
+
+#[gpui_kit::test]
+async fn task19_undo_restores_the_deleted_segment(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    click(cx, &harness, "timeline-segment-2");
+    press_key(cx, &harness, "backspace");
+    click(cx, &harness, "delete-confirm");
+    assert!(!try_find(cx, &harness, "segment-2"));
+    click(cx, &harness, "toast-1-action");
+    assert!(try_find(cx, &harness, "segment-2"));
+    assert_eq!(
+        label_of(cx, &harness, "timeline-segment-2".to_owned()).as_deref(),
+        Some("Segment 2")
+    );
+}
+
+#[gpui_kit::test]
+async fn task19_undo_over_a_taken_range_shows_a_message(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    let path = only_source(cx, &harness);
+    click(cx, &harness, "timeline-segment-2");
+    press_key(cx, &harness, "backspace");
+    click(cx, &harness, "delete-confirm");
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.edit_draft(&path, cx, |draft| {
+                draft
+                    .times
+                    .create_drag(
+                        TimeMs(4_500),
+                        TimeMs(5_500),
+                        TimeMs(8_000),
+                        vaio_core::domain::time::TimeUnit::Milliseconds,
+                    )
+                    .unwrap();
+            })
+        })
+    });
+    render(cx, &harness);
+    click(cx, &harness, "toast-1-action");
+    assert_eq!(
+        segment_count(cx, &harness, &path),
+        2,
+        "the taken range is not overwritten"
+    );
+    assert!(
+        try_find(cx, &harness, "toast-2"),
+        "the refusal is explained"
+    );
+}
+
+#[gpui_kit::test]
+async fn task19_confirming_acts_only_on_the_source_it_was_opened_for(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    let first = only_source(cx, &harness);
+    click(cx, &harness, "timeline-segment-2");
+    press_key(cx, &harness, "backspace");
+    let second = add_source(cx, &harness, "other.mp4").await;
+    cx.update(|cx| {
+        harness.state.update(cx, |state, cx| {
+            state.edit_draft(&second, cx, |draft| {
+                draft
+                    .times
+                    .create_drag(
+                        TimeMs(4_000),
+                        TimeMs(6_000),
+                        TimeMs(8_000),
+                        vaio_core::domain::time::TimeUnit::Milliseconds,
+                    )
+                    .unwrap();
+            })
+        })
+    });
+    assert_eq!(only_source(cx, &harness), second);
+    click(cx, &harness, "delete-confirm");
+    assert_eq!(segment_count(cx, &harness, &first), 1);
+    assert_eq!(
+        segment_count(cx, &harness, &second),
+        1,
+        "the other source is untouched"
+    );
+    // Undo is unavailable while another source is selected.
+    click(cx, &harness, "toast-1-action");
+    assert_eq!(segment_count(cx, &harness, &first), 1);
+    assert_eq!(segment_count(cx, &harness, &second), 1);
+}
+
+#[gpui_kit::test]
+async fn review_delete_works_right_after_dragging_a_segment_handle(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(2_000, 4_000)]).await;
+    click(cx, &harness, "timeline-segment-1");
+    drag_on_track(cx, &harness, Some("timeline-segment-1-end"), 0., 0.6);
+    assert_eq!(field_value(cx, &harness, "segment-1-end"), "00:00:05");
+    press_key(cx, &harness, "delete");
+    assert_eq!(
+        modal_title(cx, &harness).as_deref(),
+        Some("Delete \"Segment 1\"?")
+    );
+}
+
+#[gpui_kit::test]
+async fn review_undo_restores_the_pending_invalid_text(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(2_000, 4_000)]).await;
+    type_into(cx, &harness, "segment-1-start".into(), "5");
+    assert!(label_of(cx, &harness, "segment-1-error".into()).is_some());
+    click(cx, &harness, "segment-1-remove");
+    click(cx, &harness, "delete-confirm");
+    assert!(!try_find(cx, &harness, "segment-1"));
+    click(cx, &harness, "toast-1-action");
+    assert_eq!(field_value(cx, &harness, "segment-1-start"), "5");
+    assert!(label_of(cx, &harness, "segment-1-error".into()).is_some());
+    assert!(button_disabled(cx, &harness, "export-button"));
+}
+
+#[gpui_kit::test]
+async fn review_repeated_no_target_presses_leave_one_toast(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(4_000, 6_000)]).await;
+    for _ in 0..5 {
+        press_key(cx, &harness, "backspace");
+    }
+    let shown = (1..=10)
+        .filter(|n| try_find(cx, &harness, &format!("toast-{n}")))
+        .count();
+    assert_eq!(shown, 1);
 }

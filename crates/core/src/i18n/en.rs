@@ -216,5 +216,15 @@ pub fn text(text: Text) -> &'static str {
         Text::PreviewMute => "Mute",
         Text::PreviewUnmute => "Unmute",
         Text::TimelinePlayhead => "Playhead",
+        Text::DeleteSegmentTitle => "Delete \"{0}\"?",
+        Text::DeleteSegmentConfirm => "Delete",
+        Text::DeleteSegmentCancel => "Cancel",
+        Text::DeleteSegmentHint => "Select a segment, or move the playhead onto one, to delete it.",
+        Text::DeleteSegmentDoneTitle => "Deleted \"{0}\"",
+        Text::DeleteSegmentDoneBody => "You can undo this while this message is shown.",
+        Text::DeleteSegmentUndo => "Undo",
+        Text::UndoTakenTitle => "Cannot undo",
+        Text::UndoTakenBody => "Another segment now uses that time range.",
+        Text::UndoOtherSourceBody => "Undo works only while the video the segment was deleted from is selected.",
     }
 }

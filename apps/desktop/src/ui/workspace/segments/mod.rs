@@ -220,6 +220,7 @@ impl SegmentEditor {
         cx.notify();
     }
 
+    /// Asks to delete the row's segment; the same dialog as the Delete key.
     pub(super) fn remove_row(
         &mut self,
         id: SegmentId,
@@ -230,15 +231,7 @@ impl SegmentEditor {
             return;
         };
         self.add_hint = None;
-        self.state.update(cx, |state, cx| {
-            state.edit_draft(&path, cx, |draft| {
-                draft.times.remove(id);
-                if draft.selected == Some(id) {
-                    draft.selected = None;
-                }
-            });
-        });
-        self.sync_rows(window, cx);
+        super::timeline::delete::request(&self.state, &self.settings, path, id, window, cx);
         cx.notify();
     }
 

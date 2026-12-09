@@ -52,6 +52,8 @@ pub struct TimelineView {
     settings: Entity<SettingsView>,
     preview: Entity<PreviewView>,
     playhead_focus: FocusHandle,
+    /// Where the focus goes when a resize ends, so the Delete key still reaches the workspace.
+    pub(in crate::ui::workspace) return_focus: Option<FocusHandle>,
     track_bounds: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<TrackDrag>,
     hint: Option<AddError>,
@@ -82,6 +84,7 @@ impl TimelineView {
             settings,
             preview,
             playhead_focus: cx.focus_handle().tab_stop(true),
+            return_focus: None,
             track_bounds: Rc::new(Cell::new(Bounds::default())),
             drag: None,
             hint: None,
@@ -161,7 +164,10 @@ impl TimelineView {
             }
         } else if finish {
             if drag.moved && matches!(drag.target, DragTarget::Resize(..)) {
-                window.blur(cx);
+                match &self.return_focus {
+                    Some(focus) => focus.focus(window, cx),
+                    None => window.blur(cx),
+                }
             }
             self.hint = super::edit_segments(
                 &self.state,
