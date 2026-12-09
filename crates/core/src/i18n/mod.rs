@@ -212,6 +212,8 @@ pub enum Text {
     ProcessAllInvalidField,
     ExportChooseFolder,
     SplashSlow,
+    ActivityLog,
+    ActivityLogEmpty,
 }
 
 /// Returns the plain-language reason to show for a failed export.

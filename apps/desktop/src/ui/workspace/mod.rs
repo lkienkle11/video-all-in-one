@@ -2,7 +2,9 @@
 use crate::splash::{window_marker, Marker};
 use crate::ui::{
     modal::{open_dynamic_modal, ModalAction},
-    toast::{notify_grouped, notify_titled, FailedExports, FinishedExports, ToastLevel},
+    toast::{
+        notify_grouped, notify_titled, FailedExports, FinishedExports, ToastCenter, ToastLevel,
+    },
 };
 use crate::{state::AppState, ui::settings::SettingsView};
 use gpui_kit::{
@@ -94,12 +96,16 @@ impl WorkspaceView {
                 cx,
             )
         });
+        ToastCenter::set_language(window, settings.read(cx).language(), cx);
         let subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
                 view.report_job_results(window, cx);
                 cx.notify();
             }),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe_in(&settings, window, |_, settings, window, cx| {
+                ToastCenter::set_language(window, settings.read(cx).language(), cx);
+                cx.notify();
+            }),
         ];
         state.update(cx, |state, cx| state.observe_jobs(cx));
         // Jobs from earlier runs are already in the state; only new results get a toast.
@@ -365,6 +371,7 @@ impl Render for WorkspaceView {
                         .child(job_queue_panel::render(self, queue_collapsed, cx)),
                 )
             })
+            .child(ToastCenter::for_window(window, cx))
             // Last, so that nothing in the workspace covers it.
             .children(window_marker(cx, Marker::Main))
     }

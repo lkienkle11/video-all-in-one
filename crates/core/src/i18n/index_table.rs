@@ -181,5 +181,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::ProcessAllInvalidField => 174,
         Text::ExportChooseFolder => 175,
         Text::SplashSlow => 176,
+        Text::ActivityLog => 177,
+        Text::ActivityLogEmpty => 178,
     }
 }

@@ -184,5 +184,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ProcessAllInvalidField => "Chưa có gì được bắt đầu. {0}: hãy sửa ô “{1}”.",
         Text::ExportChooseFolder => "Chọn thư mục…",
         Text::SplashSlow => "Đang mất nhiều thời gian hơn thường lệ…",
+        Text::ActivityLog => "Nhật ký hoạt động",
+        Text::ActivityLogEmpty => "Chưa có thông báo",
     }
 }

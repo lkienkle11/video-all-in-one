@@ -1,5 +1,5 @@
 use super::WorkspaceView;
-use crate::ui::settings::label;
+use crate::ui::{icons::AppIcon, settings::label, toast::open_activity_log};
 use gpui_kit::TestSupportExt;
 use gpui_kit::{
     component::{
@@ -22,6 +22,7 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let language = view.language(cx);
     let jobs = view.state.read(cx).jobs();
+    let activity_log = tr(language, Text::ActivityLog);
     div()
         .id("workspace-queue")
         .test_support()
@@ -48,6 +49,16 @@ pub(super) fn render(
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.queue_collapsed_override = Some(!collapsed);
                             cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("activity-log-button")
+                        .ghost()
+                        .icon(AppIcon::Bell.icon())
+                        .accessibility_label(activity_log)
+                        .tooltip(activity_log)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            open_activity_log(view.settings.clone(), window, cx)
                         })),
                 ),
         )
