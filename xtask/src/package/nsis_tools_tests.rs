@@ -169,3 +169,106 @@ fn the_development_installer_compresses_fast_and_the_production_one_small() {
     assert!(development.contains("SetCompressor zlib"), "{development}");
     assert!(!development.contains("lzma"), "{development}");
 }
+
+#[test]
+fn nsis_script_carries_and_removes_license_and_source_notices() {
+    let script = installer_script(
+        Channel::Production,
+        "1.2.3",
+        Path::new("installer.exe"),
+        Path::new("stage"),
+        &[
+            "video-all-in-one.exe".into(),
+            "third-party\\SOURCES.txt".into(),
+            "third-party\\openh264-LICENSE".into(),
+        ],
+        Path::new("icon.ico"),
+    )
+    .unwrap();
+    assert!(script.contains("SetOutPath \"$INSTDIR\\third-party\""));
+    for name in ["SOURCES.txt", "openh264-LICENSE"] {
+        assert!(script.contains(&format!("File \"stage\\third-party\\{name}\"")));
+        assert!(script.contains(&format!("Delete \"$INSTDIR\\third-party\\{name}\"")));
+    }
+    assert!(script.contains("RMDir \"$INSTDIR\\third-party\""));
+}
+
+#[test]
+fn script_writes_a_manifest_of_every_installed_file() {
+    let script = super::tests::upgrade_script();
+    let open = at(&script, "FileOpen $R2 \"$INSTDIR\\install-manifest.txt\" w");
+    let install_end = at(&script, "Section \"Uninstall\"");
+    assert!(open > at(&script, "File \"stage\\bin\\ffprobe.exe\"") && open < install_end);
+    for name in [
+        "video-all-in-one.exe",
+        "libmpv-2.dll",
+        "third-party\\SOURCES.txt",
+        "bin\\ffmpeg.exe",
+        "bin\\ffprobe.exe",
+    ] {
+        let write = at(&script, &format!("FileWrite $R2 \"{name}$\\r$\\n\""));
+        assert!(write > open && write < install_end, "{name}");
+    }
+    assert!(!script.contains("FileWrite $R2 \"uninstall.exe"));
+    assert!(!script.contains("FileWrite $R2 \"install-manifest.txt"));
+}
+
+#[test]
+fn script_adds_a_start_menu_shortcut_and_an_uninstall_entry_for_the_current_user() {
+    let script = super::tests::script();
+    assert!(script.contains(
+        "CreateShortcut \"$SMPROGRAMS\\Video All-in-One.lnk\" \"$INSTDIR\\video-all-in-one.exe\""
+    ));
+    assert!(script.contains("Delete \"$SMPROGRAMS\\Video All-in-One.lnk\""));
+    let key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\app.videoallinone";
+    assert!(script.contains(&format!(
+        "WriteRegStr HKCU \"{key}\" \"DisplayVersion\" \"0.1.0\""
+    )));
+    assert!(script.contains(&format!("DeleteRegKey HKCU \"{key}\"")));
+    assert!(
+        !script.contains("HKLM"),
+        "a per-user install never writes machine-wide keys"
+    );
+}
+
+#[test]
+fn gpl_ffmpeg_exe_is_refused() {
+    let dir = super::super::tests::ToolFixture::new();
+    std::fs::write(
+        dir.0.join("ffmpeg.exe"),
+        b"\x00\x01\x02\xff--enable-gpl\x00\x09\x08",
+    )
+    .unwrap();
+    let error = build(
+        &dir.0,
+        &dir.0.join("app"),
+        &dir.0.join("out"),
+        &super::super::Release::production("1.2.3", "windows-x86_64"),
+        Some(&dir.0),
+        None,
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("--enable-gpl"), "{error}");
+}
+
+pub(super) fn stage_fixture_without_an_icon() -> super::super::tests::ToolFixture {
+    use super::super::{tests::ToolFixture, Release};
+    let dir = ToolFixture::new();
+    std::fs::write(dir.0.join("libmpv-2.dll"), b"fixture dll").unwrap();
+    let out = dir.0.join("out");
+    let error = build(
+        &dir.0,
+        &dir.0.join("app"),
+        &out,
+        &Release::production("1.2.3", "windows-x86_64"),
+        Some(&dir.0),
+        None,
+        false,
+    )
+    .unwrap_err();
+    // The intentionally absent icon stops the fixture build before invoking makensis.
+    assert!(error.to_string().contains("icon.ico"), "{error:#}");
+    dir
+}

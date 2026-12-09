@@ -1,4 +1,6 @@
+use super::super::{tests::ToolFixture, Release};
 use super::{info_plist, resolve_in_build};
+use std::fs;
 use std::path::Path;
 use vaio_platform::channel::Channel;
 
@@ -64,4 +66,75 @@ fn info_plist_explains_why_the_app_talks_to_finder_for_the_uninstall() {
         plist.contains("<key>NSAppleEventsUsageDescription</key>"),
         "missing in\n{plist}"
     );
+}
+
+#[test]
+fn macos_bundle_contains_resources_bin_tools() {
+    let dir = ToolFixture::new();
+    let _ = super::build(
+        &dir.0,
+        &dir.0.join("app"),
+        &dir.0.join("out"),
+        &Release::production("1.2.3", "macos-aarch64"),
+        false,
+        Some(&dir.0),
+    );
+    for name in ["ffmpeg", "ffprobe"] {
+        let path = dir
+            .0
+            .join("out/stage-macos/Video All-in-One.app/Contents/Resources/bin")
+            .join(name);
+        assert!(path.is_file(), "missing {}", path.display());
+        assert_eq!(std::fs::read(path).unwrap(), b"fixture tool");
+    }
+}
+
+#[test]
+fn macos_stages_the_phosphor_notices_with_the_libmpv_licences() {
+    let dir = ToolFixture::new();
+    let _ = super::build(
+        &dir.0,
+        &dir.0.join("app"),
+        &dir.0.join("out"),
+        &Release::production("1.2.3", "macos-aarch64"),
+        false,
+        Some(&dir.0),
+    );
+    super::super::tests::assert_phosphor_notices(
+        &dir.0
+            .join("out/stage-macos/Video All-in-One.app/Contents/Resources/third-party"),
+    );
+}
+
+#[test]
+fn macos_refuses_either_missing_phosphor_notice() {
+    for (missing, present) in [
+        (
+            "THIRD_PARTY.md",
+            "apps/desktop/assets/icons/phosphor/LICENSE",
+        ),
+        (
+            "apps/desktop/assets/icons/phosphor/LICENSE",
+            "THIRD_PARTY.md",
+        ),
+    ] {
+        let dir = ToolFixture::new();
+        let root = dir.0.join("incomplete-source");
+        let present = root.join(present);
+        fs::create_dir_all(present.parent().unwrap()).unwrap();
+        fs::write(present, b"fixture licence").unwrap();
+        let error = super::build(
+            &root,
+            &dir.0.join("app"),
+            &dir.0.join("out"),
+            &Release::production("1.2.3", "macos-aarch64"),
+            false,
+            Some(&dir.0),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains(missing),
+            "expected missing {missing}, got {error:#}"
+        );
+    }
 }

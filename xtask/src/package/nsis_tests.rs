@@ -1,8 +1,10 @@
+use super::super::tests::assert_phosphor_notices;
 use super::{installer_script, quote};
+use std::fs;
 use std::path::Path;
 use vaio_platform::channel::Channel;
 
-fn script() -> String {
+pub(super) fn script() -> String {
     installer_script(
         Channel::Production,
         "0.1.0",
@@ -77,24 +79,6 @@ fn script_copies_every_file_and_deletes_exactly_those_files_on_uninstall() {
 }
 
 #[test]
-fn script_adds_a_start_menu_shortcut_and_an_uninstall_entry_for_the_current_user() {
-    let script = script();
-    assert!(script.contains(
-        "CreateShortcut \"$SMPROGRAMS\\Video All-in-One.lnk\" \"$INSTDIR\\video-all-in-one.exe\""
-    ));
-    assert!(script.contains("Delete \"$SMPROGRAMS\\Video All-in-One.lnk\""));
-    let key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\app.videoallinone";
-    assert!(script.contains(&format!(
-        "WriteRegStr HKCU \"{key}\" \"DisplayVersion\" \"0.1.0\""
-    )));
-    assert!(script.contains(&format!("DeleteRegKey HKCU \"{key}\"")));
-    assert!(
-        !script.contains("HKLM"),
-        "a per-user install never writes machine-wide keys"
-    );
-}
-
-#[test]
 fn silent_install_starts_the_app_again_after_an_update() {
     let script = script();
     assert!(script.contains("Function .onInstSuccess"));
@@ -115,7 +99,7 @@ fn script_refuses_a_file_name_that_could_break_out_of_the_string() {
     assert!(result.is_err());
 }
 
-fn upgrade_script() -> String {
+pub(super) fn upgrade_script() -> String {
     installer_script(
         Channel::Production,
         "1.2.3",
@@ -212,31 +196,43 @@ fn manifest_entries_with_dotdot_or_absolute_paths_are_not_deleted() {
 }
 
 #[test]
-fn script_writes_a_manifest_of_every_installed_file() {
-    let script = upgrade_script();
-    let open = at(&script, "FileOpen $R2 \"$INSTDIR\\install-manifest.txt\" w");
-    let install_end = at(&script, "Section \"Uninstall\"");
-    assert!(open > at(&script, "File \"stage\\bin\\ffprobe.exe\"") && open < install_end);
-    for name in [
-        "video-all-in-one.exe",
-        "libmpv-2.dll",
-        "third-party\\SOURCES.txt",
-        "bin\\ffmpeg.exe",
-        "bin\\ffprobe.exe",
-    ] {
-        let write = at(&script, &format!("FileWrite $R2 \"{name}$\\r$\\n\""));
-        assert!(write > open && write < install_end, "{name}");
-    }
-    assert!(!script.contains("FileWrite $R2 \"uninstall.exe"));
-    assert!(!script.contains("FileWrite $R2 \"install-manifest.txt"));
-}
-
-#[test]
 fn uninstaller_deletes_the_manifest() {
     let script = upgrade_script();
     let uninstall = at(&script, "Section \"Uninstall\"");
     let delete = at(&script, "Delete \"$INSTDIR\\install-manifest.txt\"");
     assert!(delete > uninstall);
+}
+
+#[test]
+fn nsis_stages_installs_and_removes_the_phosphor_notices() {
+    let dir = super::tools_tests::stage_fixture_without_an_icon();
+    let stage = dir.0.join("out/stage-windows");
+    let notices = stage.join("third-party");
+    assert_phosphor_notices(&notices);
+    let files: Vec<_> = fs::read_dir(notices)
+        .unwrap()
+        .map(|entry| format!("third-party\\{}", entry.unwrap().file_name().display()))
+        .collect();
+    let script = installer_script(
+        Channel::Production,
+        "1.2.3",
+        Path::new("out.exe"),
+        Path::new("stage"),
+        &files,
+        Path::new("icon.ico"),
+    )
+    .unwrap();
+    let (install, uninstall) = script.split_once("Section \"Uninstall\"").unwrap();
+    let uninstall = uninstall.split_once("SectionEnd").unwrap().0;
+    let install = &install[at(install, "SetOutPath \"$INSTDIR\\third-party\"")..];
+    for name in [
+        "third-party\\THIRD_PARTY.md",
+        "third-party\\phosphor-LICENSE",
+    ] {
+        assert!(install.contains(&format!("File \"stage\\{name}\"")));
+        assert!(install.contains(&format!("FileWrite $R2 \"{name}$\\r$\\n\"")));
+        assert!(uninstall.contains(&format!("Delete \"$INSTDIR\\{name}\"")));
+    }
 }
 
 #[test]
