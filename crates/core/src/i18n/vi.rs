@@ -209,5 +209,6 @@ pub fn text(text: Text) -> &'static str {
         Text::DetailsRawFormat => "Định dạng FFprobe: {0}",
         Text::PreviewMute => "Tắt tiếng",
         Text::PreviewUnmute => "Bật tiếng",
+        Text::TimelinePlayhead => "Đầu phát",
     }
 }

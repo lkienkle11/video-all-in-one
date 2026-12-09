@@ -47,6 +47,7 @@ apps/desktop/src/ui/workspace | Composes resizable local-source, preview, inspec
 apps/desktop/src/ui/workspace/details | Shows a short summary of the selected video and provides full metadata in a copyable dialog.
 apps/desktop/src/ui/workspace/preview | Runs the preview player on a blocking worker and draws its play, mute and seek controls.
 apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
+apps/desktop/src/ui/workspace/timeline | Draws the time ruler, segment track and draggable, keyboard-accessible playhead for the selected source.
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.
 crates/core/src/draft | Holds the segments being edited for a source: the non-overlapping segment list and the typed time text not yet accepted into it.

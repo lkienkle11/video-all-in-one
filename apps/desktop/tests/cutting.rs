@@ -1300,6 +1300,20 @@ async fn stacked_export_fields_keep_folder_visible_and_show_tooltips(cx: &mut Te
     );
     type_into(cx, &harness, "export-folder".into(), &long_folder_text);
     // Move focus to the file-name input so the folder field switches to its unfocused label.
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let content = window.find("inspector-content").bounds();
+        let stem = window.find("export-stem").bounds();
+        if stem.bottom() > content.bottom() {
+            window.scroll(
+                "workspace-inspector",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
+    })
+    .unwrap();
     click(cx, &harness, "export-stem");
 
     cx.update_window(harness.handle, |_, window, cx| {

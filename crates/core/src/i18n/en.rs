@@ -215,5 +215,6 @@ pub fn text(text: Text) -> &'static str {
         Text::DetailsRawFormat => "FFprobe format: {0}",
         Text::PreviewMute => "Mute",
         Text::PreviewUnmute => "Unmute",
+        Text::TimelinePlayhead => "Playhead",
     }
 }

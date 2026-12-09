@@ -22,6 +22,7 @@ pub(super) struct Snapshot {
     pub(super) loaded: bool,
     pub(super) playing: bool,
     pub(super) failed: bool,
+    pub(super) seek_id: u64,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -32,13 +33,14 @@ impl Default for Snapshot {
             loaded: false,
             playing: false,
             failed: false,
+            seek_id: 0,
         }
     }
 }
 
 pub(super) enum Command {
     Toggle,
-    Seek(TimeMs),
+    Seek { id: u64, target: TimeMs },
     Mute(bool),
 }
 
@@ -87,12 +89,13 @@ pub(super) fn apply(
                     player.pause();
                 }
             }
-            Command::Seek(target) => seek = Some(target),
+            Command::Seek { id, target } => seek = Some((id, target)),
             Command::Mute(muted) => player.set_muted(muted),
         }
     }
-    if let Some(target) = seek {
+    if let Some((id, target)) = seek {
         player.seek(target).map_err(|error| format!("{error:?}"))?;
+        snapshot.seek_id = id;
     }
     Ok(())
 }
@@ -158,6 +161,35 @@ pub(super) fn playback(
 
 /// GPUI Kit exposes the BMP decoder but not its image::Frame type.
 /// Decode a top-down, uncompressed bitmap on the worker, as in the player spike.
+#[cfg(test)]
+pub(super) fn test_snap(
+    pos: u64,
+    seek_id: u64,
+    playing: bool,
+    image: Option<Arc<RenderImage>>,
+) -> Snapshot {
+    Snapshot {
+        loaded: true,
+        playing,
+        duration: TimeMs(25_000),
+        position: TimeMs(pos),
+        seek_id,
+        image,
+        ..Snapshot::default()
+    }
+}
+
+#[cfg(test)]
+pub(super) fn test_frame(r: u8, svg: SvgRenderer) -> Arc<RenderImage> {
+    let frame = Frame {
+        width: 1,
+        height: 1,
+        rgba: Arc::from([r, 0, 0, 255]),
+        position: TimeMs(0),
+    };
+    frame_image(&frame, svg).unwrap()
+}
+
 fn frame_image(frame: &Frame, svg: SvgRenderer) -> Result<Arc<RenderImage>, String> {
     let mut bmp = vec![0_u8; 54 + frame.rgba.len()];
     let bytes = u32::try_from(bmp.len()).map_err(|error| error.to_string())?;
@@ -227,16 +259,19 @@ mod tests {
         }
     }
 
-    fn run(player: &mut Recorder, commands: Vec<Command>) {
+    fn run(player: &mut Recorder, commands: Vec<Command>) -> Snapshot {
         let mut waiting = None;
-        apply(player, &mut Snapshot::default(), commands, &mut waiting).unwrap();
+        let mut snapshot = Snapshot::default();
+        apply(player, &mut snapshot, commands, &mut waiting).unwrap();
+        snapshot
     }
 
     #[test]
     fn mute_command_reaches_the_player() {
         let mut player = Recorder::default();
-        run(&mut player, vec![Command::Mute(true), Command::Mute(false)]);
+        let snapshot = run(&mut player, vec![Command::Mute(true), Command::Mute(false)]);
         assert_eq!(player.calls, ["mute true", "mute false"]);
+        assert_eq!(snapshot.seek_id, 0);
     }
 
     #[test]
@@ -250,17 +285,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_newest_queued_seek_runs() {
+    fn only_the_newest_queued_seek_runs_and_records_its_id() {
         let mut player = Recorder::default();
-        run(
+        let snapshot = run(
             &mut player,
             vec![
-                Command::Seek(TimeMs(1)),
+                Command::Seek {
+                    id: 1,
+                    target: TimeMs(1),
+                },
                 Command::Mute(true),
-                Command::Seek(TimeMs(9)),
+                Command::Seek {
+                    id: 2,
+                    target: TimeMs(9),
+                },
             ],
         );
         assert_eq!(player.calls, ["mute true", "seek 9"]);
+        assert_eq!(snapshot.seek_id, 2);
     }
 
     #[test]

@@ -38,13 +38,14 @@ mod job_queue_panel;
 mod preview;
 mod segments;
 mod source_list;
-mod timeline_placeholder;
+mod timeline;
 mod toolbar;
 
 pub struct WorkspaceView {
     state: Entity<AppState>,
     settings: Entity<SettingsView>,
     preview: Entity<preview::PreviewView>,
+    timeline: Entity<timeline::TimelineView>,
     editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
     queue_collapsed_override: Option<bool>,
@@ -78,6 +79,8 @@ impl WorkspaceView {
         let runtime = state.read(cx).runtime().clone();
         let preview =
             cx.new(|cx| preview::PreviewView::new(runtime, audio, settings.clone(), window, cx));
+        let (s, set, p) = (state.clone(), settings.clone(), preview.clone());
+        let timeline = cx.new(|cx| timeline::TimelineView::new(s, set, p, window, cx));
         let editor = cx.new(|cx| {
             segments::SegmentEditor::new(
                 state.clone(),
@@ -114,6 +117,7 @@ impl WorkspaceView {
             state,
             settings,
             preview,
+            timeline,
             editor,
             export,
             queue_collapsed_override: None,
@@ -348,12 +352,7 @@ impl Render for WorkspaceView {
                                     ),
                             ),
                         )
-                        .child(
-                            resizable_panel()
-                                .size(if compact_height { rem * 4. } else { rem * 7. })
-                                .size_range(rem * 3. ..rem * 14.)
-                                .child(timeline_placeholder::render(self.language(cx), cx)),
-                        )
+                        .child(timeline::panel(self.timeline.clone(), compact_height))
                         .when(!queue_collapsed, |this| {
                             this.child(
                                 resizable_panel()
@@ -379,20 +378,18 @@ impl Render for WorkspaceView {
 
 /// The file name of `path`, or the whole path when it has none.
 pub(crate) fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// The ids of the jobs of the state that have failed and of those that have finished.
 fn job_results(state: &Entity<AppState>, cx: &gpui_kit::App) -> (HashSet<JobId>, HashSet<JobId>) {
     let jobs = state.read(cx).jobs();
-    let ids = |wanted| {
+    let ids = |w| {
         jobs.iter()
-            .filter(|job| job.state() == Some(wanted))
-            .map(|job| job.id())
-            .collect::<HashSet<_>>()
+            .filter(|j| j.state() == Some(w))
+            .map(|j| j.id())
+            .collect()
     };
     (ids(JobState::Failed), ids(JobState::Succeeded))
 }

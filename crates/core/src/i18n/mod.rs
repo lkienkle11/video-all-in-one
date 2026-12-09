@@ -237,6 +237,7 @@ pub enum Text {
     DetailsRawFormat,
     PreviewMute,
     PreviewUnmute,
+    TimelinePlayhead,
 }
 
 /// Returns the plain-language reason to show for a failed export.

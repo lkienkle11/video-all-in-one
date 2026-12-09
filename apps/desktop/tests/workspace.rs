@@ -1,5 +1,8 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{px, size, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions};
+use gpui_kit::{
+    px, size, AppContext, Bounds, Entity, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, TestAppContext, WindowBounds, WindowOptions,
+};
 use std::{path::PathBuf, sync::OnceLock};
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
@@ -72,6 +75,22 @@ fn open_with_tools_and_size(
     Entity<WorkspaceView>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    let (window, view, _, tx) = open_with_state(cx, language, tools, width, height);
+    (window, view, tx)
+}
+
+fn open_with_state(
+    cx: &mut TestAppContext,
+    language: Language,
+    tools: Option<FfmpegPaths>,
+    width: f32,
+    height: f32,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    Entity<WorkspaceView>,
+    Entity<AppState>,
+    mpsc::UnboundedSender<JobEvent>,
+) {
     cx.update(gpui_kit::init);
     let (tx, rx) = mpsc::unbounded_channel();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -85,7 +104,7 @@ fn open_with_tools_and_size(
             ..Default::default()
         })
         .unwrap();
-    let (window, view) = cx.update(|cx| {
+    let (window, view, state) = cx.update(|cx| {
         let state = cx.new(|_| AppState::new(runtime().handle().clone(), tools, rx));
         let settings = cx.new(|cx| {
             SettingsView::new(
@@ -96,7 +115,7 @@ fn open_with_tools_and_size(
                 cx,
             )
         });
-        gpui_kit::open_window(
+        let (window, view) = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     Default::default(),
@@ -105,12 +124,15 @@ fn open_with_tools_and_size(
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| WorkspaceView::with_audio(state, settings, false, window, cx)),
+            |window, cx| {
+                cx.new(|cx| WorkspaceView::with_audio(state.clone(), settings, false, window, cx))
+            },
         )
-        .unwrap()
+        .unwrap();
+        (window, view, state)
     });
     cx.run_until_parked();
-    (window, view, tx)
+    (window, view, state, tx)
 }
 
 #[gpui_kit::test]
@@ -466,12 +488,10 @@ fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
             ("sources-title", "Video của bạn"),
             ("preview-title", "Xem trước"),
             ("inspector-title", "Chi tiết"),
-            ("timeline-title", "Dòng thời gian"),
             ("preview-empty", "Thêm tệp để xem trước"),
             ("queue-title", "Danh sách xuất"),
             ("sources-empty", "Chưa có video"),
             ("inspector-empty", "Chọn một video để xem chi tiết"),
-            ("timeline-empty", "Chưa có đoạn video"),
         ] {
             assert_eq!(window.find(id).label(), Some(text), "{id}");
         }
@@ -1083,7 +1103,9 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             for _ in 0..4 {
-                if !window.find("segment-add").visible() {
+                let content = window.find("inspector-content").bounds();
+                let add = window.find("segment-add").bounds();
+                if !window.find("segment-add").visible() || add.bottom() > content.bottom() {
                     window.scroll(
                         "workspace-inspector",
                         gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
@@ -1487,6 +1509,714 @@ async fn details_copy_writes_the_full_details(cx: &mut TestAppContext) {
         assert!(text.contains("mov,mp4,m4a,3gp,3g2,mj2"), "{text}");
         assert_eq!(text.matches("AAC · Stereo").count(), 3);
         assert_eq!(text, full_text(&source, &info, Language::English));
+    })
+    .unwrap();
+}
+
+async fn make_clip_secs(dir_name: &str, secs: u32) -> PathBuf {
+    let path = directory(dir_name).join("clip.mp4");
+    let fixture = path.clone();
+    let duration = secs.to_string();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=64x48:rate=30",
+                    "-t",
+                    &duration,
+                    "-c:v",
+                    "libx264",
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    path
+}
+
+async fn wait_for_preview_loaded(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        let ready = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("preview-play").disabled() != Some(true)
+                    && window.try_find("preview-status").is_none()
+            })
+            .unwrap();
+        if ready {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "preview did not load");
+        runtime()
+            .spawn(async { tokio::time::sleep(std::time::Duration::from_millis(20)).await })
+            .await
+            .unwrap();
+    }
+}
+
+async fn wait_for_preview_position(
+    cx: &mut TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    mut predicate: impl FnMut(u64) -> bool,
+) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        cx.run_until_parked();
+        let pos_text = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window
+                    .find("preview-position")
+                    .label()
+                    .unwrap()
+                    .split(" / ")
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .unwrap();
+        if let Ok(ms) = vaio_core::domain::time::TimeMs::parse(&pos_text) {
+            if predicate(ms.0) {
+                return pos_text;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "preview position did not settle; last={pos_text}"
+        );
+        runtime()
+            .spawn(async { tokio::time::sleep(std::time::Duration::from_millis(25)).await })
+            .await
+            .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn timeline_and_queue_do_not_intersect_at_960x600_or_1280x720(cx: &mut TestAppContext) {
+    for (width, height) in [(960., 600.), (1280., 720.)] {
+        let (handle, _, _) = open_with_tools_and_size(cx, Language::English, None, width, height);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let timeline = window.find("workspace-timeline").bounds();
+            let ruler = window.find("timeline-ruler").bounds();
+            let track = window.find("timeline-track").bounds();
+            let queue = window.find("workspace-queue").bounds();
+            assert!(
+                timeline.size.height >= px(96.0),
+                "{width}x{height}: timeline too short: {timeline:?}"
+            );
+            assert!(
+                !timeline.intersects(&queue) && timeline.bottom() <= queue.top(),
+                "{width}x{height}: timeline {timeline:?} overlaps queue {queue:?}"
+            );
+            assert!(
+                ruler.bottom() <= track.top(),
+                "{width}x{height}: ruler {ruler:?} overlaps track {track:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn empty_timeline_has_no_text_inside(cx: &mut TestAppContext) {
+    for (width, height) in [(960., 600.), (1280., 720.)] {
+        let (handle, _, _) = open_with_tools_and_size(cx, Language::English, None, width, height);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("timeline-title").is_none());
+            assert!(window.try_find("timeline-empty").is_none());
+            let timeline_bounds = window.find("workspace-timeline").bounds();
+            let painted_in_timeline: Vec<_> = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .filter(|t| t.bounds().intersects(&timeline_bounds))
+                .map(|t| t.text().to_owned())
+                .collect();
+            assert!(
+                painted_in_timeline.is_empty(),
+                "{width}x{height}: empty timeline rendered text: {painted_in_timeline:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn timeline_track_has_same_top_and_height_with_and_without_segments(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    for (width, height) in [(960., 600.), (1280., 720.)] {
+        let (handle, view, _) = open_with_tools_and_size(
+            cx,
+            Language::English,
+            Some(FfmpegPaths {
+                ffmpeg: "ffmpeg".into(),
+                ffprobe: "ffprobe".into(),
+            }),
+            width,
+            height,
+        );
+        let path = make_clip_secs(&format!("track-bounds-{width}x{height}"), 12).await;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+        })
+        .unwrap()
+        .await
+        .unwrap();
+        wait_for_preview_loaded(cx, handle).await;
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let before = window.find("timeline-track").bounds();
+            let painted_in_track: Vec<_> = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .filter(|t| t.bounds().intersects(&before))
+                .map(|t| t.text().to_owned())
+                .collect();
+            assert!(
+                painted_in_track.is_empty(),
+                "{width}x{height}: empty track rendered text: {painted_in_track:?}"
+            );
+            window.click("segment-add", cx);
+            window.render_frame(cx);
+            assert!(window.find("timeline-segment-1").visible());
+            let after = window.find("timeline-track").bounds();
+            assert_eq!(before.origin.y, after.origin.y, "{width}x{height}");
+            assert_eq!(before.size.height, after.size.height, "{width}x{height}");
+        })
+        .unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn timeline_is_plain_disabled_and_hides_playhead_without_loaded_preview(
+    cx: &mut TestAppContext,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    cx.executor().allow_parking();
+    // 1. No source.
+    let (handle, _, _) = open(cx, Language::English);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("timeline-track").disabled(), Some(true));
+        assert!(window.try_find("timeline-playhead").is_none());
+    })
+    .unwrap();
+
+    // 2. Loading and then failed preview (valid ffprobe output for non-playable bytes).
+    let dir = directory("timeline-failed-preview");
+    let source = dir.join("broken.mp4");
+    let probe = dir.join("probe");
+    std::fs::write(&source, "not a playable video").unwrap();
+    std::fs::write(
+        &probe,
+        r#"#!/bin/sh
+cat <<'JSON'
+{"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":360,"avg_frame_rate":"10/1"}],
+"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"5.0","bit_rate":"1000"}}
+JSON
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: probe,
+        }),
+        1280.,
+        720.,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(source, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+
+    // While loading or immediately after load starts, preview-play is disabled and playhead is absent.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        if window.find("preview-play").disabled() == Some(true) {
+            assert_eq!(window.find("timeline-track").disabled(), Some(true));
+            assert!(window.try_find("timeline-playhead").is_none());
+        }
+    })
+    .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        cx.run_until_parked();
+        let failed = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find("preview-status")
+                    .is_some_and(|s| s.label() == Some(tr(Language::English, Text::PreviewFailed)))
+            })
+            .unwrap();
+        if failed {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "preview did not fail");
+        runtime()
+            .spawn(async { tokio::time::sleep(std::time::Duration::from_millis(20)).await })
+            .await
+            .unwrap();
+    }
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("timeline-track").disabled(), Some(true));
+        assert!(window.try_find("timeline-playhead").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn player_slider_and_timeline_playhead_show_the_same_position(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        1280.,
+        720.,
+    );
+    let path = make_clip_secs("playhead-sync", 10).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let seek_bounds = window.find("preview-seek").bounds();
+        window.click_at(
+            "preview-seek",
+            gpui_kit::point(seek_bounds.size.width * 0.5, seek_bounds.size.height * 0.5),
+            cx,
+        );
+    })
+    .unwrap();
+
+    let pos_text = wait_for_preview_position(cx, handle, |ms| ms >= 4_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let playhead = window.find("timeline-playhead");
+        assert_eq!(playhead.value(), Some(pos_text.as_str()));
+
+        let seek_bounds = window.find("preview-seek").bounds();
+        let thumb_bounds = window
+            .within("preview-seek")
+            .find(("slider-thumb", 0u32))
+            .bounds();
+        let slider_ratio =
+            (thumb_bounds.center().x - seek_bounds.origin.x) / seek_bounds.size.width;
+        let playhead_ratio = (playhead.bounds().center().x - track.origin.x) / track.size.width;
+        assert!(
+            (slider_ratio - playhead_ratio).abs() < 0.03,
+            "slider_ratio={slider_ratio} vs playhead_ratio={playhead_ratio}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn dragging_playhead_head_or_line_seeks_and_leaves_draft_unchanged(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, state, _) = open_with_state(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        1280.,
+        720.,
+    );
+    let path = make_clip_secs("playhead-drag", 10).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.add_source_path(path.clone(), window, cx)
+        })
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    let draft_before = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("segment-add", cx);
+            window.render_frame(cx);
+            let playhead = window.find("timeline-playhead");
+            assert!(
+                playhead.bounds().size.width >= px(24.) && playhead.bounds().size.height >= px(24.),
+                "playhead hit area too small: {:?}",
+                playhead.bounds()
+            );
+            assert_eq!(
+                playhead.label(),
+                Some(tr(Language::English, Text::TimelinePlayhead))
+            );
+            state.read(cx).draft(&path).cloned().unwrap()
+        })
+        .unwrap();
+
+    // Drag from the playhead head (top of playhead) to ~70% of track width.
+    cx.update_window(handle, |_, window, cx| {
+        let track = window.find("timeline-track").bounds();
+        let playhead = window.find("timeline-playhead").bounds();
+        let head_start = gpui_kit::point(playhead.center().x, playhead.origin.y + px(4.));
+        let target = gpui_kit::point(track.origin.x + track.size.width * 0.7, head_start.y);
+        window.drag(head_start, target, cx);
+    })
+    .unwrap();
+    wait_for_preview_position(cx, handle, |ms| ms >= 5_500).await;
+    cx.update(|cx| {
+        assert_eq!(state.read(cx).draft(&path), Some(&draft_before));
+    });
+
+    // Drag from the playhead vertical line (near bottom of playhead) to ~20% of track width.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let playhead = window.find("timeline-playhead").bounds();
+        let line_start = gpui_kit::point(playhead.center().x, playhead.bottom() - px(6.));
+        let target = gpui_kit::point(track.origin.x + track.size.width * 0.2, line_start.y);
+        window.drag(line_start, target, cx);
+    })
+    .unwrap();
+    wait_for_preview_position(cx, handle, |ms| ms <= 3_000).await;
+    cx.update(|cx| {
+        assert_eq!(state.read(cx).draft(&path), Some(&draft_before));
+    });
+}
+
+#[gpui_kit::test]
+async fn playhead_keyboard_navigation_steps_1s_and_10s_clamped(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        1280.,
+        720.,
+    );
+    let path = make_clip_secs("playhead-keys", 25).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("timeline-playhead", cx);
+        assert_eq!(window.find("timeline-playhead").focused(), Some(true));
+
+        window.press("right", cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:01"));
+
+        window.press("shift-right", cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:11"));
+    })
+    .unwrap();
+
+    wait_for_preview_position(cx, handle, |ms| ms >= 10_000).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("left", cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:10"));
+
+        window.press("shift-left", cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:00"));
+
+        window.press("left", cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:00"));
+
+        window.press("shift-right", cx);
+        window.press("shift-right", cx);
+        window.press("shift-right", cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:25"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn clicking_playhead_off_center_does_not_seek_and_drag_preserves_grab_offset(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        1280.,
+        720.,
+    );
+    let path = directory("playhead-grab-offset").join("clip.mp4");
+    let fixture = path.clone();
+    runtime()
+        .spawn_blocking(move || {
+            assert!(std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=blue:s=64x48:r=30",
+                    "-t",
+                    "600",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-g",
+                    "30",
+                ])
+                .arg(fixture)
+                .status()
+                .unwrap()
+                .success());
+        })
+        .await
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    // Clicking 5 px off-center inside the playhead hit box must not seek.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let playhead = window.find("timeline-playhead").bounds();
+        window.click_at(
+            "timeline-playhead",
+            gpui_kit::point(
+                playhead.size.width * 0.5 + px(5.),
+                playhead.size.height * 0.5,
+            ),
+            cx,
+        );
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:00"));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:00"));
+    })
+    .unwrap();
+
+    // Dragging from 5 px right of center to 105 px from track left must place playhead at 100 px.
+    let (track_origin_x, expected_ms) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let track = window.find("timeline-track").bounds();
+            let playhead = window.find("timeline-playhead").bounds();
+            let grab = gpui_kit::point(playhead.center().x + px(5.), playhead.center().y);
+            let drop = gpui_kit::point(track.origin.x + px(105.), playhead.center().y);
+            window.drag(grab, drop, cx);
+            let expected_ms = (100.0 / f64::from(f32::from(track.size.width)) * 600_000.0) as u64;
+            (track.origin.x, expected_ms)
+        })
+        .unwrap();
+    wait_for_preview_position(cx, handle, |ms| ms >= expected_ms.saturating_sub(1_000)).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let center_x = window.find("timeline-playhead").bounds().center().x;
+        let expected_x = track_origin_x + px(100.);
+        assert!(
+            (center_x - expected_x).abs() < px(1.5),
+            "expected playhead at {expected_x:?} (preserving 5 px grab offset), got {center_x:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn quick_playhead_seeks_update_preview_readout_and_slider_together(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        1280.,
+        720.,
+    );
+    let path = make_clip_secs("playhead-quick-seek", 25).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("timeline-playhead", cx);
+        window.press("shift-right", cx);
+        window.press("shift-right", cx);
+        window.render_frame(cx);
+
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:20"));
+        assert_eq!(
+            window.find("preview-position").label(),
+            Some("00:00:20 / 00:00:25")
+        );
+        let track = window.find("timeline-track").bounds();
+        let playhead_ratio = (window.find("timeline-playhead").bounds().center().x
+            - track.origin.x)
+            / track.size.width;
+        let seek_bounds = window.find("preview-seek").bounds();
+        let thumb_bounds = window
+            .within("preview-seek")
+            .find(("slider-thumb", 0u32))
+            .bounds();
+        let slider_ratio =
+            (thumb_bounds.center().x - seek_bounds.origin.x) / seek_bounds.size.width;
+        assert!(
+            (slider_ratio - playhead_ratio).abs() < 0.03,
+            "slider_ratio={slider_ratio} vs playhead_ratio={playhead_ratio}"
+        );
+    })
+    .unwrap();
+
+    let pos_text = wait_for_preview_position(cx, handle, |ms| ms >= 19_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("timeline-playhead").value(),
+            Some(pos_text.as_str())
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn dragging_playhead_without_redraw_between_events_seeks_and_releases(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        Some(FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        }),
+        1280.,
+        720.,
+    );
+    let path = make_clip_secs("playhead-no-redraw-drag", 25).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(path, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let start = window.find("timeline-playhead").bounds().center();
+        let mid = gpui_kit::point(track.origin.x + track.size.width * 0.4, start.y);
+        let drop = gpui_kit::point(track.origin.x + track.size.width * 0.8, start.y);
+        let modifiers = window.modifiers();
+
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: mid,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: drop,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:20"));
+        assert_eq!(
+            window.find("preview-position").label(),
+            Some("00:00:20 / 00:00:25")
+        );
+
+        // Moving after release must not keep dragging.
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: start,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        assert_eq!(window.find("timeline-playhead").value(), Some("00:00:20"));
     })
     .unwrap();
 }

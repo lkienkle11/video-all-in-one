@@ -206,5 +206,6 @@ pub(super) fn index(t: Text) -> usize {
         Text::DetailsRawFormat => 199,
         Text::PreviewMute => 200,
         Text::PreviewUnmute => 201,
+        Text::TimelinePlayhead => 202,
     }
 }
