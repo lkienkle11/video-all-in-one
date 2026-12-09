@@ -8,8 +8,9 @@
 mod center;
 mod log;
 
+use crate::ui::icons::AppIcon;
 use gpui_kit::{
-    component::{ActiveTheme, IconName, Theme},
+    component::{ActiveTheme, Theme},
     App, Hsla, SharedString, Window,
 };
 use std::rc::Rc;
@@ -28,12 +29,12 @@ pub enum ToastLevel {
 }
 impl ToastLevel {
     /// Each level has its own shape, so the level is never told by colour alone.
-    pub fn icon(self) -> IconName {
+    pub fn icon(self) -> AppIcon {
         match self {
-            Self::Info => IconName::Info,
-            Self::Success => IconName::CircleCheck,
-            Self::Warning => IconName::TriangleAlert,
-            Self::Error => IconName::CircleX,
+            Self::Info => AppIcon::Info,
+            Self::Success => AppIcon::CheckCircle,
+            Self::Warning => AppIcon::Warning,
+            Self::Error => AppIcon::XCircle,
         }
     }
 

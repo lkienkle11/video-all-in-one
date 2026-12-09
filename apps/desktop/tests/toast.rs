@@ -1,4 +1,4 @@
-use gpui_kit::component::{IconNamed, WindowExt};
+use gpui_kit::component::WindowExt;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{px, size, AppContext, Bounds, Entity, TestAppContext, WindowBounds, WindowOptions};
 use std::{
@@ -31,6 +31,70 @@ use vaio_desktop::{
 use vaio_media::{export_runner::FfmpegExportRunner, ffmpeg::FfmpegPaths};
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
 use vaio_storage::{Database, SqliteJobStore};
+
+#[test]
+fn app_owned_icons_resolve_to_vendored_phosphor() {
+    use gpui_kit::AssetSource;
+    use std::path::Path;
+    use vaio_desktop::assets::AppAssets;
+
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let prefix = "icons/phosphor/regular/";
+    for (level, glyph) in [
+        (ToastLevel::Info, "info"),
+        (ToastLevel::Success, "check-circle"),
+        (ToastLevel::Warning, "warning"),
+        (ToastLevel::Error, "x-circle"),
+    ] {
+        assert_eq!(
+            level.icon().path().to_string(),
+            format!("{prefix}{glyph}.svg"),
+            "{level:?} must resolve to its Phosphor icon"
+        );
+    }
+
+    for glyph in [
+        "info",
+        "check-circle",
+        "warning",
+        "x-circle",
+        "x",
+        "dots-three",
+    ] {
+        let icon_path = format!("{prefix}{glyph}.svg");
+        let vendored = std::fs::read(assets.join(&icon_path)).unwrap();
+        assert_eq!(
+            AppAssets.load(&icon_path).unwrap().as_deref(),
+            Some(vendored.as_slice()),
+            "{icon_path} must be served by the app asset source"
+        );
+    }
+}
+
+#[test]
+fn app_owned_icons_exclude_lucide_in_toast_and_workspace() {
+    use std::path::Path;
+
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+    let mut directories = vec![ui.join("toast"), ui.join("workspace")];
+    let mut lucide = Vec::new();
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let file = entry.unwrap().path();
+            if file.is_dir() {
+                directories.push(file);
+            } else if file.extension().is_some_and(|extension| extension == "rs")
+                && std::fs::read_to_string(&file)
+                    .unwrap()
+                    .contains("IconName::")
+            {
+                lucide.push(file.strip_prefix(&ui).unwrap().to_owned());
+            }
+        }
+    }
+    lucide.sort();
+    assert!(lucide.is_empty(), "Lucide icon names in {lucide:?}");
+}
 
 fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();

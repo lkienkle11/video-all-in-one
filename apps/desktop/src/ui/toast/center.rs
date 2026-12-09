@@ -1,10 +1,11 @@
 //! The toast center: runs the core [`ToastQueue`] on one timer and draws the toasts.
 
 use super::{level_color, ActionCallback, ToastLevel};
+use crate::ui::icons::AppIcon;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
-        ActiveTheme, Icon, IconName, Sizable, StyledExt,
+        ActiveTheme, Sizable, StyledExt,
     },
     deferred, div,
     prelude::*,
@@ -252,7 +253,7 @@ impl ToastCenter {
                     .items_start()
                     .gap_2()
                     .p_3()
-                    .child(Icon::new(ToastLevel::from(spec.level).icon()).text_color(color))
+                    .child(ToastLevel::from(spec.level).icon().icon().text_color(color))
                     .child(
                         div()
                             .v_flex()
@@ -298,7 +299,7 @@ impl ToastCenter {
                         Button::new(element("close"))
                             .ghost()
                             .xsmall()
-                            .icon(Icon::new(IconName::Close))
+                            .icon(AppIcon::X.icon())
                             .accessibility_label(close)
                             .tooltip(close)
                             .on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))),

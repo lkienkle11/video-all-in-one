@@ -51,6 +51,26 @@ const PHOSPHOR_ICONS: &[(&str, &[u8])] = &[
         AppIcon::Info.path(),
         include_bytes!("../assets/icons/phosphor/regular/info.svg"),
     ),
+    (
+        AppIcon::X.path(),
+        include_bytes!("../assets/icons/phosphor/regular/x.svg"),
+    ),
+    (
+        AppIcon::CheckCircle.path(),
+        include_bytes!("../assets/icons/phosphor/regular/check-circle.svg"),
+    ),
+    (
+        AppIcon::Warning.path(),
+        include_bytes!("../assets/icons/phosphor/regular/warning.svg"),
+    ),
+    (
+        AppIcon::XCircle.path(),
+        include_bytes!("../assets/icons/phosphor/regular/x-circle.svg"),
+    ),
+    (
+        AppIcon::DotsThree.path(),
+        include_bytes!("../assets/icons/phosphor/regular/dots-three.svg"),
+    ),
 ];
 
 pub struct AppAssets;

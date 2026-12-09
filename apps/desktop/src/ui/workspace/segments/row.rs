@@ -6,7 +6,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputState},
         menu::{DropdownMenu as _, PopupMenuItem},
-        ActiveTheme, Disableable, IconName, Sizable, StyledExt,
+        ActiveTheme, Disableable, Sizable, StyledExt,
     },
     div,
     prelude::*,
@@ -220,7 +220,7 @@ pub(super) fn render(
                                     .ghost()
                                     .xsmall()
                                     .flex_none()
-                                    .icon(IconName::Ellipsis)
+                                    .icon(AppIcon::DotsThree.icon())
                                     .accessibility_label(more_label)
                                     .tooltip(more_label)
                                     .dropdown_menu_with_anchor(

@@ -6,7 +6,7 @@ use crate::ui::{
     settings::SettingsView,
 };
 use gpui_kit::{
-    component::{ActiveTheme, Icon, StyledExt},
+    component::{ActiveTheme, StyledExt},
     div,
     prelude::*,
     App, Context, Entity, IntoElement, Render, Subscription, TestSupportExt, Window,
@@ -64,7 +64,9 @@ impl Render for ActivityLogView {
                     .items_start()
                     .gap_2()
                     .child(
-                        Icon::new(ToastLevel::from(level).icon())
+                        ToastLevel::from(level)
+                            .icon()
+                            .icon()
                             .text_color(level_color(level, cx)),
                     )
                     .child(

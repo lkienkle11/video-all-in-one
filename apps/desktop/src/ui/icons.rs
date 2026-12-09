@@ -14,6 +14,11 @@ pub enum AppIcon {
     Trash,
     Bell,
     Info,
+    X,
+    CheckCircle,
+    Warning,
+    XCircle,
+    DotsThree,
 }
 
 impl AppIcon {
@@ -31,6 +36,11 @@ impl AppIcon {
             Self::Trash => "icons/phosphor/regular/trash.svg",
             Self::Bell => "icons/phosphor/regular/bell.svg",
             Self::Info => "icons/phosphor/regular/info.svg",
+            Self::X => "icons/phosphor/regular/x.svg",
+            Self::CheckCircle => "icons/phosphor/regular/check-circle.svg",
+            Self::Warning => "icons/phosphor/regular/warning.svg",
+            Self::XCircle => "icons/phosphor/regular/x-circle.svg",
+            Self::DotsThree => "icons/phosphor/regular/dots-three.svg",
         }
     }
 
