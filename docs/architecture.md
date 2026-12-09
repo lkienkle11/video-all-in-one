@@ -47,6 +47,7 @@ apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.
 crates/core/src/draft | Holds the segments being edited for a source: the non-overlapping segment list and the typed time text not yet accepted into it.
+crates/core/src/feedback | Holds the toast queue rules, auto-dismiss durations, eviction policy and 50-entry activity log.
 crates/core/src/i18n | Holds the languages, UI text keys and English and Vietnamese string tables.
 crates/core/src/ports | Declares adapter contracts for updates, artifact verification, job storage, export execution, scheduler events and video playback.
 crates/core/src/services | Plans media exports and schedules durable jobs with separate capacity limits, cancellation, retry and restart recovery.
