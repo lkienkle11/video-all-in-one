@@ -29,6 +29,8 @@ use vaio_core::{
 
 const PLAYHEAD_HIT_WIDTH_PX: f32 = 24.0;
 const PLAYHEAD_CAP_HEIGHT_PX: f32 = 10.0;
+/// A press becomes a drag only after the pointer moved this far from where it started.
+const DRAG_THRESHOLD_PX: f32 = 4.0;
 
 #[derive(Clone, Copy)]
 pub(super) enum DragTarget {
@@ -155,7 +157,7 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) {
         let Some(mut drag) = self.drag else { return };
-        drag.moved |= pointer_x != drag.start_x;
+        drag.moved |= f32::from((pointer_x - drag.start_x).abs()) >= DRAG_THRESHOLD_PX;
         self.drag = (!finish).then_some(drag);
         let to = self.time_at(pointer_x - drag.grab_offset, cx);
         if matches!(drag.target, DragTarget::Playhead) {

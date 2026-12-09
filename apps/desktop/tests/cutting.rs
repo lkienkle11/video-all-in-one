@@ -2300,3 +2300,66 @@ async fn review_repeated_no_target_presses_leave_one_toast(cx: &mut TestAppConte
         .count();
     assert_eq!(shown, 1);
 }
+
+/// Presses on the track (or a handle) and releases `dx` pixels to the right.
+fn nudge_on_track(
+    cx: &mut TestAppContext,
+    harness: &Harness,
+    handle: Option<&str>,
+    ratio: f32,
+    dx: f32,
+) {
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let start = handle.map_or_else(
+            || point(track.left() + track.size.width * ratio, track.center().y),
+            |id| window.find(id.to_owned()).bounds().center(),
+        );
+        window.drag(start, start + point(px(dx), px(0.)), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn task25_one_pixel_jitter_on_a_segment_selects_it_without_a_hint(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[(1_000, 3_000), (4_000, 6_000)]).await;
+    nudge_on_track(cx, &harness, None, 0.625, 1.0);
+    assert!(!try_find(cx, &harness, "timeline-hint"));
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("timeline-segment-2").selected(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn task25_one_pixel_jitter_on_the_empty_track_creates_nothing(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[]).await;
+    nudge_on_track(cx, &harness, None, 0.3, 1.0);
+    assert!(!try_find(cx, &harness, "timeline-segment-1"));
+}
+
+#[gpui_kit::test]
+async fn task25_four_pixel_move_still_creates_and_resizes(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[]).await;
+    nudge_on_track(cx, &harness, None, 0.1, 40.0);
+    assert!(try_find(cx, &harness, "timeline-segment-1"));
+    let before = field_value(cx, &harness, "segment-1-end");
+    nudge_on_track(cx, &harness, Some("timeline-segment-1-end"), 0., 40.0);
+    assert_ne!(field_value(cx, &harness, "segment-1-end"), before);
+}
+
+#[gpui_kit::test]
+async fn task25_one_pixel_jitter_on_the_playhead_does_not_scrub(cx: &mut TestAppContext) {
+    let harness = timeline_fixture(cx, &[]).await;
+    cx.update_window(harness.handle, |_, window, cx| {
+        window.render_frame(cx);
+        let track = window.find("timeline-track").bounds();
+        let head = point(track.left() + px(2.), track.top() + px(5.));
+        window.drag(head, head + point(px(1.), px(0.)), cx);
+    })
+    .unwrap();
+    assert_eq!(field_value(cx, &harness, "timeline-playhead"), "00:00:00");
+}

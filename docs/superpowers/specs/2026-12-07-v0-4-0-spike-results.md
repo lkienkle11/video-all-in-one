@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | macOS 27.2 | No, fallback needed | `Window::on_next_frame` | Unmeasured | Unmeasured |
 | Windows | No, the callback never fires: fallback needed | `Window::on_next_frame` | Unmeasured | Unmeasured |
-| Linux (X11) | Yes | `Window::on_next_frame` | Unmeasured | Unmeasured |
+| Linux (X11) | No, gpui maps the window at once, so the app uses the fallback on every system | `Window::on_next_frame` | Unmeasured | Unmeasured |
 
 The locked window implementation is GPUI Pre 0.3.14. `App::open_window`
 draws synchronously. In the native frame-request handler, GPUI invokes
@@ -94,9 +94,11 @@ That path preserves colour channels and alpha in
 
 Run outside the sandbox and compare both columns for each fixture.
 
+History only: the `spike_ui` example was removed; the commands below are no longer runnable.
+
 ```sh
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-cargo run --locked -p vaio-desktop --example spike_ui
+# removed, history only: cargo run --locked -p vaio-desktop --example spike_ui
 ```
 
 ## S4 · Input, cursor, theme and tooltip
@@ -139,6 +141,6 @@ directions and check that the preview settles at the final position on release.
 ```sh
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 ffmpeg -nostdin -n -hide_banner -loglevel error -f lavfi -i testsrc2=size=3840x2160:rate=30 -t 8 -an -c:v libx264 -preset ultrafast -crf 23 -g 30 -pix_fmt yuv420p "${TMPDIR%/}/vaio-s5-4k.mp4"
-cargo run --locked -p vaio-desktop --example spike_ui -- --seek "${TMPDIR%/}/vaio-s5-4k.mp4"
-cargo run --locked -p vaio-desktop --example spike_ui -- --scrub "${TMPDIR%/}/vaio-s5-4k.mp4"
+# removed, history only: cargo run --locked -p vaio-desktop --example spike_ui -- --seek "${TMPDIR%/}/vaio-s5-4k.mp4"
+# removed, history only: cargo run --locked -p vaio-desktop --example spike_ui -- --scrub "${TMPDIR%/}/vaio-s5-4k.mp4"
 ```
