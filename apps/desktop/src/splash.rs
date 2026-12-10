@@ -25,7 +25,7 @@ pub const SPLASH_MIN_VISIBLE: Duration = Duration::from_secs(1);
 /// After this long on screen the splash says that the start is slow.
 pub const SPLASH_SLOW_HINT: Duration = Duration::from_secs(3);
 /// How long a window may take to report its first frame before start-up goes on without it.
-pub const SPLASH_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
+pub const SPLASH_FRAME_TIMEOUT: Duration = Duration::from_secs(3);
 
 const WIDTH_PX: f32 = 420.0;
 const HEIGHT_PX: f32 = 240.0;
@@ -92,6 +92,17 @@ pub fn window_log_line(name: &str, bounds: Bounds<gpui_kit::Pixels>) -> String {
         f32::from(bounds.origin.x),
         f32::from(bounds.origin.y),
     )
+}
+
+/// The line the app prints when start-up goes on after waiting `waited` for the first frame of a
+/// window: `by_frame` tells whether the frame or the timeout released it.
+pub fn first_frame_log_line(name: &str, waited: Duration, by_frame: bool) -> String {
+    let millis = waited.as_millis();
+    if by_frame {
+        format!("INFO window {name} first frame after {millis} ms")
+    } else {
+        format!("WARN window {name} showed no frame after {millis} ms, starting anyway")
+    }
 }
 
 /// Writes `line`; a diagnostic must never stop a start, so a closed pipe is ignored.
@@ -200,7 +211,7 @@ pub fn begin_startup<T: Send + 'static, E: Send + 'static>(
         .detach();
     };
     match splash {
-        Some(splash) => once_shown(cx, splash, painted),
+        Some(splash) => once_shown(cx, "splash", splash, painted),
         None => painted(cx),
     }
 }
@@ -222,12 +233,23 @@ fn take_over(
 }
 
 /// Runs `then` once: when `window` has shown a frame, or after `SPLASH_FRAME_TIMEOUT` when it
-/// reports none, so that a silent splash never stops the start.
-fn once_shown(cx: &mut App, window: AnyWindowHandle, then: impl FnOnce(&mut App) + 'static) {
+/// reports none, so that a silent splash never stops the start. It logs which of the two it was.
+fn once_shown(
+    cx: &mut App,
+    name: &'static str,
+    window: AnyWindowHandle,
+    then: impl FnOnce(&mut App) + 'static,
+) {
     let then: Box<dyn FnOnce(&mut App)> = Box::new(then);
     let then = Rc::new(Cell::new(Some(then)));
-    let run = move |cx: &mut App| {
+    let started = cx.background_executor().now();
+    let run = move |cx: &mut App, by_frame: bool| {
         if let Some(then) = then.take() {
+            let waited = cx.background_executor().now().duration_since(started);
+            write_log(
+                &mut std::io::stderr(),
+                &first_frame_log_line(name, waited, by_frame),
+            );
             then(cx);
         }
     };
@@ -235,13 +257,13 @@ fn once_shown(cx: &mut App, window: AnyWindowHandle, then: impl FnOnce(&mut App)
     // A next-frame callback runs before its tick presents, so only the second one means shown.
     let _ = window.update(cx, |_, window, _| {
         window.on_next_frame(move |window, _| {
-            window.on_next_frame(move |_, cx| cx.defer(by_frame));
+            window.on_next_frame(move |_, cx| cx.defer(move |cx| by_frame(cx, true)));
         });
     });
     let timeout = cx.background_executor().timer(SPLASH_FRAME_TIMEOUT);
     cx.spawn(async move |cx| {
         timeout.await;
-        cx.update(run);
+        cx.update(|cx| run(cx, false));
     })
     .detach();
 }

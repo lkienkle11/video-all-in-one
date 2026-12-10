@@ -198,7 +198,7 @@ fn hint(cx: &mut TestAppContext, splash: AnyWindowHandle) -> Option<String> {
 fn the_splash_timings() {
     assert_eq!(SPLASH_MIN_VISIBLE, Duration::from_secs(1));
     assert_eq!(SPLASH_SLOW_HINT, Duration::from_secs(3));
-    assert_eq!(SPLASH_FRAME_TIMEOUT, Duration::from_secs(1));
+    assert_eq!(SPLASH_FRAME_TIMEOUT, Duration::from_secs(3));
 }
 
 #[gpui_kit::test]
@@ -239,7 +239,26 @@ fn a_splash_that_never_reports_a_frame_does_not_stop_the_start(cx: &mut TestAppC
     let app = start(cx, true);
     app.finish(cx, Ok(()));
     advance(cx, 1_000);
-    advance(cx, 1_010);
+    assert!(!app.opened(), "went on at 1 s without a frame");
+    advance(cx, 1_900);
+    assert!(!app.opened(), "went on at 2.9 s without a frame");
+    advance(cx, 100);
+    // The start goes on at 3 s, and the splash then has its minimum time.
+    advance(cx, 990);
+    assert!(!app.opened(), "went on before 3 s");
+    advance(cx, 20);
+    assert!(app.opened());
+}
+
+#[gpui_kit::test]
+fn a_late_first_frame_still_gets_its_whole_second(cx: &mut TestAppContext) {
+    let app = start(cx, true);
+    app.finish(cx, Ok(()));
+    advance(cx, 2_900);
+    draw(cx, app.splash);
+    advance(cx, 990);
+    assert!(!app.opened(), "the minimum was not counted from the frame");
+    advance(cx, 20);
     assert!(app.opened());
 }
 
@@ -401,4 +420,20 @@ fn a_log_line_that_cannot_be_written_does_not_panic() {
         }
     }
     vaio_desktop::splash::write_log(&mut Closed, "INFO window splash created");
+}
+
+#[test]
+fn a_first_frame_log_line_says_how_long_the_frame_took() {
+    assert_eq!(
+        vaio_desktop::splash::first_frame_log_line("splash", Duration::from_millis(412), true),
+        "INFO window splash first frame after 412 ms"
+    );
+}
+
+#[test]
+fn a_first_frame_log_line_warns_when_the_timeout_released_the_start() {
+    assert_eq!(
+        vaio_desktop::splash::first_frame_log_line("splash", Duration::from_secs(3), false),
+        "WARN window splash showed no frame after 3000 ms, starting anyway"
+    );
 }
