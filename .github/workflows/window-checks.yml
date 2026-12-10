@@ -1,5 +1,10 @@
 name: Window checks
 
+# There is no Linux job: on the Ubuntu CI runner GPUI does not work under a virtual X server. No
+# frame is drawn (five set-ups all recorded only black) and the app does not quit when `wmctrl -c`
+# closes its window. So Linux window behaviour (splash order, size restore) is not checked
+# automatically.
+
 on:
   workflow_dispatch:
   push:
@@ -15,12 +20,6 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   # Overrides rust-toolchain.toml (channel "stable") so every run uses the same compiler.
   RUSTUP_TOOLCHAIN: "1.99.1"
-  # Ubuntu: our own LGPL libmpv, built by build-libmpv.yml and published as assets of the
-  # release libmpv-2. LIBMPV_RECIPE must equal RECIPE_VERSION in xtask/src/libmpv/sources.rs.
-  # Replace each PENDING value with the SHA-256 the Build libmpv workflow prints for that archive.
-  LIBMPV_RECIPE: "2"
-  LIBMPV_URL_BASE: "https://github.com/${{ github.repository }}/releases/download/libmpv-2"
-  LIBMPV_SHA256_LINUX_X86_64: "4ef741fd7df2b2b21c9dc5b6e2af7c96dba7223a3e8a0d6de64e990361826ea7"
   # Windows only: libmpv for Windows from the LGPL build of zhongfly/mpv-winbuild.
   MPV_WIN_URL: "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-23-35efcf53d5/mpv-dev-lgpl-x86_64-20261123-git-35efcf53d5.7z"
   MPV_WIN_SHA256: "029892b3c3951bbb738d05a338698d330e0682b767ff7c142a4da68da68c175a"
@@ -32,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, windows-2025]
+        runner: [windows-2025]
     defaults:
       run:
         shell: bash
@@ -56,53 +55,6 @@ jobs:
           key: cargo-ci-window-checks-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             cargo-ci-window-checks-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-
-
-      - name: Install the pinned libmpv (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          set -eu
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) platform=linux-x86_64; want="$LIBMPV_SHA256_LINUX_X86_64" ;;
-            *) echo "::error::there is no libmpv build for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
-          esac
-          case "$want" in
-            PENDING*)
-              echo "::error::the SHA-256 of the libmpv archive for $platform is not pinned yet. Run the Build libmpv workflow, then copy the SHA-256 it prints into LIBMPV_SHA256_* at the top of ci.yml and release.yml (docs/RELEASING.md, Our own libmpv)."
-              exit 1 ;;
-          esac
-          archive="libmpv-${LIBMPV_RECIPE}-${platform}.tar.gz"
-          file="$RUNNER_TEMP/$archive"
-          curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --retry 3 \
-            --output "$file" "$LIBMPV_URL_BASE/$archive"
-          if command -v sha256sum > /dev/null; then got=$(sha256sum "$file" | cut -d' ' -f1); else got=$(shasum -a 256 "$file" | cut -d' ' -f1); fi
-          if [ "$got" != "$want" ]; then
-            echo "::error::$archive has SHA-256 $got, expected $want"
-            exit 1
-          fi
-          dir="$RUNNER_TEMP/libmpv"
-          mkdir -p "$dir"
-          tar -xzf "$file" -C "$dir"
-          test -d "$dir/lib"
-          flags="-L native=$dir/lib -C link-arg=-Wl,-rpath,$dir/lib"
-          if [ "$RUNNER_OS" = Linux ]; then flags="$flags -C link-arg=-Wl,-rpath-link,$dir/lib"; fi
-          {
-            echo "LIBMPV_DIR=$dir"
-            echo "PKG_CONFIG_PATH=$dir/lib/pkgconfig"
-            echo "LIBRARY_PATH=$dir/lib"
-            echo "RUSTFLAGS=$flags"
-          } >> "$GITHUB_ENV"
-
-      # Ubuntu 22.04: the libraries GPUI needs to build (list taken from Zed's script/linux) and
-      # the ffmpeg command for the tests. libmpv comes from our own build, not from apt.
-      - name: Install FFmpeg and GPUI build libraries (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config clang cmake \
-            ffmpeg xvfb xauth x11-utils openbox wmctrl weston mesa-vulkan-drivers \
-            libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev \
-            libxkbcommon-x11-dev libvulkan1 libzstd-dev
 
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
@@ -143,60 +95,6 @@ jobs:
           cargo build --locked -p vaio-desktop --bin vaio-desktop
           cargo build --locked -p xtask
 
-      # Ubuntu: GPUI draws no frame under a virtual X server on the CI runner. Evidence from the
-      # run: five set-ups were tried (plain Xvfb, Xvfb with GLX/RANDR/RENDER, lavapipe, lavapipe
-      # with loader debug, an Xorg dummy driver) and every one recorded only black. The app
-      # creates its windows and Openbox shows them, but no marker colour is ever drawn. So the
-      # marker check (check-frames) runs on Windows only; Ubuntu keeps the checks that need a
-      # display but no drawn frame: the window list, and the restart that restores the size.
-      - name: Start Xvfb and a window manager (Ubuntu)
-        if: runner.os == 'Linux'
-        run: |
-          set -eu
-          mkdir -p window-evidence
-          Xvfb :99 -screen 0 1600x900x24 -nolisten tcp >window-evidence/xvfb.log 2>&1 &
-          for attempt in {1..50}; do
-            if DISPLAY=:99 xprop -root >/dev/null 2>&1; then break; fi
-            sleep 0.1
-          done
-          DISPLAY=:99 openbox >window-evidence/openbox.log 2>&1 &
-          for attempt in {1..50}; do
-            if DISPLAY=:99 wmctrl -m; then
-              echo 'DISPLAY=:99' >> "$GITHUB_ENV"
-              exit 0
-            fi
-            sleep 0.1
-          done
-          exit 1
-
-      # No frame is drawn here, so this only logs what the app and X know: the INFO
-      # "window ... created" lines, and the windows with their geometry (xwininfo, wmctrl).
-      - name: Log the windows the app creates (Ubuntu)
-        if: runner.os == 'Linux'
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          mkdir -p window-evidence
-          base="$RUNNER_TEMP/windows-log"
-          mkdir -p "$base/app.videoallinone.dev"
-          echo '{"language":"en"}' > "$base/app.videoallinone.dev/settings.json"
-          XDG_DATA_HOME="$base" VAIO_SPLASH_DELAY_MS=0 \
-            target/debug/vaio-desktop >window-evidence/windows-app.log 2>&1 &
-          running=$!
-          for at in 2.5 3.5; do
-            sleep "$at"
-            { echo "--- $at s after this wait"; xwininfo -root -tree; wmctrl -lG; } \
-              >>window-evidence/windows-xwininfo.log 2>&1 || true
-          done
-          kill "$running" 2>/dev/null || true
-          wait "$running" 2>/dev/null || true
-          echo "::group::app output"
-          cat window-evidence/windows-app.log || true
-          echo "::endgroup::"
-          echo "::group::windows X knew"
-          cat window-evidence/windows-xwininfo.log || true
-          echo "::endgroup::"
-
       # The real app in a debug build: it paints a magenta square in the splash and a green one in
       # the main window, and check-frames fails if one recorded frame holds both.
       - name: Record a fast, a slow and a failed start and check every frame (Windows)
@@ -205,21 +103,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p window-evidence
-          app=target/debug/vaio-desktop
-          if [ "$RUNNER_OS" = Linux ]; then
-            capture=(-f x11grab -video_size 1600x900 -framerate 30 -draw_mouse 0 -i "${DISPLAY}.0")
-            data_variable=XDG_DATA_HOME
-          else
-            app="$app.exe"
-            capture=(-f gdigrab -framerate 30 -draw_mouse 0 -i desktop)
-            data_variable=APPDATA
-          fi
+          app=target/debug/vaio-desktop.exe
+          capture=(-f gdigrab -framerate 30 -draw_mouse 0 -i desktop)
           failed=0
-          if [ "$RUNNER_OS" = Linux ]; then
-            # What a GPU surface can use under Xvfb: if no Vulkan device is listed, GPUI draws nothing.
-            { echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"; vulkaninfo --summary; } \
-              >window-evidence/vulkan.log 2>&1 || true
-          fi
           for mode in fast slow failed; do
             base="$RUNNER_TEMP/start-$mode"
             data="$base/app.videoallinone.dev"
@@ -234,35 +120,17 @@ jobs:
               -c:v ffv1 -pix_fmt bgr0 "$video" >"window-evidence/start-$mode-capture.log" 2>&1 &
             recorder=$!
             sleep 1
-            env "$data_variable=$base" VAIO_WINDOW_MARKERS=1 VAIO_SPLASH_DELAY_MS="$delay" \
+            env "APPDATA=$base" VAIO_WINDOW_MARKERS=1 VAIO_SPLASH_DELAY_MS="$delay" \
               "$app" >"window-evidence/start-$mode.log" 2>&1 &
             running=$!
-            if [ "$RUNNER_OS" = Linux ]; then
-              # The windows X knows 2.5 s and 6 s after the start, with their geometry (splash
-              # first, then the main window; slow start: the splash is still there at 2.5 s).
-              (
-                for at in 2.5 3.5; do
-                  sleep "$at"
-                  { echo "--- $mode, $at s after this wait"; xwininfo -root -tree; wmctrl -lG; } \
-                    >>"window-evidence/start-$mode-xwininfo.log" 2>&1 || true
-                done
-              ) &
-            fi
             wait "$recorder"
             kill "$running" 2>/dev/null || true
-            if [ "$RUNNER_OS" = Windows ]; then
-              # $running is env.exe; the native app is a child that kill does not reach.
-              taskkill //F //IM vaio-desktop.exe //T >/dev/null 2>&1 || true
-            fi
+            # $running is env.exe; the native app is a child that kill does not reach.
+            taskkill //F //IM vaio-desktop.exe //T >/dev/null 2>&1 || true
             wait "$running" 2>/dev/null || true
             echo "::group::$mode start: app output"
             cat "window-evidence/start-$mode.log" || true
             echo "::endgroup::"
-            if [ "$RUNNER_OS" = Linux ]; then
-              echo "::group::$mode start: windows X knew"
-              cat "window-evidence/start-$mode-xwininfo.log" 2>/dev/null || true
-              echo "::endgroup::"
-            fi
             # A few frames as pictures (1, 1.5, 2, 3, 6, 9 s; the app starts about 1 s in) so a person can see what was recorded.
             for at in 1 1.5 2 3 6 9; do
               ffmpeg -hide_banner -loglevel error -nostdin -y -ss "$at" -i "$video" -frames:v 1 \
@@ -291,47 +159,6 @@ jobs:
             fi
           done
           exit "$failed"
-
-      # openbox does not honour a requested position, so only the size is checked on X11.
-      - name: Check that a restart restores the window size (Ubuntu)
-        if: runner.os == 'Linux' && always() && !cancelled()
-        timeout-minutes: 2
-        run: |
-          set -euo pipefail
-          mkdir -p window-evidence
-          export XDG_DATA_HOME="$RUNNER_TEMP/restart-data"
-          title='Video All-in-One'
-          start() {
-            target/debug/vaio-desktop >>window-evidence/restart-app.log 2>&1 &
-            app=$!
-            for attempt in {1..150}; do
-              if xwininfo -name "$title" >/dev/null 2>&1; then sleep 3; return 0; fi
-              sleep 0.1
-            done
-            echo '::error::the main window did not open'
-            return 1
-          }
-          measure() { xwininfo -name "$title" | awk '/Width:/ {w=$2} /Height:/ {h=$2} END {print w "x" h}'; }
-          stop() {
-            wmctrl -c "$title"
-            for attempt in {1..100}; do
-              if ! kill -0 "$app" 2>/dev/null; then wait "$app"; return 0; fi
-              sleep 0.1
-            done
-            kill "$app"
-            echo '::error::the app did not quit'
-            return 1
-          }
-          start
-          wmctrl -r "$title" -e 0,-1,-1,1100,700
-          sleep 1.5
-          before=$(measure)
-          stop
-          start
-          after=$(measure)
-          stop
-          echo "before=$before after=$after" | tee window-evidence/restart.log
-          [ "$before" = 1100x700 ] && [ "$after" = "$before" ]
 
       - name: Check that a restart restores size, position and maximized (Windows)
         if: runner.os == 'Windows' && always() && !cancelled()
