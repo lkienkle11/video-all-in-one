@@ -1,3 +1,5 @@
+mod watchdog;
+
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     px, size, AppContext, Bounds, Entity, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -91,6 +93,7 @@ fn open_with_state(
     Entity<AppState>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    let setup = watchdog::phase("setup");
     cx.update(gpui_kit::init);
     let (tx, rx) = mpsc::unbounded_channel();
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -132,6 +135,7 @@ fn open_with_state(
         (window, view, state)
     });
     cx.run_until_parked();
+    drop(setup);
     (window, view, state, tx)
 }
 
@@ -745,6 +749,7 @@ fn open_with_stored_jobs_zoom(
     Entity<WorkspaceView>,
     mpsc::UnboundedSender<JobEvent>,
 ) {
+    let setup = watchdog::phase("setup");
     cx.update(gpui_kit::init);
     cx.update(|cx| {
         gpui_kit::component::Theme::global_mut(cx).font_size = px(font_size);
@@ -799,6 +804,7 @@ fn open_with_stored_jobs_zoom(
         .unwrap()
     });
     cx.run_until_parked();
+    drop(setup);
     (window, view, tx)
 }
 
@@ -1683,6 +1689,7 @@ async fn details_copy_writes_the_full_details(cx: &mut TestAppContext) {
 }
 
 async fn make_clip_secs(dir_name: &str, secs: u32) -> PathBuf {
+    let _phase = watchdog::phase("fixture");
     let path = directory(dir_name).join("clip.mp4");
     let fixture = path.clone();
     let duration = secs.to_string();
@@ -1713,6 +1720,7 @@ async fn make_clip_secs(dir_name: &str, secs: u32) -> PathBuf {
 }
 
 async fn wait_for_preview_loaded(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle) {
+    let _phase = watchdog::phase("wait");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         cx.run_until_parked();
@@ -1739,6 +1747,7 @@ async fn wait_for_preview_position(
     handle: gpui_kit::AnyWindowHandle,
     mut predicate: impl FnMut(u64) -> bool,
 ) -> String {
+    let _phase = watchdog::phase("wait");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     loop {
         cx.run_until_parked();
@@ -2445,6 +2454,7 @@ fn open_with_zoom_and_scheduler(
     use vaio_media::export_runner::FfmpegExportRunner;
     use vaio_storage::{Database, SqliteJobStore};
 
+    let setup = watchdog::phase("setup");
     cx.update(gpui_kit::init);
     cx.update(|cx| {
         gpui_kit::component::Theme::global_mut(cx).font_size = px(font_size);
@@ -2513,6 +2523,7 @@ fn open_with_zoom_and_scheduler(
         .unwrap()
     });
     cx.run_until_parked();
+    drop(setup);
     (handle, view)
 }
 
@@ -2527,6 +2538,7 @@ fn open_with_zoom(
 }
 
 async fn make_named_clip(dir_name: &str, file_name: &str, secs: u32) -> PathBuf {
+    let _phase = watchdog::phase("fixture");
     let path = directory(dir_name).join(file_name);
     let fixture = path.clone();
     let duration = secs.to_string();
@@ -3148,4 +3160,35 @@ async fn unmounting_focused_details_control_moves_focus_to_visible_element(
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn every_window_opener_is_a_watched_setup_phase(cx: &mut TestAppContext) {
+    assert!(watchdog::finished_phases().is_empty());
+    let _ = open(cx, Language::English);
+    assert_eq!(watchdog::finished_phases(), vec!["setup"]);
+    let _ = open_with_stored_jobs(cx, Language::English, Vec::new());
+    assert_eq!(watchdog::finished_phases(), vec!["setup"; 2]);
+    let _ = open_with_zoom(cx, Language::English, 16., 1200., 800.);
+    assert_eq!(watchdog::finished_phases(), vec!["setup"; 3]);
+}
+
+#[gpui_kit::test]
+async fn clips_and_preview_waits_are_watched_phases(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let (handle, view, _) = open(cx, Language::English);
+    make_clip_secs("watched-clip", 5).await;
+    let clip = make_named_clip("watched-named-clip", "clip.mp4", 5).await;
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    wait_for_preview_loaded(cx, handle).await;
+    wait_for_preview_position(cx, handle, |_| true).await;
+    assert_eq!(
+        watchdog::finished_phases(),
+        vec!["setup", "fixture", "fixture", "wait", "wait"]
+    );
 }

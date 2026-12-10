@@ -134,13 +134,14 @@ jobs:
 
       # Ubuntu 22.04: the libraries GPUI needs to build (list taken from Zed's script/linux) and
       # the ffmpeg command for the tests. libmpv comes from our own build, not from apt.
+      # gdb is for the stack dump of a hanging test (see the Ubuntu test step).
       - name: Install FFmpeg and GPUI build libraries (Ubuntu)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake \
-            ffmpeg \
+            ffmpeg gdb \
             libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev \
             libxkbcommon-x11-dev libvulkan1 libzstd-dev
 
@@ -193,26 +194,45 @@ jobs:
         if: matrix.task == 'test' && matrix.target != 'macos-intel' && matrix.target != 'ubuntu-22.04'
         run: cargo test --locked --workspace --no-fail-fast
 
-      # Ubuntu: a test there hangs. This step prints the machine, lists the busiest processes
-      # every 30 seconds (a leaked ffmpeg or mpv shows), and runs the tests with their output
-      # shown, so the phase timings and the watchdog report of apps/desktop/tests/watchdog name
-      # the stuck test. --test-threads=4 is the default of a 4 vCPU runner, set here so the load
-      # does not change with the runner size.
+      # Ubuntu: a test there hangs. The tests run one at a time, so they do not compete for the
+      # 4 cores, and with their output shown, so the phase timings and the watchdog report of
+      # apps/desktop/tests/watchdog name the stuck test. In the background the step lists the
+      # busiest processes every 30 seconds (a leaked ffmpeg or mpv shows), and dumps the native
+      # stacks of a test process older than 100 seconds, again every 60 seconds while it lives,
+      # at most 5 times (a healthy serial binary can pass 100 seconds before a later test hangs).
+      # It looks every 10 seconds, and the watchdog ends a stuck test at about 120 seconds.
       - name: Test (Ubuntu, with diagnostics)
         if: matrix.task == 'test' && matrix.target == 'ubuntu-22.04'
         run: |
           nproc
           free -m
           uptime
+          tick=0
+          # Both are indexed by pid: dumps taken, and the age from which the next one is due.
+          dumps=()
+          due=()
           while true; do
-            sleep 30
-            echo "--- busiest processes ($(date +%T)) ---"
-            # sed reads all of ps output, so ps never gets SIGPIPE (head would end the loop)
-            ps -eo pid,etime,pcpu,pmem,args --sort=-pcpu | sed -n '1,8p' || true
+            sleep 10
+            tick=$((tick + 1))
+            if [ $((tick % 3)) -eq 0 ]; then
+              echo "--- busiest processes ($(date +%T)) ---"
+              # sed reads all of ps output, so ps never gets SIGPIPE (head would end the loop)
+              ps -eo pid,etime,pcpu,pmem,args --sort=-pcpu | sed -n '1,8p' || true
+            fi
+            # Match the program path only: rustc also names target/debug/deps in its arguments.
+            for entry in $(ps -ww -eo pid=,etimes=,args= | awk '$2 > 100 && $3 ~ /target\/debug\/deps\// { print $1 ":" $2 }' || true); do
+              pid=${entry%:*}
+              age=${entry#*:}
+              [ "${dumps[pid]:-0}" -lt 5 ] && [ "$age" -ge "${due[pid]:-0}" ] || continue
+              dumps[pid]=$((${dumps[pid]:-0} + 1))
+              due[pid]=$((age + 60))
+              echo "--- native stacks ${dumps[pid]} of 5 of test process $pid, age ${age}s ($(date +%T)) ---"
+              sudo timeout 60 gdb -batch -p "$pid" -ex "thread apply all bt 30" < /dev/null 2>&1 || true
+            done
           done &
           watcher=$!
           trap 'kill "$watcher" 2> /dev/null || true' EXIT
-          cargo test --locked --workspace --no-fail-fast -- --test-threads=4 --nocapture
+          cargo test --locked --workspace --no-fail-fast -- --test-threads=1 --nocapture
 
       - name: Test (without the desktop window tests)
         if: matrix.task == 'test' && matrix.target == 'macos-intel'
