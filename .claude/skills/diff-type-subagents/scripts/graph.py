@@ -126,3 +126,27 @@ def build_plan(tasks_doc, old_plan, base):
                and (t.get("reviews") == "branch" or t.get("reviews") in same)]
     plan = {k: (old_plan or {})[k] for k in KEPT if k in (old_plan or {})}
     return {**plan, "base": base, "tasks": tasks + reviews, "edges": found}
+
+
+def apply(topic):
+    """Rebuild plan.json from tasks.json. Returns the ids added or changed. A task that ran stays."""
+    old = dta.read_json(topic / "plan.json", default={})
+    base = old.get("base") or dta.git_text(topic, "rev-parse", "--show-toplevel")
+    plan = build_plan(dta.read_json(topic / "tasks.json"), old, base)
+    was = {t["id"]: t for t in old.get("tasks", [])}
+    now = {t["id"]: i for i, t in enumerate(plan["tasks"])}
+    for tid, before in was.items():
+        if not dta.ledger(topic, tid)["runs"] or before.get("work", before.get("kind")) == "review":
+            continue
+        after = plan["tasks"][now[tid]] if tid in now else None
+        paths = before.get("allowed_paths", [])
+        if after is None or after["work"] != before.get("work") \
+                or any(not dta.path_allowed(x, after.get("allowed_paths", [])) for x in paths):
+            raise Refused(f"{tid} already ran: it cannot be removed, changed to other work or lose files; "
+                          "add a new task instead")
+        plan["tasks"][now[tid]] = {**before, "depends_on": after["depends_on"],
+                                   **({"allowed_paths": after["allowed_paths"]} if paths else {})}
+    changed = [t["id"] for t in plan["tasks"] if t.get("work") != "review" and t.get("kind") != "review"
+               and any(was.get(t["id"], {}).get(k) != t.get(k) for k in ("title", "work", "allowed_paths"))]
+    dta.write_json(topic / "plan.json", plan)
+    return changed

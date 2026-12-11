@@ -2150,9 +2150,13 @@ def approved_or_loaded(topic):
     """Finished runs can be checked even if a model was just marked unusable."""
     try:
         return load_plan(topic)
-    except Refused:
+    except Refused as refused:
         raw = read_json(topic / "plan.json")
         for t in raw["tasks"]:
+            t.setdefault("kind", steps.WORK.get(t.get("work"), {}).get("kind"))
+            t.setdefault("work", t["kind"])
+            if not t["kind"] or not t.get("rows"):
+                raise refused
             t["writes"] = t["kind"] == "write"
             for r in t["rows"]:
                 r.setdefault("effort", "-")
