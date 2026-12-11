@@ -71,30 +71,46 @@ def answer(root, args):
     return next_block(ctx.root)
 
 
-def project_hook(topic, family):
-    """Claude Code reads the hook from SKILL.md; these hosts only from a file in the project."""
-    where = {"openai": ".codex/hooks.json", "google": ".agents/hooks.json"}.get(family)
-    if not where:
-        return ""
-    base = Path(dta.project_of(topic))
-    path, guard = base / where, Path(__file__).resolve().parent / "guard_hook.py"
-    if path.exists():
-        if "guard_hook.py" in path.read_text(encoding="utf-8"):
-            return ""
-        return f"Tell the user: {where} already exists, so edits are not blocked until guard_hook.py is added to it."
-    hook = [{"hooks": [{"type": "command", "command": f"python3 {shlex.quote(str(guard))}", "timeout": 30}]}]
-    if family == "google":
-        hook[0]["matcher"] = "run_command|write_file|edit_file"
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"hooks" if family == "openai" else "diff-type-subagents": {"PreToolUse": hook}}),
-                    encoding="utf-8")
-    exclude = base / subprocess.run(["git", "-C", str(base), "rev-parse", "--git-path", "info/exclude"],
-                                    capture_output=True, text=True).stdout.strip()
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    with exclude.open("a", encoding="utf-8") as out:
-        out.write(f"\n{where}\n")
-    return (f"Tell the user: I added {where}. In Codex run /hooks once and trust it; until then edits are not blocked."
-            if family == "openai" else "")
+def hook_files(who, guard):
+    """(path in the project, content) for hosts that do not read SKILL.md's hook. Claude Code does."""
+    run = {"type": "command", "command": f"python3 {shlex.quote(str(guard))}"}
+    pre = lambda matcher, **more: [{**({"matcher": matcher} if matcher else {}), "hooks": [{**run, **more}]}]
+    if "goose" in who:
+        folder = ".agents/plugins/diff-type-subagents/"
+        return [(folder + "plugin.json", {"name": "diff-type-subagents", "version": "1.0.0",
+                                          "description": "No changes while a question is open"}),
+                (folder + "hooks/hooks.json", {"hooks": {"PreToolUse": pre("^(shell|write|edit)$")}})]
+    if "gemini cli" in who:
+        return [(".gemini/settings.json", {"hooks": {"BeforeTool": pre("run_shell_command|write_file|replace")}})]
+    if "openai" in who or "codex" in who:
+        return [(".codex/hooks.json", {"hooks": {"PreToolUse": pre("", timeout=30)}})]
+    if "antigravity" in who or "agy" in who or "google" in who:
+        return [(".agents/hooks.json",
+                 {"diff-type-subagents": {"PreToolUse": pre("run_command|write_file|edit_file", timeout=30)}})]
+    return []
+
+
+def project_hook(topic, who):
+    base, notes = None, []
+    for where, content in hook_files(who.lower(), Path(__file__).resolve().parent / "guard_hook.py"):
+        base = base or Path(dta.project_of(topic))
+        path = base / where
+        if path.exists():
+            if "diff-type-subagents" not in path.read_text(encoding="utf-8"):
+                notes.append(f"Tell the user: {where} already exists, so edits are not blocked until guard_hook.py is "
+                             "added to it.")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(content), encoding="utf-8")
+        exclude = base / subprocess.run(["git", "-C", str(base), "rev-parse", "--git-path", "info/exclude"],
+                                        capture_output=True, text=True).stdout.strip()
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as out:
+            out.write(f"\n{where}\n")
+        if where.startswith(".codex"):
+            notes.append(f"Tell the user: I added {where}. In Codex run /hooks once and trust it; until then edits "
+                         "are not blocked.")
+    return "\n".join(notes)
 
 
 def cmd_new(root, args):
@@ -238,7 +254,7 @@ def run(args):
             blocks.store.save_topic(topic, state)
         block = next_block(root)
         if topic:
-            note = project_hook(topic, args.family)
+            note = project_hook(topic, f"{args.name} {args.family}")
             block.body = f"{note}\n\n{block.body}" if note else block.body
         return block
     if args.cmd == "host-probe":

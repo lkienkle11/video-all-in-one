@@ -792,29 +792,6 @@ def cmd_confirm(a):
     print("NEXT: dta.py step")
 
 
-def cmd_check(a):
-    data = registry()
-    problems = []
-    for cli in data["picked"]:
-        if cli == "host":
-            continue
-        _, after, stale = refresh(data, cli)
-        state = "not installed" if not after["installed"] else f"{after['version']}, login={after['login']}"
-        print(f"{cli}: {state}" + (f"  ⚠ version changed, probe again: {', '.join(stale)}" if stale else ""))
-        if not after["installed"] or after["login"] == "no":
-            problems.append(f"{cli}: {adapter(cli).get('login_hint', '')}")
-    save_data("machine.json", data)
-    todo = pending(data)
-    if problems:
-        print("⚠ not usable:", "; ".join(problems))
-    print(f"NEXT: {'machine.py probe (' + ', '.join(todo) + ')' if todo else 'dta.py step'}")
-
-
-def cmd_command(a):
-    print(json.dumps(build(a.cli, a.model, a.effort, a.mode, "<prompt>", run=a.run, web=a.web),
-                     ensure_ascii=False))
-
-
 def cmd_setup(a):
     stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
     names = ["machine.json"] + (["vendors.json"] if a.all else [])
@@ -868,10 +845,6 @@ def main(argv=None):
     add("host-probe", cmd_host_probe, ("--model", {"required": True}), ("--reply-file", {}), *web)
     add("report", cmd_report)
     add("confirm", cmd_confirm, ("--tier", {"action": "append"}), quote)
-    add("check", cmd_check)
-    add("command", cmd_command, ("--cli", {"required": True}), ("--model", {"required": True}), ("--effort", {"default": ""}),
-        ("--mode", {"choices": ["read", "write"], "default": "read"}), ("--run", {"action": "store_true"}),
-        ("--web", {"action": "store_true"}))
     add("setup", cmd_setup, ("--all", {"action": "store_true"}))
     args = ap.parse_args(argv)
     try:

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical gates for diff-type-subagents. Standard library only.
-
-Start every turn with 'step': it prints the one next action. Every command prints what it checked.
-Exit 0 = allowed/passed, exit 1 = refused/failed. A refusal is a stop: fix the cause or ask the user.
-"""
+"""Mechanical gates, called by orchestrate.py. Standard library only. A refusal is a stop."""
 import argparse
 import datetime as dt
 import fnmatch
@@ -1805,18 +1801,6 @@ def cmd_approve(a):
     print("approved:", line)
 
 
-def cmd_next(a):
-    plan = load_plan(a.topic)
-    task = find_task(plan, a.task)
-    slot, why = route(plan, a.topic, task, ledger(a.topic, a.task)["runs"])
-    if slot is None:
-        print(f"{a.task}: no automatic next run. {why}")
-        return
-    info = derive(plan, a.topic)[a.task]
-    print(f"{a.task}: slot {slot} = {row_text(task['rows'][slot])}\n  why: {why}\n  folder: {info['folder']}"
-          f"\n  limit: {info['est']} min")
-
-
 def next_obligation(plan, topic, task, runs):
     run = runs[-1]
     folder = topic / task["id"]
@@ -1886,12 +1870,6 @@ def ready(plan, topic, task, dep):
 
 def cmd_board(a):
     print(board(a.topic))
-
-
-def cmd_prompt(a):
-    plan = load_plan(a.topic)
-    task = find_task(plan, a.task)
-    print(compose(plan, a.topic, task, ledger(a.topic, a.task)["runs"])[0])
 
 
 def cmd_launch(a):
@@ -2484,29 +2462,6 @@ def topic_next(topic):
     return False, ["some tasks wait for their dependencies: dta.py board " + here]
 
 
-def cmd_status(a):
-    if not Path(a.root).is_dir():
-        print(f"no handoff root at {a.root}: nothing to resume")
-        return
-    for topic in topics(a.root):
-        topic = topic.resolve()
-        am = topic / "assignments.md"
-        text = am.read_text(encoding="utf-8") if am.exists() else ""
-        head = [l for l in text.split("\n") if re.match(r"(Status|Next step):", l)]
-        print(f"== {topic.name}")
-        print("  " + ("\n  ".join(head) if head else "no assignments.md / no Status line: treat as draft"))
-        if not (topic / "plan.json").exists():
-            print("  no plan.json (older topic): rebuild plan.json from assignments.md and get approval again")
-            continue
-        try:
-            if approval_state(topic) == "changed":
-                print("  WARNING: plan or default flags changed after approval")
-            if any(topic.glob("*/ledger.json")):
-                print(board(topic))
-        except Refused as exc:
-            print("  WARNING:", exc)
-
-
 def cmd_reset_check(a):
     blockers = [f"{f}: run {r.get('run_id')} {r.get('status')}" for f, r in all_runs(a.root) if is_active(f, r)]
     for topic in topics(a.root) if Path(a.root).is_dir() else []:
@@ -2556,8 +2511,6 @@ def main():
     add("render", cmd_render, topic, nxt)
     add("choose", cmd_choose, topic, nxt, (["--strategy"], {"choices": STRATEGIES, "required": True}), quote)
     add("approve", cmd_approve, topic, nxt, quote)
-    add("next", cmd_next, topic, task)
-    add("prompt", cmd_prompt, topic, task)
     add("board", cmd_board, topic)
     add("launch", cmd_launch, topic, task, slot, cwd, (["--detach"], {"action": "store_true"}), *says)
     add("_exec", cmd_exec, (["folder"], {}), (["cwd"], {}), (["limit"], {"type": float}), (["command"], {"nargs": argparse.REMAINDER}))
@@ -2570,7 +2523,6 @@ def main():
     add("integrate", cmd_integrate, topic, task, (["--message"], {"required": True}))
     add("wrapup", cmd_wrapup, topic, (["--merge"], {"action": "store_true"}), (["--clean"], {"action": "store_true"}),
         (["--abandon"], {"action": "store_true"}), (["--keep"], {}), (["--quote"], {}))
-    add("status", cmd_status, root)
     add("reset-check", cmd_reset_check, root)
     args = ap.parse_args()
     try:

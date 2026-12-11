@@ -23,7 +23,7 @@ class Direct(unittest.TestCase):
                 done = p.run(script, *args, direct=False)
                 self.assertEqual(done.returncode, 1)
                 self.assertIn("orchestrate.py", done.stderr)
-            self.assertEqual(p.run("dta.py", "status", direct=False).returncode, 0)
+            self.assertEqual(p.run("dta.py", "reset-check", direct=False).returncode, 0)
 
     def test_a_direct_call_on_the_users_word_is_recorded(self):
         with helpers.Project() as p:

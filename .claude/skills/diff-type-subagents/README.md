@@ -25,4 +25,14 @@ Tell your agent your language. Settings live on your machine, never in a project
 They cannot force the agent to run them, verify that a quoted answer is real, judge taste or review quality, or see writes to git-ignored paths.
 
 ## Hook
-While a question to you is open, it blocks every change to the project; to leave, say "stop the skill". Claude Code takes it from `SKILL.md`. For Codex and Antigravity the orchestrator adds `.codex/hooks.json` or `.agents/hooks.json` to the project (kept out of git, an existing file is not touched); in Codex run `/hooks` once and trust it. It also blocks bypass flags and a spec or plan nobody was asked to write, and asks before `git push/merge/rebase/reset --hard`, downloads, installs and worker CLIs started around the orchestrator.
+While a question to you is open it blocks changes to the project; to leave, say "stop the skill". It also blocks bypass flags and a spec or plan nobody was asked to write, and asks before `git push/merge/rebase/reset --hard`, downloads, installs and workers started around the orchestrator.
+
+| Host | Where | State (2026-12-11) |
+|---|---|---|
+| Antigravity | `.agents/hooks.json`, added by the orchestrator | blocked a live edit |
+| Claude Code | `SKILL.md` header | unit tests only |
+| Codex | `.codex/hooks.json`; run `/hooks` once to trust it | unit tests only |
+| Gemini CLI, goose | `.gemini/settings.json`, `.agents/plugins/` | from their docs, never run |
+| Cursor, aider, opencode | none | instructions only |
+
+Added files stay out of git and an existing file is not touched.

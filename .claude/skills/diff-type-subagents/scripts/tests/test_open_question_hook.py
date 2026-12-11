@@ -61,6 +61,25 @@ class OpenQuestion(unittest.TestCase):
                 self.assertIn(path, (p.base / ".git/info/exclude").read_text())
                 self.assertIn(word, out)
 
+    def test_gemini_and_goose_calls_are_blocked_in_their_own_format(self):
+        with helpers.Project() as p:
+            to_who(p)
+            for event in ({"hook_event_name": "BeforeTool", "tool_name": "replace",
+                           "tool_input": {"file_path": "bill.py"}, "cwd": str(p.base)},
+                          {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command",
+                           "tool_input": {"command": "rm bill.py"}, "cwd": str(p.base)},
+                          {"event": "PreToolUse", "tool_name": "edit", "tool_input": {"path": "bill.py"},
+                           "working_dir": str(p.base)}):
+                self.assertEqual(hook(p, event)["decision"], "block", event)
+
+    def test_gemini_and_goose_get_their_own_project_files(self):
+        for name, family, path in (("Gemini CLI", "google", ".gemini/settings.json"),
+                                   ("goose", "anthropic", ".agents/plugins/diff-type-subagents/hooks/hooks.json")):
+            with helpers.Project() as p:
+                p.orch("new", "--topic", "2026-01-01-test")
+                p.orch("host", "--name", name, "--family", family)
+                self.assertIn("guard_hook.py", (p.base / path).read_text())
+
     def test_an_existing_hook_file_is_left_alone(self):
         with helpers.Project() as p:
             (p.base / ".codex").mkdir()

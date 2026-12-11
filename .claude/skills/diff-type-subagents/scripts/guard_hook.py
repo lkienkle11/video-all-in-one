@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""PreToolUse hook for the orchestrator's own shell and file calls: Claude Code, Codex and Antigravity.
+"""PreToolUse hook for the orchestrator's own shell and file calls: Claude Code, Codex, Antigravity, Gemini, goose.
 
 deny: any change while a question to the user is open; flags that bypass approvals or the sandbox (dta.py adds a vendor's default flags itself; nobody types them);
       creating a spec or plan under docs/superpowers/ before the user said who writes it (dta.py decide).
 ask:  git actions the user must always decide, downloads and installs, worker CLIs started around the scripts.
-Claude Code takes it from the SKILL.md header; Codex and Antigravity from the project file the orchestrator writes.
+Claude Code takes it from the SKILL.md header; the others from the project file the orchestrator writes.
 """
 import json
 import re
@@ -21,7 +21,9 @@ FETCH = (r"(^|[;&|]\s*)(?:sudo\s+)?((?:brew|apt|apt-get|pip|pip3|npm|pnpm|yarn|c
 ASK = r"\bgit\b[^;&|]*\b(push|merge(?!-base)|reset\s+--hard|rebase|branch\s+-D|worktree\s+remove[^;&|]*--force|clean\s+-\w*f)"
 
 
-ANTIGRAVITY = False
+PLAIN = ""                      # set for hosts that answer {"decision": ...}: the word that blocks
+NAMES = {"run_command": "Bash", "run_shell_command": "Bash", "shell": "Bash", "write_file": "Write", "write": "Write",
+         "edit_file": "Edit", "edit": "Edit", "replace": "Edit"}
 READS = {"cd", "ls", "cat", "head", "tail", "rg", "grep", "nl", "wc", "pwd", "which", "echo", "true"}
 GIT_READS = {"status", "diff", "log", "show", "hash-object", "ls-files", "rev-parse"}
 OPEN = ("diff-type-subagents: a question to the user is open, so nothing may be changed. Ask and end your turn. To "
@@ -29,7 +31,10 @@ OPEN = ("diff-type-subagents: a question to the user is open, so nothing may be 
 
 
 def answer(decision, reason):
-    print(json.dumps({"decision": decision, "reason": reason} if ANTIGRAVITY else {"hookSpecificOutput": {
+    if PLAIN == "block" and decision == "ask":          # Gemini and goose cannot ask: their own rules apply
+        passed()
+    print(json.dumps({"decision": PLAIN if decision == "deny" else decision, "reason": reason} if PLAIN else
+                     {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": decision,
         "permissionDecisionReason": reason}}))
@@ -37,7 +42,7 @@ def answer(decision, reason):
 
 
 def passed():
-    if ANTIGRAVITY:
+    if PLAIN:
         print(json.dumps({"decision": "allow"}))      # still subject to the host's own permission rules
     sys.exit(0)
 
@@ -118,14 +123,18 @@ def main():
         data = json.load(sys.stdin)
     except json.JSONDecodeError:
         sys.exit(0)
-    global ANTIGRAVITY
-    tool, given, cwd = data.get("tool_name"), data.get("tool_input") or {}, data.get("cwd") or "."
+    global PLAIN
+    tool, given = data.get("tool_name"), data.get("tool_input") or {}
+    cwd = data.get("cwd") or data.get("working_dir") or "."
     call = data.get("toolCall")
     if call:                                          # Antigravity: same rules, its own names
-        ANTIGRAVITY = True
-        args = call.get("args") or {}
-        tool = {"run_command": "Bash", "write_file": "Write", "edit_file": "Edit"}.get(call.get("name"))
+        PLAIN, tool, args = "deny", call.get("name"), call.get("args") or {}
         given = {"command": args.get("CommandLine", ""), "file_path": args.get("Path", "")}
+    elif data.get("hook_event_name") == "BeforeTool" or "working_dir" in data:      # Gemini, goose
+        PLAIN = "block"
+    if PLAIN:
+        tool = NAMES.get(tool)
+        given = {**given, "file_path": given.get("file_path") or given.get("path", "")}
     command = given.get("command", "")
     command = command[-1] if isinstance(command, list) and command else command or ""
     if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch") and open_question(cwd):
