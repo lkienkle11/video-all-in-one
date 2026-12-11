@@ -132,8 +132,11 @@ def candidates(base, work, weight, caps=None, exclude_family=None):
     prefer = machine.policy()["prefer"].get(work, [])
     want = TIERS.index(weight)
     out = []
-    for key in sorted(machine.registry()["models"]):
+    data = machine.registry()
+    for key in sorted(data["models"]):
         info = machine.model_info(key)
+        if not info.get("selected") or key.split(":")[0] not in data["picked"]:
+            continue                                  # only what the user picked for this delegation
         if info.get("status") != "usable" or not info.get("confirmed") or machine.forbidden_model(key):
             continue
         if any(info.get("caps", {}).get(c) != "yes" for c in caps):
