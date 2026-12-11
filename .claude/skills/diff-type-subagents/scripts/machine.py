@@ -744,49 +744,28 @@ def model_type(caps, status="usable", which=None):
 
 def cmd_report(a):
     data = registry()
-    good, bad, n = [], [], 0
+    good, bad = [], []
     for key, m in data["models"].items():
-        cli, model = key.split(":", 1)
+        cli = key.split(":", 1)[0]
         if not m.get("selected") or cli not in data["picked"]:
             continue
         info = model_info(key)
-        c = info.get("caps", {})
-        if info["status"] == "usable":
-            n += 1
-            label, jobs = model_type(c)
-            if cli == "host":
-                review = "manual"
-            else:
-                review = adapter(cli).get("review", {}).get("name", "manual")
-            note = "confirmed" if m.get("confirmed") else "waiting for your confirmation"
-            if default_flags(cli):
-                if sorted(m.get("flags", [])) == sorted(default_flags(cli)):
-                    note += "; ⚠ runs with: " + " ".join(default_flags(cli))
-                else:
-                    note += "; tested without the default flag: probe again"
-            if forbidden_model(key):
-                note += "; forbidden by policy.json"
-            good.append([n, cli, model, c.get("read"), c.get("read_outside"), c.get("write"), c.get("run"), c.get("web"), label,
-                         ", ".join(jobs), m.get("tier", "Small"), review, note])
-        else:
-            hint = adapter(cli).get('login_hint') if cli != 'host' else ''
-            todo = {"unsupported": "dropped, not asked again",
-                    "unknown": "temporary error (429/quota/5xx/timeout): probe later",
-                    "auth": f"log in again: {hint}",
-                    "stale": "version changed: probe again",
-                    "untested": "not probed: probe",
-                    "unusable": "cannot read or write"}[info["status"]]
-            bad.append([cli, model, info["status"], info.get("detail", "")[:160], todo])
-    print("## Usable models\n")
-    print(table((["#", "Vendor", "Model", "Read", "Read outside folder", "Write", "Run", "Web", "Type", "May be given", "Tier",
-                    "Reviews with", "State"]), good) if good else "(no usable model yet)")
-    if bad:
-        print("\n## Dropped or needing action\n")
-        print(table(["Vendor", "Model", "Status", "Detail", "What to do"], bad))
-    if any(m.get("selected") and m["status"] == "usable" and not m.get("confirmed") for m in data["models"].values()):
-        print("\nASK: paste the tables unchanged, propose a tier (Small/Medium/Heavy/Very heavy) per model with a reason, "
-              "then ask in the user's language whether to change, add or swap any model.\n"
-              "NEXT: machine.py confirm --tier cli:model=Heavy ... --quote \"<their words>\"  (more models: select --add)")
+        if info["status"] != "usable":
+            hint = adapter(cli).get("login_hint") if cli != "host" else ""
+            bad.append(f"{key}: " + {"unsupported": "dropped", "unknown": "temporary error, test later",
+                                     "auth": f"sign in again: {hint}", "stale": "updated, test again",
+                                     "untested": "not tested yet", "unusable": "cannot read or write"}[info["status"]])
+            continue
+        note = []
+        if default_flags(cli):
+            same = sorted(m.get("flags", [])) == sorted(default_flags(cli))
+            note.append("⚠ runs with: " + " ".join(default_flags(cli)) if same else "test again: flags changed")
+        if forbidden_model(key):
+            note.append("not allowed by your rules")
+        good.append([key, ", ".join(model_type(info.get("caps", {}))[1]), m.get("tier", "Small"), "; ".join(note)])
+    print(table(["Model", "Can do", "Strength", "Note"], good) if good else "(no usable model yet)")
+    for line in bad:
+        print("⚠", line)
 
 
 def cmd_confirm(a):

@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from . import helpers
@@ -39,4 +40,16 @@ class Short(unittest.TestCase):
             p.orch("user", "vendors", "--choice", "fake", "--quote", "fake")
             out = p.orch()
             for jargon in ("Version", "Settings folder", "Efforts", "xhigh", "Not installed"):
+                self.assertNotIn(jargon, out)
+
+    def test_the_model_confirmation_is_a_small_table(self):
+        with helpers.Project() as p:
+            data = json.loads((p.home / "machine.json").read_text())
+            for m in data["models"].values():
+                m["confirmed"] = False
+            p.save("machine.json", data)
+            p.task_list()
+            out = p.orch()
+            self.assertIn("| Model | Can do | Strength | Note |", out)
+            for jargon in ("Read outside folder", "Reviews with", "FULL"):
                 self.assertNotIn(jargon, out)

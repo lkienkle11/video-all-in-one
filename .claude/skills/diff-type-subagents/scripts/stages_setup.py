@@ -59,8 +59,7 @@ def machine_stage(ctx):
         return ask(ctx, "probe", f"Models to test: {', '.join(todo)}. Testing costs 2 short calls per model "
                                  "(1 more with a web check). May I test them?", ["yes", "no"])
     if any(data["models"][k]["status"] == "usable" and not data["models"][k].get("confirmed") for k in selected):
-        return ask(ctx, "confirm", call(machine.cmd_report) + "\n\nPropose a tier per model with a reason, then ask "
-                   "whether to change, add or swap any model.", hint="--model <cli:model=Tier> (repeat)")
+        return ask(ctx, "confirm", call(machine.cmd_report) + "\n\nUse these as shown (Strength: Small, Medium, Heavy or Very heavy), or change something?", hint="--model <cli:model=Tier> (repeat)")
     return None
 
 
