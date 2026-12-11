@@ -1,4 +1,3 @@
-"""One test per finding of the whole-branch review, plus the brief limit and the journal."""
 import json
 import os
 import signal

@@ -1,4 +1,3 @@
-"""While a question is open no host may change the project: Claude Code, Codex and Antigravity."""
 import json
 import subprocess
 import sys

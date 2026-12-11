@@ -1,4 +1,3 @@
-"""What the three live runs broke: made-up consent, one identity for every agent, a reviewer that cannot read."""
 import json
 import unittest
 

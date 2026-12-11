@@ -230,6 +230,12 @@ def start(ctx, plan):
             if run["cli"] == "self":
                 return native_block(ctx, t["id"])
             active.append((t["id"], run))
+    due = [str(ctx.topic / t["id"] / "brief.md") for t in plan["tasks"]       # all at once: parallel starts stay close
+           if not (ctx.topic / t["id"] / "brief.md").exists() and not dta.ledger(ctx.topic, t["id"])["runs"]
+           and all(dta.ready(plan, ctx.topic, t, d) for d in t["depends_on"])]
+    if due:
+        return Block("DO", f"Write these briefs, at most {BRIEF_LINES} lines each (shape: "
+                           f"{dta.SKILL_DIR / 'references' / 'templates' / 'brief.md'}):\n" + "\n".join(due), ctx.cmd())
     for t in plan["tasks"]:
         tid, runs = t["id"], dta.ledger(ctx.topic, t["id"])["runs"]
         if any(tid == a for a, _ in active) or dta.task_complete(plan, ctx.topic, t):
@@ -255,9 +261,6 @@ def start(ctx, plan):
                     news = (f"Tell the user first: {tid} did not finish on {dta.row_text(t['rows'][run.get('slot', 0)])} "
                             f"({why}). Next: {dta.row_text(t['rows'][slot])}.\n")
         brief = ctx.topic / tid / "brief.md"
-        if not brief.exists():
-            return Block("DO", f"Write {brief} for {tid} '{t.get('title', 'review')}', at most {BRIEF_LINES} lines "
-                               f"(shape: {dta.SKILL_DIR / 'references' / 'templates' / 'brief.md'}).", ctx.cmd())
         size = sum(1 for x in brief.read_text(encoding="utf-8").splitlines() if x.strip())
         if size > BRIEF_LINES:
             return Block("DO", f"{brief} is {size} lines. Cut it to {BRIEF_LINES} lines: only what the worker needs.",

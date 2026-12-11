@@ -357,11 +357,6 @@ def set_lang(value):
     save_policy(lang=value)
 
 
-def cmd_lang(a):
-    set_lang(a.value)
-    print(f"table language: {a.value}\nNEXT: dta.py step")
-
-
 def table(head, rows):
     cell = lambda v: str(v).replace("|", "\\|").replace("\n", " ")
     return "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head)] +
@@ -834,7 +829,6 @@ def main(argv=None):
     quote = ("--quote", {"required": True})
     web = [("--web-url", {}), ("--web-question", {}), ("--web-expect", {})]
     add("scan", cmd_scan, ("--keep-host", {"action": "store_true"}), ("--lang", {"choices": ["vi", "en"]}))
-    add("lang", cmd_lang, ("value", {"choices": ["vi", "en"]}))
     add("host", cmd_host, ("--name", {"required": True}), ("--family", {"required": True}),
         ("--model", {"action": "append", "default": []}))
     add("vendors", cmd_vendors, ("--pick", {"required": True}), quote)

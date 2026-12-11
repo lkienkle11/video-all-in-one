@@ -1,4 +1,3 @@
-"""Duties of the old reference files that the user must still see and decide."""
 import subprocess
 import sys
 import time
@@ -78,6 +77,8 @@ class SideBySide(unittest.TestCase):
                 p.orch("answer", "--choice", letter, "--quote", letter)
                 p.orch("answer", "--choice", "approve", "--quote", "approved")
                 p.orch("answer", "--choice", "2", "--quote", "2")
+                asked = p.orch()                                    # every brief that is due, in one go
+                self.assertIn(str(topic / "T2" / "brief.md"), asked)
                 drive.briefs(topic, p.plan_json(topic))
                 (topic / "T1" / "brief.md").write_text("FAKE: sleep 8\nFAKE: write src/a.txt\n")
                 first = p.orch()
@@ -120,7 +121,3 @@ class AfterwardsTheUserIsTold(unittest.TestCase):
             finally:
                 drive.ANSWERS.update(cleanup="clean", merge="merge")
             self.assertNotIn("REFUSED", p.orch("user", "setup", "--quote", "set up again"))
-
-
-if __name__ == "__main__":
-    unittest.main()
