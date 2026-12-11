@@ -34,10 +34,10 @@
     "effort": ["--effort", "{effort}"],
     "efforts": ["low", "medium", "high", "xhigh", "max"],
     "modes": {"read": ["--permission-mode", "dontAsk"], "write": ["--permission-mode", "acceptEdits"]},
-    "tools": {"flag": "--allowedTools", "read": ["Read", "Glob", "Grep"], "write": ["Read", "Glob", "Grep", "Edit", "Write"], "run_read": ["Bash(git hash-object *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git status *)"], "run": ["Bash"], "web": ["WebSearch", "WebFetch"]},
+    "tools": {"flag": "--allowedTools", "read": ["Read", "Glob", "Grep"], "write": ["Read", "Glob", "Grep", "Edit", "Write"], "run_read": ["Bash(git hash-object *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git status *)", "Bash(rtk git diff *)", "Bash(rtk git log *)", "Bash(rtk git status *)"], "run": ["Bash"], "web": ["WebSearch", "WebFetch"]},
     "review": {
       "name": "claude /code-review",
-      "argv": ["{bin}", "-p", "/code-review {effort_value}{target}", "--model", "{model}", "{effort}", "--permission-mode", "dontAsk", "--allowedTools", "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)", "{special}"],
+      "argv": ["{bin}", "-p", "/code-review {effort_value}{target}", "--model", "{model}", "{effort}", "--permission-mode", "dontAsk", "--allowedTools", "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *),Bash(rtk git diff *),Bash(rtk git log *),Bash(rtk git status *),Bash(rtk git show *)", "{special}"],
       "target_uncommitted": "",
       "target_base": " {base}...HEAD"
     },

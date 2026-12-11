@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Machine registry for diff-type-subagents (standard library only).
-
-Which vendor CLIs are installed and signed in, which of their models really answer, what each can
-do (read, write, run commands, web), and the default flags a vendor always gets.
-Exit 0 = ok, exit 1 = REFUSED. A refusal is a stop: fix the cause or ask the user.
-"""
+"""Which vendor CLIs and models work on this machine. A refusal is a stop."""
 import argparse
 import datetime as dt
 import fnmatch
@@ -341,22 +336,20 @@ def quick(cli, key=None):
     return None
 
 
-def lang():
-    """Language of the tables the user reads. Everything the agent reads is English."""
+OUTPUT_EN = False   # the orchestrator sets it: it prints English and the agent translates
+
+
+def user_lang():
     return os.environ.get("DTA_LANG") or policy()["lang"]
 
 
-def tr(en, vi, which=None):
-    return vi if (which or lang()) == "vi" else en
+def lang():
+    """Language of the tables the user reads. Everything the agent reads is English."""
+    return "en" if OUTPUT_EN else user_lang()
 
 
 def set_lang(value):
     save_policy(lang=value)
-
-
-def cmd_lang(a):
-    set_lang(a.value)
-    print(f"table language: {a.value}\nNEXT: dta.py step")
 
 
 def table(head, rows):
@@ -374,57 +367,40 @@ def cmd_scan(a):
         raise Refused(f"this configuration was made on '{data['hostname']}', now on '{host}'. Ask the user: "
                       "'setup' (start over) or 'scan --keep-host' (keep it).")
     data["hostname"] = host
-    rows, selectable, missing, changed = [], [], [], []
+    rows, selectable, signed_out, changed = [], [], [], []
     for cli, spec in adapters().items():
         _, seen, stale = refresh(data, cli)
         if stale:
-            changed.append(tr(f"{cli} version changed -> {len(stale)} models must be probed again", f"{cli} đổi version -> {len(stale)} model phải test lại") + f": {', '.join(stale)}")
+            changed.append(f"{cli} was updated: these must be tested again: {', '.join(stale)}")
         if not seen["installed"]:
-            missing.append(cli)
+            continue
+        if seen["login"] == "no":
+            signed_out.append(f"{cli} (`{spec.get('login_hint', '?')}`)")
             continue
         ok = [k for k, m in data["models"].items() if k.startswith(cli + ":") and m["status"] == "usable"]
-        hint = []
-        if ok:
-            hint.append(tr(f"{len(ok)} models tested ok", f"đã test ok {len(ok)} model"))
-        usable = seen["login"] != "no"
-        if usable:
-            selectable.append(cli)
-        login = {"yes": tr("logged in", "đã login"), "no": tr("NOT logged in", "CHƯA login"),
-                 "unknown": tr("no check command; the probe decides", "không có lệnh kiểm; probe sẽ quyết")}[seen["login"]]
-        rows.append([len(selectable) if usable else "—", cli, seen["version"], login,
-                     (tr("⭐ recommended: ", "⭐ nên chọn: ") + ", ".join(hint)) if hint and usable else
-                     ("" if usable else tr("cannot be picked. Login: ", "không chọn được. Login: ") + spec.get('login_hint', '?'))])
+        selectable.append(cli)
+        rows.append([len(selectable), cli, f"⭐ {len(ok)} tested ok" if ok else ""])
     if data.get("host") and data["listed"].get("host", {}).get("models"):
-        h = data["host"]
         selectable.append("host")
-        rows.append([len(selectable), "host", h["name"], tr("running session", "phiên đang chạy"),
-                     ""])
+        rows.append([len(selectable), "host", data["host"]["name"]])
     save_data("machine.json", data)
-    print(f"Settings folder: {home()}")
-    if not (os.environ.get("DTA_LANG") or read_data("policy.json", {}).get("lang")):
-        print("Tables are in English. If the user writes Vietnamese: machine.py lang vi, then scan again.")
     for line in changed:
         print("⚠", line)
-    print(tr("\n## Model vendors on this machine\n", "\n## Hãng model trên máy này\n"))
-    print(table(tr(["#", "Vendor (CLI)", "Version", "Login", "Hint"], ["#", "Hãng (CLI)", "Version", "Login", "Gợi ý"]), rows)
-          if rows else tr("(no CLI found)", "(không thấy CLI nào)"))
-    if missing:
-        print(tr("\nNot installed: ", "\nKhông cài: ") + ", ".join(missing))
+    print("\n## AI tools on this machine\n")
+    print(table(["#", "Tool", "Ready"], rows) if rows else "(no CLI found)")
+    if signed_out:
+        print("\nNot signed in: " + ", ".join(signed_out))
     if not selectable:
         raise Refused("no signed-in vendor. Tell the user to log in, then 'scan' again.")
-    print("\n" + tr("A CLI you use is missing? Type its name: I will read its --help and add it.",
-                    "Thiếu hãng bạn đang dùng? Gõ tên CLI, mình sẽ đọc --help của nó rồi thêm vào."))
-    if 2 <= len(selectable) <= 4:
-        print(f"\nASK: question tool, multi-select, exactly these {len(selectable)} choices: {', '.join(selectable)}; "
-              "'(Recommended)' on ⭐ vendors.")
-    else:
-        print("\nASK: paste the table; the user types the numbers or names (the question tool takes only 2-4 choices).")
-    print("NEXT: machine.py vendors --pick <vendor,vendor> --quote \"<their words>\"")
 
 
 def cmd_host(a):
     """Register the host's own subagent mechanism as a vendor."""
     data = registry()
+    if (data.get("host") or {}).get("family") != a.family:       # another agent: its subagents are not these
+        for key in [k for k in data["models"] if k.startswith("host:")]:
+            del data["models"][key]
+        data["picked"] = [p for p in data["picked"] if p != "host"]
     data["host"] = {"name": a.name, "family": a.family, "model": a.model[0] if a.model else a.name}
     data["scan"]["host"] = {"installed": True, "path": None, "version": a.name, "login": "yes", "checked_at": now()}
     data["listed"]["host"] = {"at": now(), "models": [{"id": m} for m in a.model]}
@@ -496,47 +472,27 @@ def cmd_models(a):
     data = registry()
     if not data["picked"]:
         raise Refused("pick vendors first: scan, then vendors")
-    numbering, n = [], 0
+    numbering = []
     for cli in data["picked"]:
-        spec = {} if cli == "host" else adapter(cli)
         listed = data["listed"]["host"]["models"] if cli == "host" else list_models(cli, data)
         data["listed"][cli] = {"at": now(), "models": listed}
         known = [k.split(":", 1)[1] for k in data["models"] if k.startswith(cli + ":")]
         ids = [m["id"] for m in listed]
         shown = [m for m in listed if a.all or not m.get("hidden")]
-        shown += [{"id": m, "added": True} for m in dict.fromkeys(known) if m not in ids]
+        shown += [{"id": m} for m in dict.fromkeys(known) if m not in ids]
         rows = []
         for m in shown:
             key = f"{cli}:{m['id']}"
-            n += 1
+            if forbidden_model(key):                       # a model nobody can pick only adds noise
+                continue
             numbering.append(key)
-            old = data["models"].get(key, {})
-            note, star = [], ""
-            if old.get("status") == "usable":
-                note.append(tr("tested ok", "đã test ok"))
-                star = "⭐"
-            elif old.get("status"):
-                note.append(tr("last probe: ", "lần test trước: ") + old['status'])
-            if m.get("upgrade"):
-                note.append(tr("vendor suggests ", "hãng gợi ý chuyển sang ") + m['upgrade'])
-                if old.get("status") != "usable":
-                    star = ""
-            if m.get("added"):
-                note.append(tr("not in the CLI list (added by you, or removed)", "không có trong list của CLI (bạn thêm hoặc đã bị gỡ)"))
-            if forbidden_model(key):
-                star = ""
-                note.append(tr("forbidden by policy.json: cannot be picked", "bị cấm trong policy.json: không chọn được"))
-            rows.append([n, m["id"], star, ", ".join(m.get("efforts", spec.get("efforts", []))) or "—", "; ".join(note)])
-        print(f"\n## {cli} ({len(rows)} model)")
-        if spec.get("list_note"):
-            print(f"Note: {spec['list_note']}")
-        print(table(tr(["#", "Model", "⭐", "Efforts", "Note"], ["#", "Model", "⭐", "Effort hỗ trợ", "Ghi chú"]), rows) if rows else
-              tr("(no list: the user types model names)", "(không lấy được list: bảo user gõ tên model)"))
+            status = data["models"].get(key, {}).get("status")
+            note = "tested ok" if status == "usable" else f"last test: {status}" if status else ""
+            rows.append([len(numbering), m["id"], note])
+        print(f"\n## {cli}")
+        print(table(["#", "Model", "Note"], rows) if rows else "(no list: the user types model names)")
     data["numbering"] = numbering
     save_data("machine.json", data)
-    print("\nASK: paste these tables unchanged (no question box) with your advice on which model for what. "
-          "Do not ask about effort. The user types numbers or cli:model; names outside the list are allowed.")
-    print("NEXT: machine.py select --pick <n,n,cli:model> --quote \"<their words>\"")
 
 
 def cmd_select(a):
@@ -756,73 +712,50 @@ def cmd_host_probe(a):
 def model_type(caps, status="usable", which=None):
     """(label, work it may be given). Code needs read, write and run; deep research needs web."""
     if status != "usable":
-        return tr("unused", "không dùng", which), []
+        return "unused", []
     web = caps.get("web") == "yes"
     jobs = []
     if all(caps.get(c) == "yes" for c in ("read", "write", "run")):
-        label, jobs = tr("FULL (read-write-run)", "FULL (đọc-ghi-chạy)", which), ["code", "docs"]
+        label, jobs = "FULL (read-write-run)", ["code", "docs"]
     elif caps.get("write") == "yes":
         jobs = ["docs"]
         if caps.get("read") == "yes":
-            label = tr("DOCS (read-write)", "DOCS (đọc-ghi)", which)
+            label = "DOCS (read-write)"
         elif caps.get("run") == "yes":
-            label = tr("DOCS (write-run)", "DOCS (ghi-chạy)", which)
+            label = "DOCS (write-run)"
         else:
-            label = tr("DOCS (write only)", "DOCS (chỉ ghi)", which)
+            label = "DOCS (write only)"
     else:
-        label = tr("READ ONLY", "CHỈ ĐỌC", which)
+        label = "READ ONLY"
     if caps.get("read") == "yes":
-        jobs += [tr("research", "nghiên cứu", which), "review"] + ([tr("deep research", "nghiên cứu sâu", which)] if web else [])
+        jobs += ["research", "review"] + (["deep research"] if web else [])
     return label + (" +web" if web else ""), jobs
 
 
 def cmd_report(a):
     data = registry()
-    good, bad, n = [], [], 0
+    good, bad = [], []
     for key, m in data["models"].items():
-        cli, model = key.split(":", 1)
+        cli = key.split(":", 1)[0]
         if not m.get("selected") or cli not in data["picked"]:
             continue
         info = model_info(key)
-        c = info.get("caps", {})
-        if info["status"] == "usable":
-            n += 1
-            label, jobs = model_type(c)
-            if cli == "host":
-                review = tr("manual", "tay (manual)")
-            else:
-                review = adapter(cli).get("review", {}).get("name", tr("manual", "tay (manual)"))
-            note = tr("confirmed", "đã xác nhận") if m.get("confirmed") else tr("waiting for your confirmation", "chờ bạn xác nhận")
-            if default_flags(cli):
-                if sorted(m.get("flags", [])) == sorted(default_flags(cli)):
-                    note += tr("; ⚠ runs with: ", "; ⚠ chạy với cờ: ") + " ".join(default_flags(cli))
-                else:
-                    note += tr("; tested without the default flag: probe again", "; test khi chưa có cờ mặc định: probe lại")
-            if forbidden_model(key):
-                note += tr("; forbidden by policy.json", "; bị cấm trong policy.json")
-            good.append([n, cli, model, c.get("read"), c.get("read_outside"), c.get("write"), c.get("run"), c.get("web"), label,
-                         ", ".join(jobs), m.get("tier", "Small"), review, note])
-        else:
-            hint = adapter(cli).get('login_hint') if cli != 'host' else ''
-            todo = {"unsupported": tr("dropped, not asked again", "đã loại, không hỏi lại"),
-                    "unknown": tr("temporary error (429/quota/5xx/timeout): probe later", "lỗi tạm (429/quota/5xx/timeout): probe lại sau"),
-                    "auth": tr(f"log in again: {hint}", f"login lại: {hint}"),
-                    "stale": tr("version changed: probe again", "đổi version: probe lại"),
-                    "untested": tr("not probed: probe", "chưa test: probe"),
-                    "unusable": tr("cannot read or write", "không đọc/ghi được")}[info["status"]]
-            bad.append([cli, model, info["status"], info.get("detail", "")[:160], todo])
-    print(tr("## Usable models\n", "## Model khả dụng\n"))
-    print(table(tr(["#", "Vendor", "Model", "Read", "Read outside folder", "Write", "Run", "Web", "Type", "May be given", "Tier",
-                    "Reviews with", "State"],
-                   ["#", "Hãng", "Model", "Đọc", "Đọc ngoài thư mục", "Ghi", "Chạy lệnh", "Web", "Loại", "Được giao", "Tier",
-                    "Review bằng", "Trạng thái"]), good) if good else tr("(no usable model yet)", "(chưa có model nào dùng được)"))
-    if bad:
-        print(tr("\n## Dropped or needing action\n", "\n## Bị loại hoặc cần xử lý\n"))
-        print(table(tr(["Vendor", "Model", "Status", "Detail", "What to do"], ["Hãng", "Model", "Tình trạng", "Chi tiết", "Việc cần làm"]), bad))
-    if any(m.get("selected") and m["status"] == "usable" and not m.get("confirmed") for m in data["models"].values()):
-        print("\nASK: paste the tables unchanged, propose a tier (Small/Medium/Heavy/Very heavy) per model with a reason, "
-              "then ask in the user's language whether to change, add or swap any model.\n"
-              "NEXT: machine.py confirm --tier cli:model=Heavy ... --quote \"<their words>\"  (more models: select --add)")
+        if info["status"] != "usable":
+            hint = adapter(cli).get("login_hint") if cli != "host" else ""
+            bad.append(f"{key}: " + {"unsupported": "dropped", "unknown": "temporary error, test later",
+                                     "auth": f"sign in again: {hint}", "stale": "updated, test again",
+                                     "untested": "not tested yet", "unusable": "cannot read or write"}[info["status"]])
+            continue
+        note = []
+        if default_flags(cli):
+            same = sorted(m.get("flags", [])) == sorted(default_flags(cli))
+            note.append("⚠ runs with: " + " ".join(default_flags(cli)) if same else "test again: flags changed")
+        if forbidden_model(key):
+            note.append("not allowed by your rules")
+        good.append([key, ", ".join(model_type(info.get("caps", {}))[1]), m.get("tier", "Small"), "; ".join(note)])
+    print(table(["Model", "Can do", "Strength", "Note"], good) if good else "(no usable model yet)")
+    for line in bad:
+        print("⚠", line)
 
 
 def cmd_confirm(a):
@@ -849,29 +782,6 @@ def cmd_confirm(a):
     print("NEXT: dta.py step")
 
 
-def cmd_check(a):
-    data = registry()
-    problems = []
-    for cli in data["picked"]:
-        if cli == "host":
-            continue
-        _, after, stale = refresh(data, cli)
-        state = "not installed" if not after["installed"] else f"{after['version']}, login={after['login']}"
-        print(f"{cli}: {state}" + (f"  ⚠ version changed, probe again: {', '.join(stale)}" if stale else ""))
-        if not after["installed"] or after["login"] == "no":
-            problems.append(f"{cli}: {adapter(cli).get('login_hint', '')}")
-    save_data("machine.json", data)
-    todo = pending(data)
-    if problems:
-        print("⚠ not usable:", "; ".join(problems))
-    print(f"NEXT: {'machine.py probe (' + ', '.join(todo) + ')' if todo else 'dta.py step'}")
-
-
-def cmd_command(a):
-    print(json.dumps(build(a.cli, a.model, a.effort, a.mode, "<prompt>", run=a.run, web=a.web),
-                     ensure_ascii=False))
-
-
 def cmd_setup(a):
     stamp = dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
     names = ["machine.json"] + (["vendors.json"] if a.all else [])
@@ -883,8 +793,26 @@ def cmd_setup(a):
     print("NEXT: machine.py scan  (kept: policy.json" + ("" if a.all else ", extra vendors") + ")")
 
 
+GUARDED = {"scan", "lang", "host", "vendors", "models", "select", "probe", "host-probe", "confirm", "setup"}
+DIRECT_HELP = "only when orchestrate.py is broken: the user's words allowing this direct call (recorded)"
+
+
+def guard(script, args, guarded):
+    """State changes go through orchestrate.py; a direct call needs the user's word and is written down."""
+    if args.cmd not in guarded:
+        return
+    said = (args.user_says_direct or "").strip()
+    if not said:
+        raise Refused(f"'{args.cmd}' is run by the orchestrator: python3 {SKILL_DIR / 'scripts' / 'orchestrate.py'}  "
+                      "(a direct call needs --user-says-direct with the user's words)")
+    home().mkdir(parents=True, exist_ok=True)
+    with (home() / "direct-calls.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": now(), "script": script, "cmd": args.cmd, "quote": said}, ensure_ascii=False) + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--user-says-direct", help=DIRECT_HELP)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, *specs):
@@ -896,7 +824,6 @@ def main(argv=None):
     quote = ("--quote", {"required": True})
     web = [("--web-url", {}), ("--web-question", {}), ("--web-expect", {})]
     add("scan", cmd_scan, ("--keep-host", {"action": "store_true"}), ("--lang", {"choices": ["vi", "en"]}))
-    add("lang", cmd_lang, ("value", {"choices": ["vi", "en"]}))
     add("host", cmd_host, ("--name", {"required": True}), ("--family", {"required": True}),
         ("--model", {"action": "append", "default": []}))
     add("vendors", cmd_vendors, ("--pick", {"required": True}), quote)
@@ -907,13 +834,10 @@ def main(argv=None):
     add("host-probe", cmd_host_probe, ("--model", {"required": True}), ("--reply-file", {}), *web)
     add("report", cmd_report)
     add("confirm", cmd_confirm, ("--tier", {"action": "append"}), quote)
-    add("check", cmd_check)
-    add("command", cmd_command, ("--cli", {"required": True}), ("--model", {"required": True}), ("--effort", {"default": ""}),
-        ("--mode", {"choices": ["read", "write"], "default": "read"}), ("--run", {"action": "store_true"}),
-        ("--web", {"action": "store_true"}))
     add("setup", cmd_setup, ("--all", {"action": "store_true"}))
     args = ap.parse_args(argv)
     try:
+        guard("machine.py", args, GUARDED)
         args.fn(args)
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)

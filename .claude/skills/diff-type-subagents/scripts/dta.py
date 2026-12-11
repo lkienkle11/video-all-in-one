@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanical gates for diff-type-subagents. Standard library only.
-
-Start every turn with 'step': it prints the one next action. Every command prints what it checked.
-Exit 0 = allowed/passed, exit 1 = refused/failed. A refusal is a stop: fix the cause or ask the user.
-"""
+"""Mechanical gates, called by orchestrate.py. Standard library only. A refusal is a stop."""
 import argparse
 import datetime as dt
 import fnmatch
@@ -20,15 +16,13 @@ from pathlib import Path
 
 import machine
 import steps
+import timing
 from machine import Refused, now, TIERS
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 ME = Path(__file__).resolve()
 STATIC_START = "<!-- plan:rest -->"
 PLAN_START, PLAN_END = "<!-- plan:start -->", "<!-- plan:end -->"
-# [Proposed] minutes (estimate, hard maximum) by weight. plan.json "time_budget" or a task's
-# "estimate_min"/"time_limit_min" override them.
-TIME_BUDGET = {"Small": [5, 15], "Medium": [10, 20], "Heavy": [20, 40], "Very heavy": [35, 60]}
 STRATEGIES = ["sequential", "parallel", "worktree", "worktree-parallel"]
 RESUME_MAX = 2         # resumes of the same row after a timeout, then ask
 SERVER_WAIT_S = 120    # wait before retrying the same row after a server error
@@ -186,9 +180,8 @@ def uses_worktrees(plan):
 
 
 def budget(plan, task):
-    est, top = {**TIME_BUDGET, **plan.get("time_budget", {})}[task["weight"]]
-    top = task.get("time_limit_min", top)
-    return task.get("estimate_min", min(est, top)), top
+    """Minutes of a task: its estimate, which is also the limit."""
+    return timing.estimate(task)
 
 
 def needs(task):
@@ -200,12 +193,12 @@ def needs(task):
     return list(dict.fromkeys(["read"] + web + (["run_read"] if task.get("run") else []) + extra))
 
 
-def work_name(task, vi=True):
+def work_name(task):
     if task["kind"] == "research" and task.get("deep"):
-        return "nghiên cứu sâu" if vi else "deep research"
+        return "deep research"
     if task["kind"] == "review":
         return "review"
-    return steps.label(task["work"], vi)
+    return steps.label(task["work"])
 
 
 def repo_writer(task):
@@ -353,8 +346,13 @@ def load_plan(topic, strict=None):
         for key in ("id", "title", "weight", "rows", "why"):
             if t.get(key) in (None, "", []):
                 errors.append(f"{tid}: missing '{key}'")
-        if t.get("weight") not in TIME_BUDGET:
-            errors.append(f"{tid}: weight must be one of {list(TIME_BUDGET)}")
+        if t.get("weight") not in timing.DEFAULTS:
+            errors.append(f"{tid}: weight must be one of {list(timing.DEFAULTS)}")
+        else:
+            try:
+                timing.estimate(t)
+            except Refused as exc:
+                errors.append(str(exc))
         if t["draft"]:
             if t.get("allowed_paths"):
                 errors.append(f"{tid}: a draft step writes only in its own folder: remove allowed_paths "
@@ -536,8 +534,7 @@ def waves(plan, strategy):
 
 
 def totals(plan, rounds):
-    return (sum(max(budget(plan, t)[0] for t in r) for r in rounds),
-            sum(max(budget(plan, t)[1] for t in r) for r in rounds))
+    return sum(max(budget(plan, t) for t in r) for r in rounds)
 
 
 def derive(plan, topic):
@@ -570,9 +567,8 @@ def derive(plan, topic):
                     else:
                         folder = str(root / w)
                 # a group that writes nothing needs no worktree: it reads the base
-            est, top = budget(plan, t)
             info[tid] = {"workspace": w, "round": n, "with": [m["id"] for m in members if m is not t],
-                         "folder": folder, "est": est, "max": top,
+                         "folder": folder, "est": budget(plan, t),
                          "group": f"{w}.G{n}" if strategy else "-"}
     return info
 
@@ -599,81 +595,30 @@ def row_text(row):
 def short_row(task, i, slot=True, marks=True):
     row = task["rows"][i]
     if row["cli"] == "self":
-        return machine.tr("chatting agent", "AI đang chat", task.get("lang")) + f" ({row['model']})"
+        return "chatting agent" + f" ({row['model']})"
     mark = f" ({', '.join(row['marks'])})" if marks and row.get("marks") else ""
     return (f"s{i} " if slot else "") + f"{row['cli']}/{row['model']}/{row['effort']}{mark}"
 
 
-def method_text(row, vi=True):
+def method_text(row):
     if row["cli"] == "self":
-        return "AI đang chat tự review" if vi else "the chatting agent reviews"
+        return "the chatting agent reviews"
     method = method_of(row)
     if method == "builtin":
         return machine.adapters()[row["cli"]]["review"]["name"]
     if method == "manual":
-        return "tự review từ đầu theo checklist" if vi else "manual review with the checklist"
+        return "manual review with the checklist"
     return method
 
 
 TEXT = {
-    "vi": {
-        "main": "## Bảng phân công: ai làm, chạy thế nào",
-        "head": ["Task", "Việc", "Ai làm", "Đợt", "Sync / Async", "Song song với", "Worktree nhóm", "Nơi chạy", "Est / Max (phút)", "Ai review"],
-        "chain": "## Chuỗi dự phòng khi lỗi",
-        "rules": ["- 429 · lỗi ngay khi spawn · model không hỗ trợ: s1 (cùng hãng) → khác hãng → hỏi bạn",
-                  "- Server 5xx: đợi {w}′, chạy lại đúng model 1 lần → khác hãng → hỏi bạn{route}",
-                  "- Quá Max: dừng, đúng model đó chạy lại làm tiếp (≤{n} lần) → hỏi bạn",
-                  "- Hết quota · lỗi login · bị bác khi review: khác hãng → hỏi bạn",
-                  "- Lỗi không rõ loại: chạy lại cùng slot 1 lần → khác hãng → hỏi bạn"],
-        "route": " (riêng {f}: thử s1 cùng hãng trước)",
-        "chead": ["Task", "s0 (chính)", "s1 cùng hãng, khác model", "s2, s3 khác hãng"],
-        "detail": "## Chi tiết task", "dhead": ["Task", "Được sửa", "Phụ thuộc", "Lý do chọn"],
-        "ripple": "Ripple", "skills": "Skills",
-        "folder": "Thư mục gốc: `{base}`",
-        "async": "async", "sync": "sync",
-        "mine": "AI tự làm: lỗi thì hỏi bạn", "me": "AI đang chat",
-        "ro": "chỉ đọc", "none": "không", "noreview": "— ({w})",
-        "nodraft": "không (nháp)", "nobase": "không (thư mục gốc)", "final_ws": "gộp các nhóm",
-        "at_base": "thư mục gốc", "at_draft": "nháp {t}/out", "at_ws": "worktree {n}", "at_task": "task worktree {n}",
-        "at_ro": "bản chỉ đọc {n}", "at_final": "bản gộp final",
-        "limits": "Song song tối đa {p} run, tối đa {m} run cùng một model. Est/Max là [Proposed], bạn sửa được.",
-        "lanes": "## Sơ đồ theo đợt (cùng cột = chạy song song)", "lanes_if": "## Sơ đồ theo đợt nếu chọn {x}",
-        "lane": "Nơi chạy", "round": "Đợt {n}",
-        "lane_ws": "worktree nhóm {n}", "lane_task": "↳ task worktree {n} (song song trong nhóm)", "lane_ro": "↳ bản chỉ đọc {n}",
-        "lane_final": "bản gộp final", "lane_base": "thư mục gốc (không worktree)", "lane_draft": "thư mục nháp (không code, không worktree)",
-        "par": "## Cái gì song song với cái gì", "phead2": ["Đợt", "Chạy cùng lúc", "Kiểu song song"],
-        "nopar": "Không đợt nào chạy song song.",
-        "p_ws": "worktree song song ({x})", "p_task": "task worktree song song trong {w}",
-        "p_draft": "task nháp song song (không cần worktree)", "p_read": "task chỉ đọc song song", "p_mix": "nháp / chỉ đọc chạy cùng task khác",
-        "models": "## Model được phân công", "mhead": ["Hãng : model", "Loại", "Tier"], "flags": "Cờ mặc định",
-        "noflags": "Cờ mặc định: không.", "own": "tự làm (hãng {f})",
-        "reviews": "## Review (code và không code)", "rhead": ["Review", "Soát", "Ai review (hãng / model / effort)", "Cách review"],
-        "needs": "Cần bạn duyệt", "yes": "có", "low": " ⚠ cùng hãng người làm",
-        "branch": "toàn bộ (final)",
-        "trees": "## Worktree và branch", "thead": ["Thư mục", "Loại", "Branch", "Tách từ", "Task (đợt)", "Dọn khi"],
-        "kinds": {"workspace": "worktree nhóm", "task": "task worktree (song song)", "ro": "bản chỉ đọc", "final": "bản gộp để review cuối"},
-        "drop": {"workspace": "đã gộp vào base, sạch, bạn đồng ý", "task": "đã merge vào branch nhóm, sạch, bạn đồng ý",
-                 "ro": "sạch, bạn đồng ý", "final": "sạch, bạn đồng ý"},
-        "notrees": "Không tạo worktree hay branch nào.",
-        "drafts": "Bản nháp nằm trong thư mục topic, chỉ vào dự án khi bạn đồng ý (`dta.py publish`).",
-        "prop": "## Đề xuất cách chạy", "phead": ["Chọn", "Cách chạy", "Các đợt (cùng đợt = song song)", "Tổng Est / Max (phút)", "Tạo gì trong git"],
-        "names": ["Tuần tự", "Task song song, không worktree (task ghi vào repo chạy một mình)",
-                  "Gom nhóm theo worktree (worktree song song, trong nhóm tuần tự)", "Worktree nhóm và task worktree song song trong nhóm"],
-        "git": ["không tạo gì", "không tạo gì", "worktree + branch mỗi nhóm; script commit và merge sau review",
-                "worktree mỗi nhóm + task worktree mỗi task ghi song song; script commit và merge sau review"],
-        "best": " (đề xuất)", "same": " (không nhanh hơn {x})",
-        "norepo": "Không có task nào ghi vào repo nên không cần worktree: chỉ có A và B.",
-        "q": "**Bạn chọn {x}?** Sau đó bạn vẫn đổi được người làm, model review, thời gian, task trước khi duyệt.",
-        "chosen": "Cách chạy đã chọn: {s}",
-        "same_rest": "Chuỗi dự phòng, model, review và chi tiết task: không đổi so với bảng vừa xem (đủ trong assignments.md).",
-    },
     "en": {
         "main": "## Assignment table: who does what, how it runs",
-        "head": ["Task", "Work", "Done by", "Round", "Sync / Async", "In parallel with", "Workspace worktree", "Runs in", "Est / Max (min)", "Reviewed by"],
+        "head": ["Task", "Work", "Done by", "Round", "Sync / Async", "In parallel with", "Workspace worktree", "Runs in", "Min", "Reviewed by"],
         "chain": "## Fallback chain on errors",
         "rules": ["- 429 · dies at spawn · unsupported model: s1 (same vendor) → other vendor → ask you",
                   "- Server 5xx: wait {w}′, same model once → other vendor → ask you{route}",
-                  "- Past Max: stop, the same model continues (≤{n}) → ask you",
+                  "- At the limit: stop, the same model continues (≤{n}) → ask you",
                   "- Quota · login · rejected in review: other vendor → ask you",
                   "- Unknown error: same slot once → other vendor → ask you"],
         "route": " ({f}: s1 same vendor first)",
@@ -687,7 +632,7 @@ TEXT = {
         "nodraft": "none (draft)", "nobase": "none (base folder)", "final_ws": "all groups merged",
         "at_base": "base folder", "at_draft": "draft {t}/out", "at_ws": "worktree {n}", "at_task": "task worktree {n}",
         "at_ro": "read-only copy {n}", "at_final": "merged final copy",
-        "limits": "At most {p} runs at once, {m} of one model. Est/Max are [Proposed]; you can change them.",
+        "limits": "At most {p} runs at once, {m} of one model. Minutes are estimates (at most 65) and also the limits; you can change them.",
         "lanes": "## Rounds (same column = parallel)", "lanes_if": "## Rounds if you pick {x}",
         "lane": "Runs in", "round": "Round {n}",
         "lane_ws": "workspace worktree {n}", "lane_task": "↳ task worktree {n} (parallel inside the group)", "lane_ro": "↳ read-only copy {n}",
@@ -706,7 +651,7 @@ TEXT = {
                  "ro": "clean, you agree", "final": "clean, you agree"},
         "notrees": "No worktree or branch is created.",
         "drafts": "Drafts stay in the topic folder; they enter the project only on your word (`dta.py publish`).",
-        "prop": "## Run strategy proposal", "phead": ["Pick", "Strategy", "Rounds (same round = parallel)", "Total Est / Max (min)", "Git changes"],
+        "prop": "## Run strategy proposal", "phead": ["Pick", "Strategy", "Rounds (same round = parallel)", "Total min", "Git changes"],
         "names": ["Sequential", "Parallel tasks, no worktree (a task writing into the repo runs alone)",
                   "Worktree groups (parallel worktrees, sequential inside)", "Worktree groups with parallel task worktrees inside"],
         "git": ["none", "none", "worktree + branch per group; the script commits and merges after review",
@@ -729,26 +674,13 @@ def offered(plan):
     return STRATEGIES if any(repo_writer(t) for t in plan["tasks"]) else STRATEGIES[:2]
 
 
-def best_strategy(plan):
-    times = [totals(plan, waves(plan, s)) for s in offered(plan)]
-    return min(range(len(times)), key=lambda i: (times[i][0], i))
-
-
 def proposal(plan, L):
     choices = offered(plan)
-    results = [(s, waves(plan, s)) for s in choices]
-    times = [totals(plan, r) for _, r in results]
-    best = best_strategy(plan)
     rows = []
-    for i, (_, rounds) in enumerate(results):
-        note = L["best"] if i == best else ""
-        if not note:
-            faster = [j for j in range(i) if times[j][0] <= times[i][0]]
-            if faster:
-                note = L["same"].format(x="ABCD"[faster[-1]])
-        rows.append(["ABCD"[i], L["names"][i] + note,
-                     " → ".join(" + ".join(t["id"] for t in r) for r in rounds),
-                     f"{times[i][0]} / {times[i][1]}", L["git"][i]])
+    for i, strategy in enumerate(choices):
+        rounds = waves(plan, strategy)
+        rows.append(["ABCD"[i], L["names"][i], " → ".join(" + ".join(t["id"] for t in r) for r in rounds),
+                     totals(plan, rounds), L["git"][i]])
     out = [L["prop"], ""] + table(L["phead"], rows)
     if len(choices) == 2:
         out += ["", L["norepo"]]
@@ -904,16 +836,16 @@ def model_rows(plan, L):
     return table(L["mhead"], rows) + ["", L["noflags"]]
 
 
-def review_rows(plan, L, vi):
+def review_rows(plan, L):
     by_id = {t["id"]: t for t in plan["tasks"]}
     out, tastes = [], []
     for t in (t for t in plan["tasks"] if t["kind"] == "review"):
         rows = t["rows"]
         whole = t["reviews"] == "branch"
         targets = [w for w in plan["tasks"] if w["id"] == t["reviews"] or (whole and w["writes"])]
-        target = (L["branch"] if whole else t["reviews"]) + f" ({', '.join(steps.label(w, vi) for w in t['target_works'])})"
-        method = method_text(rows[0], vi)
-        method += "".join(f"; s{i}: {method_text(r, vi)}" for i, r in enumerate(rows) if i and method_text(r, vi) != method_text(rows[0], vi))
+        target = (L["branch"] if whole else t["reviews"]) + f" ({', '.join(steps.label(w) for w in t['target_works'])})"
+        method = method_text(rows[0])
+        method += "".join(f"; s{i}: {method_text(r)}" for i, r in enumerate(rows) if i and method_text(r) != method_text(rows[0]))
         if not whole and any(r["family"] == by_id[t["reviews"]]["rows"][0]["family"] for r in rows):
             method += L["low"]
         out.append([t["id"], target, " / ".join(str(rows[0][k]) for k in ("cli", "model", "effort")), method])
@@ -943,7 +875,7 @@ def detail_rows(plan, L):
     return table(head, rows)
 
 
-def main_rows(plan, topic, L, vi):
+def main_rows(plan, topic, L):
     info = derive(plan, topic)
     strategy = plan.get("strategy")
     by_review = {}
@@ -956,7 +888,7 @@ def main_rows(plan, topic, L, vi):
         if t["kind"] == "review":
             what, reviewer = f"{t['title']} ({t['weight']})", "—"
         else:
-            what = f"{t['title']} ({work_name(t, vi)}, {t['weight']})"
+            what = f"{t['title']} ({work_name(t)}, {t['weight']})"
             if t["id"] in by_review:
                 reviewer = "; ".join(f"{r['id']}: " + "/".join(str(r['rows'][0][k]) for k in ("cli", "model", "effort"))
                                      for r in by_review[t["id"]])
@@ -969,17 +901,18 @@ def main_rows(plan, topic, L, vi):
                      else entry_of(topic, x["folder"])[2] if kind != "base" else L["nobase"])
             run = [x["round"], L["async"] if x["with"] else L["sync"], ", ".join(x["with"]) or "—", group,
                    L["at_" + ("ws" if kind == "workspace" else kind)].format(n=name, t=name)]
-        out.append([t["id"], what, short_row(t, 0, False), *run, f"{x['est']} / {x['max']}", reviewer])
+        out.append([t["id"], what, short_row(t, 0, False), *run, x["est"], reviewer])
     head = L["head"] if strategy else L["head"][:3] + L["head"][8:]
     return table(head, out)
 
 
 def render_tables(plan, topic):
     """Static part (chain, models, reviews, details) comes last so that 'choose' can leave it out when unchanged."""
-    L = TEXT[plan["lang"]]
-    vi = plan["lang"] == "vi"
+    L = TEXT["en"]
     strategy = plan.get("strategy")
-    out = [PLAN_START, L["main"], ""] + main_rows(plan, topic, L, vi)
+    out = [PLAN_START, L["main"], ""] + main_rows(plan, topic, L)
+    if plan.get("edges"):
+        out += ["", "## Why tasks wait", ""] + [f"- {e['task']} after {e['after']}: {e['why']}" for e in plan["edges"]]
     if strategy:
         info = derive(plan, topic)
         out += ["", L["lanes"], ""] + lanes(plan, topic, L)
@@ -991,17 +924,15 @@ def render_tables(plan, topic):
             out += ["", L["drafts"]]
         out += ["", L["chosen"].format(s=f"{'ABCD'[STRATEGIES.index(strategy)]}. {L['names'][STRATEGIES.index(strategy)]}")]
     else:
-        pick = best_strategy(plan)
         out += [""] + proposal(plan, L)
-        out += ["", L["lanes_if"].format(x="ABCD"[pick]), ""] + lanes({**plan, "strategy": offered(plan)[pick]}, topic, L)
-        letters = "A, B, C hay D" if vi else "A, B, C or D"
+        letters = "A, B, C or D"
         if len(offered(plan)) < 4:
-            letters = "A hay B" if vi else "A or B"
+            letters = "A or B"
         out += ["", L["q"].format(x=letters)]
     out += [STATIC_START, L["chain"], ""] + chain_rules(plan, L) + [""] + chain_rows(plan, L)
     out += ["", L["limits"].format(p=plan.get("parallel_limit", 3), m=plan.get("per_model_limit", PER_MODEL_LIMIT))]
     out += ["", L["models"], ""] + model_rows(plan, L)
-    reviews = review_rows(plan, L, vi)
+    reviews = review_rows(plan, L)
     if reviews:
         out += ["", L["reviews"], ""] + reviews
     out += ["", L["detail"], ""] + detail_rows(plan, L) + ["", L["folder"].format(base=plan["base"])]
@@ -1043,6 +974,9 @@ def approval_state(topic):
     if not re.search(r"^Status: approved\b", text, re.M):
         return "draft" if text else "missing"
     m = re.search(r"^Approval: \S+ plan=([0-9a-f]+) ", text, re.M)
+    raw = read_json(topic / "plan.json")
+    if "time_budget" in raw or any("time_limit_min" in t for t in raw.get("tasks", [])):
+        return "changed"  # the older time model: the table has to be shown and approved again
     return "approved" if m and m.group(1) == plan_hash(topic) else "changed"
 
 
@@ -1271,15 +1205,15 @@ def inspect_entries(plan, topic, abandon=False):
         unfinished = [t["id"] for t in plan["tasks"]
                       if folders[t["id"]]["folder"] == e["path"] and not task_complete(plan, topic, t)]
         if unfinished and not abandon:
-            why = machine.tr("unfinished tasks: ", "task chưa xong: ", plan["lang"]) + ", ".join(unfinished)
+            why = "unfinished tasks: " + ", ".join(unfinished)
         elif os.path.realpath(e["path"]) in active:
-            why = machine.tr("a run is active", "đang có run", plan["lang"])
+            why = "a run is active"
         elif exists and dirty(e["path"]):
-            why = machine.tr("uncommitted files", "còn file chưa commit", plan["lang"])
+            why = "uncommitted files"
         elif e["branch"] and git_ok(base, "rev-parse", "--verify", "-q", "refs/heads/" + e["branch"]):
             target = "HEAD"
             if not git_ok(parent, "merge-base", "--is-ancestor", e["branch"], target):
-                why = machine.tr("not merged into ", "chưa merge vào ", plan["lang"]) + ("base" if e["parent"] == "base" else e["parent"])
+                why = "not merged into " + ("base" if e["parent"] == "base" else e["parent"])
         out.append({"name": name, "entry": e, "parent": parent, "exists": exists, "keep": why})
     listed = {e["branch"] for e in data["entries"].values() if e["state"] != "cleaned"}
     branches = git_text(base, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{prefix}").split()
@@ -1347,15 +1281,14 @@ def cmd_wrapup(a):
         ws_save(a.topic, data)
     data = ws_load(a.topic)
     entries, orphans = inspect_entries(plan, a.topic)
-    tr = lambda en, vi: machine.tr(en, vi, plan["lang"])
     rows = [[i["name"], i["entry"]["kind"], i["entry"]["branch"] or "(detached)", data["entries"][i["name"]]["state"],
-             tr("keep: ", "giữ: ") + i["keep"] if i["keep"] else tr("removable", "xoá được")] for i in entries]
-    rows += [["—", tr("leftover branch", "branch thừa"), o["branch"], tr("not recorded", "không có trong sổ"),
-              tr("removable (merged)", "xoá được (đã merge)") if o["merged"] else tr("keep: not merged", "giữ: chưa merge")]
+             "keep: " + i["keep"] if i["keep"] else "removable"] for i in entries]
+    rows += [["—", "leftover branch", o["branch"], "not recorded",
+              "removable (merged)" if o["merged"] else "keep: not merged"]
              for o in orphans]
-    print(tr("\n## Worktrees and branches left\n", "\n## Worktree và branch còn lại\n"))
-    print("\n".join(table(tr(["Name", "Kind", "Branch", "State", "On cleanup"], ["Tên", "Loại", "Branch", "Trạng thái", "Khi dọn"]), rows))
-          if rows else tr("(nothing left: clean)", "(không còn gì: đã sạch)"))
+    print("\n## Worktrees and branches left\n")
+    print("\n".join(table(["Name", "Kind", "Branch", "State", "On cleanup"], rows))
+          if rows else "(nothing left: clean)")
     if rows and not (a.merge or a.clean):
         unmerged = [n for n, e in spaces.items() if not git_ok(base, "merge-base", "--is-ancestor", e["branch"], "HEAD")]
         print("\nASK, in the user's language, one question after the other, default no to both:")
@@ -1421,6 +1354,8 @@ def route(plan, topic, task, runs):
         return None, "already passed review; a new change needs a new task"
     if last.get("review") == "correction":
         return slot, "small correction on the same row"
+    if last.get("reason") == "user-stop":
+        return None, "the user stopped it: ask before it runs again"
     if last.get("review") == "failed":
         reason = "rejected"
     elif last.get("status") == "failed":
@@ -1437,10 +1372,11 @@ def route(plan, topic, task, runs):
                     return i, f"{reason} -> {'same-vendor other model' if role == 'sibling' else 'other vendor'}"
         return None, f"{reason}: no approved row left: ask the user"
 
-    if reason in ("timeout", "stuck"):
-        if trailing(runs, slot, ("timeout", "stuck")) <= RESUME_MAX:
-            return slot, "timeout -> same vendor, same model: continue the remaining work"
-        return None, f"timed out {RESUME_MAX + 1} times on one row: ask the user (split the task or raise Max)"
+    if reason in timing.STOPPED:
+        if trailing(runs, slot, timing.STOPPED) <= RESUME_MAX:
+            return slot, f"{reason} -> same vendor, same model: continue the remaining work"
+        return None, (f"stopped {RESUME_MAX + 1} times on one row: ask the user (continue once more, change the "
+                      "estimate, split the task or use another model)")
     if reason in ("rate-limit", "launch", "model"):
         return pick("sibling", "cross") if rows[slot].get("role", "primary") != "cross" else pick("cross")
     if reason == "server":
@@ -1455,7 +1391,7 @@ def route(plan, topic, task, runs):
 
 
 def classify(folder, run, code, changed):
-    if (folder / "timeout").exists() or code == 124:
+    if (folder / "timeout").exists() or code in (124, 143, -15):
         return "timeout"
     if code == 0:
         return None
@@ -1515,8 +1451,17 @@ def context(plan, topic, task):
     return "\n\n".join(out)
 
 
-def compose(plan, topic, task, previous):
-    """The worker prompt: rules, checklist, brief, and what the previous run left. Nobody copies rules by hand."""
+def limit_for(task, previous, slot=None):
+    """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row."""
+    last = previous[-1] if previous else {}
+    if last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")) \
+            and last.get("estimate_min") in (None, timing.estimate(task)):     # a new estimate starts again
+        return timing.next_limit(last["limit_min"])
+    return timing.estimate(task)
+
+
+def compose(plan, topic, task, previous, limit=None):
+    """The worker prompt: rules, checklist, brief, what the previous run left, and its time."""
     brief = topic / task["id"] / "brief.md"
     if not brief.exists():
         raise Refused(f"no brief.md in {brief.parent}")
@@ -1535,6 +1480,7 @@ def compose(plan, topic, task, previous):
     if last.get("review") == "correction":
         if last.get("brief_sha") == sha(text.encode()):
             raise Refused("correction: first write what to fix into brief.md")
+    parts.append(timing.deadline_block(limit or limit_for(task, previous), now()))
     return "\n\n".join(p for p in parts if p) + "\n", sha(text.encode())
 
 
@@ -1647,6 +1593,11 @@ def preflight(topic, plan, args, host=None):
                 raise Refused(f"pilot: {row['model']}/{row['effort']} has not passed a review of this kind of work yet; "
                               f"{f.name} is its pilot. Wait for that review.")
     real = os.path.realpath(cwd)
+    for other in plan["tasks"]:
+        done = last_run(topic, other["id"]) if other["id"] != task_id else {}
+        if repo_writer(task) and repo_writer(other) and done.get("working_folder") == real and done.get("changed") \
+                and not task_complete(plan, topic, other):
+            raise Refused(f"the work of {other['id']} in this folder is not reviewed and settled yet: wait")
     for f, r in active:
         if r.get("working_folder") == real and (task["writes"] or r.get("writes")):
             raise Refused(f"folder {real} is shared with active run {f.name} and one of them writes")
@@ -1657,7 +1608,9 @@ def rotate(folder, runs):
     if not runs:
         return
     dest = folder / runs[-1]["run_id"]
-    for name in ("done", "exit.code", "launch.pid", "run.log", "result.md", "timeout", "prompt.txt", "command.json"):
+    for name in ("done", "exit.code", "launch.pid", "run.log", "result.md", "timeout", "prompt.txt", "command.json",
+                 "stopped-by-user", "runner.pid",
+                 "handoff.md"):
         if (folder / name).exists():
             dest.mkdir(exist_ok=True)
             os.replace(folder / name, dest / name)
@@ -1667,7 +1620,8 @@ def register(topic, plan, args, host_task_id=None, caller=None):
     """caller: None for a CLI worker, 'host' for a host subagent, 'self' when the chatting agent does the step."""
     with Lock(topic.parent):
         task, row, slot, info, cwd, previous = preflight(topic, plan, args, caller)
-        prompt, brief_sha = compose(plan, topic, task, previous)
+        limit = limit_for(task, previous, slot)
+        prompt, brief_sha = compose(plan, topic, task, previous, limit)
         extra = {}
         if task.get("draft"):
             if not git_ok(plan["base"], "check-ignore", "-q", str(topic.parent)):
@@ -1691,7 +1645,7 @@ def register(topic, plan, args, host_task_id=None, caller=None):
             "writes": task["writes"], "writes_repo": repo_writer(task), "status": "running", "compliance": "pending",
             "review": "pending", "reason": None, "after_violation": getattr(args, "after_violation", None),
             "user_says": getattr(args, "user_says", None), "launched_at": now(), "process_id": None,
-            "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": info["max"],
+            "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": limit,
             "working_folder": os.path.realpath(cwd), "brief_sha": brief_sha,
             "reviews_run": last_run(topic, target).get("run_id") if target else None,
             "baseline": snapshot(plan["base"] if task.get("draft") else cwd),
@@ -1730,7 +1684,7 @@ def stop_signal(signum, frame):
 
 
 def execute(folder, cwd, argv, limit_s):
-    """Run the worker. Past limit_s (the approved Max) it is stopped and the run is a timeout."""
+    """Run the worker. Past limit_s (the approved estimate) it is stopped and the run is a timeout."""
     code = 127
     try:
         with open(folder / "run.log", "wb") as log:
@@ -1741,6 +1695,7 @@ def execute(folder, cwd, argv, limit_s):
                 log.write(f"launch failed: {exc}\n".encode())
             else:
                 (folder / "launch.pid").write_text(str(proc.pid))
+                (folder / "runner.pid").write_text(str(os.getpid()))
                 signal.signal(signal.SIGTERM, stop_signal)
                 try:
                     code = proc.wait(timeout=limit_s)
@@ -1789,8 +1744,19 @@ def show(a, block, plan_id):
           "(every table, every column), then end your turn.")
 
 
+def drop_old_time_keys(topic):
+    raw = read_json(topic / "plan.json", default={})
+    old = "time_budget" in raw or any("time_limit_min" in t for t in raw.get("tasks", []))
+    if old:
+        raw.pop("time_budget", None)
+        for t in raw.get("tasks", []):
+            t.pop("time_limit_min", None)
+        write_json(topic / "plan.json", raw)
+
+
 def cmd_render(a):
     asked_for(a.topic)
+    drop_old_time_keys(a.topic)
     plan = load_plan(a.topic, strict=True)
     waiting = "waiting for the user to approve the table" if plan.get("strategy") else \
         "waiting for the user to pick a run strategy A/B/C/D"
@@ -1815,7 +1781,7 @@ def cmd_choose(a):
     plan = load_plan(a.topic, strict=True)
     block = write_assignments(a.topic, "draft", a.next or "waiting for the user to approve the table", plan)
     if seen and static_part(block) == seen:
-        L = TEXT[plan["lang"]]
+        L = TEXT["en"]
         block = block[:block.index(STATIC_START)] + L["same_rest"] + "\n" + PLAN_END
     show(a, block, plan_hash(a.topic))
 
@@ -1835,27 +1801,15 @@ def cmd_approve(a):
     print("approved:", line)
 
 
-def cmd_next(a):
-    plan = load_plan(a.topic)
-    task = find_task(plan, a.task)
-    slot, why = route(plan, a.topic, task, ledger(a.topic, a.task)["runs"])
-    if slot is None:
-        print(f"{a.task}: no automatic next run. {why}")
-        return
-    info = derive(plan, a.topic)[a.task]
-    print(f"{a.task}: slot {slot} = {row_text(task['rows'][slot])}\n  why: {why}\n  folder: {info['folder']}"
-          f"\n  estimate/max: {info['est']}/{info['max']} min")
-
-
 def next_obligation(plan, topic, task, runs):
-    run, vi = runs[-1], plan["lang"] == "vi"
+    run = runs[-1]
     folder = topic / task["id"]
     if run.get("status") in ("pending", "running"):
         if not (folder / "done").exists():
             age = (dt.datetime.now().astimezone() - dt.datetime.fromisoformat(run["launched_at"])).total_seconds() / 60
             if age > run.get("limit_min", 15):
-                return "PAST MAX, no 'done' -> references/gate4-run.md, Past Max"
-            return "đang chạy" if vi else "running"
+                return "PAST ITS LIMIT, no 'done' -> run orchestrate.py"
+            return "running"
         return "run 'check'"
     if run.get("compliance") == "pending":
         return "run 'check'"
@@ -1865,15 +1819,15 @@ def next_obligation(plan, topic, task, runs):
         if task_complete(plan, topic, task):
             target = task["reviews"]
             if target != "branch" and last_run(topic, target).get("review") == "pending":
-                return f"đọc findings, rồi review --task {target}" if vi else f"read findings, then review --task {target}"
-            return "xong" if vi else "complete"
+                return f"read findings, then review --task {target}"
+            return "complete"
     if task["kind"] != "review" and run.get("review") == "pending" and run.get("status") == "done":
         waiting = [t["id"] for t in plan["tasks"] if t.get("reviews") == task["id"] and not task_complete(plan, topic, t)]
         if waiting:
-            return f"chờ review {', '.join(waiting)}" if vi else f"waits for review {', '.join(waiting)}"
-        return "review it (references/gate56-accept.md)"
+            return f"waits for review {', '.join(waiting)}"
+        return "review it (references/review.md)"
     if run.get("review") == "passed":
-        done = "xong" if vi else "complete"
+        done = "complete"
         return "integrate" if repo_writer(task) and uses_worktrees(plan) and not run.get("merged") else done
     slot, why = route(plan, topic, task, runs)
     return why if slot is None else f"slot {slot}: {why}"
@@ -1882,10 +1836,8 @@ def next_obligation(plan, topic, task, runs):
 def board(topic):
     plan = load_plan(topic)
     info = derive(plan, topic)
-    vi = plan["lang"] == "vi"
-    L = TEXT[plan["lang"]]
-    head = (["Task", "Chạy", "Trạng thái", "Worker hiện tại", "Phút: đã chạy / Est / Max", "Việc kế tiếp"] if vi else
-            ["Task", "Run", "State", "Current worker", "Min: spent / Est / Max", "Next"])
+    L = TEXT["en"]
+    head = (["Task", "Run", "State", "Current worker", "Min: spent / limit", "Next"])
     rows = []
     for t in plan["tasks"]:
         x, runs = info[t["id"]], ledger(topic, t["id"])["runs"]
@@ -1894,9 +1846,9 @@ def board(topic):
             if plan.get("strategy") else "-"
         if not runs:
             blocked = [d for d in t.get("depends_on", []) if not ready(plan, topic, t, d)]
-            wait_for = (("chờ " if vi else "waits for ") + ", ".join(blocked)) if blocked else ("sẵn sàng" if vi else "ready")
-            rows.append([t["id"], run, "chưa chạy" if vi else "not started", short_row(t, 0),
-                         f"0 / {x['est']} / {x['max']}", wait_for])
+            wait_for = (("waits for ") + ", ".join(blocked)) if blocked else ("ready")
+            rows.append([t["id"], run, "not started", short_row(t, 0),
+                         f"0 / {x['est']}", wait_for])
             continue
         r, folder = runs[-1], topic / t["id"]
         start = dt.datetime.fromisoformat(r["launched_at"]).timestamp()
@@ -1905,7 +1857,7 @@ def board(topic):
         if r["status"] == "done" and t["kind"] != "review":
             state += f", review {r['review']}"
         rows.append([t["id"], run, f"{r['run_id']}: {state}", short_row(t, r["slot"]),
-                     f"{(end - start) / 60:.0f} / {x['est']} / {x['max']}", next_obligation(plan, topic, t, runs)])
+                     f"{(end - start) / 60:.0f} / {r.get('limit_min', x['est'])}", next_obligation(plan, topic, t, runs)])
     return "\n".join(table(head, rows))
 
 
@@ -1920,16 +1872,10 @@ def cmd_board(a):
     print(board(a.topic))
 
 
-def cmd_prompt(a):
-    plan = load_plan(a.topic)
-    task = find_task(plan, a.task)
-    print(compose(plan, a.topic, task, ledger(a.topic, a.task)["runs"])[0])
-
-
 def cmd_launch(a):
     plan = approved_plan(a.topic)
     folder, entry, argv = register(a.topic, plan, a)
-    limit_s = entry["limit_min"] * 60
+    limit_s = entry["limit_min"] * timing.minute_s()
     where = entry["working_folder"]
     if a.detach:
         helper = [sys.executable, str(ME), "_exec", str(folder), where, str(limit_s), "--", *argv]
@@ -1974,6 +1920,8 @@ def cmd_host_start(a):
 
 def cmd_host_done(a):
     folder = a.topic / a.task
+    if a.log and not Path(a.log).is_file():
+        raise Refused(f"--log: there is no file {a.log}")
     if a.log:
         (folder / "run.log").write_bytes(Path(a.log).read_bytes())
     (folder / "exit.code").write_text(str(a.exit))
@@ -1999,13 +1947,28 @@ def cmd_self_done(a):
     print(f"{a.task} marked done. NEXT: dta.py check --topic {a.topic} --task {a.task}")
 
 
+def write_handoff(folder, said, changed):
+    """handoff.md: what the stopped worker reported, or what the script can see when it reported nothing."""
+    if said:
+        lines = ["# Handoff (from the worker)", *(f"{label}: {said[k] or 'none'}" for k, label in timing.FIELDS.items())]
+    else:
+        log = folder / "run.log"
+        tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:] if log.exists() else []
+        lines = ["# Handoff (built by the script: the worker was stopped without writing one)",
+                 f"Files changed: {', '.join(changed) or 'none'}", "Not done: unknown, check the brief against the files",
+                 "Last log lines:", "~~~", *tail, "~~~"]
+    write_text(folder / "handoff.md", "\n".join(lines) + "\n")
+
+
 def write_resume(folder, run, reason, changed):
     log = folder / "run.log"
     tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:] if log.exists() else []
+    handoff = folder / "handoff.md"
+    said = [handoff.read_text(encoding="utf-8").strip()] if handoff.exists() else []
     batches = sorted(p.name for p in (folder / "results").glob("*")) if (folder / "results").is_dir() else []
     write_text(folder / "resume.md", "\n".join([
         f"# Resume after {run['run_id']} ({reason})",
-        "Continue the remaining work. Do not redo what is already done. Inspect partial changes first.",
+        "Continue the remaining work. Do not redo what is already done. Inspect partial changes first.", *said,
         f"Worker before: {run['worker']}", f"Folder: {run['working_folder']}",
         f"Files changed by that run: {changed or 'none'}",
         f"Result batches present: {batches or 'none'}", "Last log lines:", "~~~", *tail, "~~~", ""]))
@@ -2079,10 +2042,17 @@ def cmd_check(a):
     auto = classify(folder, run, code, changed)
     hidden = silent_failure(folder, code, changed)
     auto = auto or hidden
-    reason = a.reason or auto
+    stopped = (folder / "stopped-by-user").exists()
+    reason = "user-stop" if stopped else a.reason or auto
     if a.reason and auto not in (None, "error", "launch", a.reason) and not a.evidence:
         raise Refused(f"the log says '{auto}', not '{a.reason}'. Add --evidence \"<what you saw>\" to override.")
-    status = "done" if code == 0 and not a.reason and not hidden else "failed"
+    status = "done" if code == 0 and not a.reason and not hidden and not stopped else "failed"
+    log = folder / "run.log"
+    said = timing.parse_handoff(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+    if status == "done" and timing.work_left(said):
+        status, reason = "failed", "handoff"
+    if reason in timing.STOPPED:
+        write_handoff(folder, said, changed)
     if hidden and not a.reason:
         print(f"exit 0, but the short log is an error message ({hidden}): not counted as done.")
     if status == "done" and task["writes"] and not changed and not a.allow_empty:
@@ -2104,16 +2074,23 @@ def cmd_check(a):
         except Refused as exc:
             slot, why = None, str(exc)
         nxt = f"NEXT: {why}" + ("" if slot is None else f" -> slot {slot} = {row_text(task['rows'][slot])}")
-        raise Refused(f"the run failed. Tell the user, then follow references/recover.md. {nxt}")
+        if reason == "handoff" and slot is not None:
+            print(f"the worker handed off with work left. {nxt}")
+            return
+        raise Refused(f"the run failed. Tell the user, then run orchestrate.py. {nxt}")
 
 
 def approved_or_loaded(topic):
     """Finished runs can be checked even if a model was just marked unusable."""
     try:
         return load_plan(topic)
-    except Refused:
+    except Refused as refused:
         raw = read_json(topic / "plan.json")
         for t in raw["tasks"]:
+            t.setdefault("kind", steps.WORK.get(t.get("work"), {}).get("kind"))
+            t.setdefault("work", t["kind"])
+            if not t["kind"] or not t.get("rows"):
+                raise refused
             t["writes"] = t["kind"] == "write"
             for r in t["rows"]:
                 r.setdefault("effort", "-")
@@ -2191,7 +2168,7 @@ def option_rows(base, work, weight):
     own = steps.self_row()
     own_family = family_of("self") if own else None
     review = lambda family: (r := steps.reviewer_for(base, weight, family)) and r["key"] \
-        or machine.tr("no other-vendor model yet", "chưa có model hãng khác")
+        or "no other-vendor model yet"
     return first, other, own, own_family, review
 
 
@@ -2200,8 +2177,6 @@ def cmd_ask(a):
     base = project_of(a.topic)
     if a.lang:
         machine.set_lang(a.lang)
-    tr = machine.tr
-    vi = machine.lang() == "vi"
     here = f"python3 {ME} decide --topic {a.topic}"
     if a.work:
         if a.work not in steps.WORK or a.work == "review":
@@ -2215,36 +2190,32 @@ def cmd_ask(a):
         weight = a.weight
         first, other, own, own_family, review = option_rows(base, a.work, weight)
         out = steps.WORK[a.work]["output"]
-        where = {"repo": tr("writes into the project", "ghi vào dự án"),
-                 "draft": tr("draft folder (no worktree)", "thư mục nháp (không worktree)"),
-                 None: tr("writes no file", "không ghi file")}[out]
-        print(tr("## Who does this step?", "## Ai làm step này?") + f"\n\nStep: **{a.title or a.work}** · "
-              + tr("kind: ", "loại việc: ") + steps.label(a.work, vi) + tr(" · weight: ", " · độ nặng: ") + f"{weight} · {where}\n")
+        where = {"repo": "writes into the project",
+                 "draft": "draft folder (no worktree)",
+                 None: "writes no file"}[out]
+        print("## Who does this step?" + f"\n\nStep: **{a.title or a.work}** · "
+              + "kind: " + steps.label(a.work) + " · weight: " + f"{weight} · {where}\n")
         rows, n = [], 0
-        for c, name in ((first, tr("Delegate (recommended)", "Giao (đề xuất)")), (other, tr("Delegate, other model", "Giao model khác"))):
+        for c, name in ((first, "Delegate (recommended)"), (other, "Delegate, other model")):
             if c:
                 n += 1
                 rows.append([n, name, c["key"], c["why"], review(c["family"])])
         n += 1
-        rows.append([n, tr("The chatting agent does it", "AI đang chat tự làm") + ("" if first else tr(" (recommended)", " (đề xuất)")),
+        rows.append([n, "The chatting agent does it" + ("" if first else " (recommended)"),
                      own["model"] if own else "?",
-                     tr("no worker quota; still reviewed by another vendor", "không tốn quota worker; vẫn có review của hãng khác") if own
-                     else tr("register first: machine.py host", "đăng ký trước: machine.py host"),
+                     "no worker quota; still reviewed by another vendor" if own
+                     else "register first: machine.py host",
                      review(own_family) if own else "-"])
         if first and other and (out == "draft" or a.work == "research"):
-            rows.append([n + 1, tr("Compare 2 models, you pick", "So 2 model, bạn chọn bản hơn"), f"{first['key']} + {other['key']}",
-                         tr("double cost; your pick is saved as a preference", "tốn gấp đôi; lựa chọn của bạn được lưu thành ưu tiên"),
+            rows.append([n + 1, "Compare 2 models, you pick", f"{first['key']} + {other['key']}",
+                         "double cost; your pick is saved as a preference",
                          review(first["family"])])
-        print("\n".join(table(tr(["#", "Choice", "Model", "Why", "Suggested reviewer"],
-                                 ["#", "Lựa chọn", "Model", "Vì sao", "Review đề xuất"]), rows)))
+        print("\n".join(table(["#", "Choice", "Model", "Why", "Suggested reviewer"], rows)))
         if not first:
-            print("\n" + tr("No model tested on this machine has the abilities and tier for this step.",
-                            "Không model nào đã thử trên máy này đủ khả năng và tier cho step này."))
+            print("\n" + "No model tested on this machine has the abilities and tier for this step.")
         elif not first["proven"]:
-            print("\n" + tr("No review result or preference for this kind of work yet: the suggestion rests only on proven abilities "
-                            "and tier. It does NOT say which model writes or designs better.",
-                            "Chưa có kết quả review hay ưu tiên nào cho loại việc này trên máy bạn: đề xuất chỉ dựa trên khả năng "
-                            "đã thử và tier, KHÔNG nói model nào viết hay thiết kế giỏi hơn."))
+            print("\n" + ("No review result or preference for this kind of work yet: the suggestion rests only on proven abilities "
+                            "and tier. It does NOT say which model writes or designs better."))
         scope = f"--task {a.task}" if a.task else f"--work {a.work}"
         print(f"\nASK: paste the table; ask with exactly these choices (question tool, at most 4) and whether the answer covers "
               f"every '{a.work}' step of this topic or only this one. Then STOP.\n"
@@ -2258,12 +2229,10 @@ def cmd_ask(a):
         print(f"Every step of the plan has an answer. NEXT: dta.py split --topic {a.topic}")
         return
     plan, problems = steps.split(a.topic, raw, base, ask_first=False)
-    print(tr("## Who does these steps?\n", "## Ai làm các step này?\n"))
+    print("## Who does these steps?\n")
     print_split(plan, problems)
     if needs_pick(a.topic):
-        print("\n" + tr("Preview only: vendors and models are not picked for this delegation yet "
-                        "(machine.py scan, vendors, models, select).",
-                        "Mới là bản xem trước: đợt này bạn chưa chọn hãng và model "
+        print("\n" + ("Preview only: vendors and models are not picked for this delegation yet "
                         "(machine.py scan, vendors, models, select)."))
     print(f"\nASK: paste the table; ask: delegate all as split here, one model for everything, or which steps should you "
           f"do or compare? Then STOP.\n"
@@ -2272,9 +2241,7 @@ def cmd_ask(a):
 
 
 def print_split(plan, problems):
-    """One line per producing task (writer and reviewer), the final review, the load per model and the rules."""
-    tr = machine.tr
-    vi = machine.lang() == "vi"
+    """One line per producing task (writer and reviewer) and the final review."""
     tasks = plan["tasks"]
     reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review"}
 
@@ -2282,27 +2249,15 @@ def print_split(plan, problems):
         if t is None:
             return "-"
         if t.get("by") == "self":
-            return tr("the chatting agent", "AI đang chat")
+            return "the chatting agent"
         if not t.get("rows"):
-            return tr("nobody: ", "không ai: ") + problems.get(t["id"], "?")
-        r = t["rows"][0]
-        return f"{r['cli']}:{r['model']}" + ("" if r["effort"] == "-" else f" / {r['effort']}")
+            return "nobody: " + problems.get(t["id"], "?")
+        return f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
 
-    rows = [[t["id"], t.get("title", ""), steps.label(t["work"], vi), t.get("weight", ""), who(t), who(reviews.get(t["id"]))]
-            for t in tasks if t.get("work") != "review"]
+    rows = [[t["id"], t.get("title", ""), who(t), who(reviews.get(t["id"]))] for t in tasks if t.get("work") != "review"]
     if "branch" in reviews:
-        rows.append(["RF", tr("final review of the branch", "review cuối cả nhánh"), "review",
-                     reviews["branch"].get("weight", ""), "-", who(reviews["branch"])])
-    print("\n".join(table(tr(["Task", "Title", "Kind", "Weight", "Does it", "Reviews it"],
-                             ["Task", "Tên", "Loại", "Độ nặng", "Giao cho", "Review"]), rows)))
-    load = {}
-    for t in tasks:
-        if t.get("rows") and t.get("by") != "self":
-            key = f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
-            load.setdefault(key, [0, 0])[t.get("work") == "review"] += 1
-    print("\n" + "\n".join(table(tr(["Model", "Writes", "Reviews"], ["Model", "Số task làm", "Số lần review"]),
-                                  [[k, *v] for k, v in load.items()])))
-    print("\n" + steps.policy_line())
+        rows.append(["RF", "final check of everything", "-", who(reviews["branch"])])
+    print("\n".join(table(["Task", "What", "Done by", "Checked by"], rows)))
 
 
 def cmd_split(a):
@@ -2445,14 +2400,14 @@ def topic_next(topic):
     if not (topic / "plan.json").exists():
         if self_only(topic):
             return True, []
-        return False, [f"write {topic}/plan.json (references/gate2-plan.md)"]
+        return False, [f"write {topic}/plan.json (references/tasks.md)"]
     state = approval_state(topic)
     try:
         plan = load_plan(topic)
     except Refused as exc:
         return False, [f"fix the plan or the machine, then render:\n{exc}"]
     if state == "missing":
-        return False, [f"dta.py render {here}  (references/gate2-plan.md step 9)"]
+        return False, [f"dta.py render {here}  "]
     if state == "draft":
         if not plan.get("strategy"):
             return False, [f"ASK the user to pick A/B/C/D under the table, then: dta.py choose {here}"]
@@ -2465,7 +2420,7 @@ def topic_next(topic):
         cmd = {"host": "host-start", "self": "self-start"}.get(t["rows"][0]["cli"], "launch")
         if not runs:
             if all(ready(plan, topic, t, d) for d in t["depends_on"]):
-                actions.append(f"dta.py {cmd} {here} --task {tid}   (references/gate4-run.md)")
+                actions.append(f"dta.py {cmd} {here} --task {tid}")
             continue
         if task_complete(plan, topic, t):
             continue
@@ -2475,7 +2430,7 @@ def topic_next(topic):
         elif is_active(topic / tid, run):
             waiting.append(f"{tid} is running: wait, do not read its result")
         elif run.get("compliance") == "pending":
-            actions.insert(0, f"dta.py check {here} --task {tid}   (references/gate56-accept.md)")
+            actions.insert(0, f"dta.py check {here} --task {tid}")
         elif run.get("compliance") == "failed":
             actions.insert(0, f"{tid} violated the rules: show the user and ask")
         elif run.get("review") == "passed" and repo_writer(t):
@@ -2507,107 +2462,6 @@ def topic_next(topic):
     return False, ["some tasks wait for their dependencies: dta.py board " + here]
 
 
-def cmd_step(a):
-    """The one next action, from files only."""
-    me = f"python3 {ME.parent}/"
-    data = machine.registry()
-
-    def say(action, gate):
-        print(f"NEXT: {action}\nREAD: {SKILL_DIR / 'references' / gate}")
-
-    found = topics(a.root) if Path(a.root).is_dir() else []
-    if any(self_only(t) for t in found) and all(self_only(t) or topic_next(t.resolve())[0] for t in found):
-        return say(f"no open topic: do the step you were given yourself. Before the next producing step: "
-                   f"python3 {ME} ask --topic <topic> --work <kind> --title \"...\". "
-                   f"If the user delegates: {me}machine.py scan first", "intake.md")
-    if not data["scan"]:
-        return say(f"{me}machine.py scan --lang <vi|en: the language the user writes>   (own subagents: machine.py host first)", "gate1-machine.md")
-    if not data["picked"]:
-        return say(f"ask the user to pick vendors from the scan table, then {me}machine.py vendors --pick ... --quote ...", "gate1-machine.md")
-    selected = [m for k, m in data["models"].items() if m.get("selected") and k.split(":")[0] in data["picked"]]
-    if any(p not in data["listed"] for p in data["picked"]):
-        return say(f"{me}machine.py models   (a picked vendor has no model list yet)", "gate1-machine.md")
-    root = Path(a.root)
-    if data.get("need_select") and selected:
-        return say(f"{me}machine.py models, ask the user to pick models for this delegation (⭐ = tested ok), then machine.py select", "gate1-machine.md")
-    if not selected:
-        if all(p in data["listed"] for p in data["picked"]) and not data.get("need_select"):
-            return say(f"ask the user to pick models from the tables, then {me}machine.py select --pick ... --quote ...", "gate1-machine.md")
-        return say(f"{me}machine.py models", "gate1-machine.md")
-    for cli in data["picked"]:
-        if cli != "host":
-            _, after, stale = machine.refresh(data, cli)
-            print(f"quick check: {cli} {after['version']} login={after['login']}" + (" ⚠ version changed" if stale else ""))
-            if after["login"] == "no":
-                print(f"  ⚠ {cli} not usable: {machine.adapter(cli).get('login_hint')}")
-    machine.save_data("machine.json", data)
-    todo = machine.pending(data)
-    host_todo = [k for k in todo if k.startswith("host:") and data["models"][k]["status"] in ("untested", "stale")]
-    todo = [k for k in todo if not k.startswith("host:")]
-    if host_todo:
-        return say(f"{me}machine.py host-probe --model {host_todo[0][5:]}", "gate1-machine.md")
-    if todo and not any(m["status"] == "usable" for m in selected) or any(data["models"][k]["status"] in ("untested", "stale") for k in todo):
-        return say(f"get the user's consent, then {me}machine.py probe --quote ...   (to probe: {', '.join(todo)})", "gate1-machine.md")
-    if any(m["status"] == "usable" and not m.get("confirmed") for m in selected):
-        return say(f"{me}machine.py report, ask what to change or add, then machine.py confirm", "gate1-machine.md")
-    if todo:
-        print(f"note: could not re-probe {', '.join(todo)} (temporary error or auth)")
-    open_topics = []
-    for topic in topics(root) if root.is_dir() else []:
-        settled, actions = topic_next(topic.resolve())
-        if not settled:
-            open_topics.append((topic.resolve(), actions))
-    if not open_topics:
-        if data.get("pick_used"):
-            return say(f"no open topic. Before any producing step: python3 {ME} ask --topic <new topic> "
-                       f"--work <kind> --title \"...\". If the user delegates: {me}machine.py scan, ask vendors and models again "
-                       "(⭐ = tested ok; tested models are not probed again)", "intake.md")
-        return say(f"machine ready, no open topic. Before any producing step: python3 {ME} ask "
-                   "--topic <topic> --work <kind> --title \"...\"; several tasks: write a plan.", "intake.md")
-    topic, actions = open_topics[-1]
-    full = lambda text: text.replace("dta.py ", f"python3 {ME} ")
-    if len(open_topics) > 1:
-        print(f"{len(open_topics) - 1} other open topic(s): {', '.join(t.name for t, _ in open_topics[:-1])}")
-    if (topic / "plan.json").exists() and any(topic.glob("*/ledger.json")):
-        try:
-            print(board(topic))
-        except Refused as exc:
-            print("WARNING:", exc)
-    print(f"NEXT: {full(actions[0])}")
-    for extra in actions[1:]:
-        print(f"THEN: {full(extra)}")
-    first = actions[0].split("   ")[0]
-    gate = next((g for key, g in (("dta.py launch", "gate4-run.md"), ("dta.py host-start", "gate4-run.md"),
-                                  ("dta.py self-", "gate4-run.md"), ("publish", "gate56-accept.md"),
-                                  ("dta.py check", "gate56-accept.md"), ("dta.py integrate", "workspaces.md"),
-                                  ("wrapup", "workspaces.md"), ("violated", "recover.md"), ("is running", "gate4-run.md"),
-                                  ("review ", "gate56-accept.md")) if key in first), "gate2-plan.md")
-    print(f"READ: {SKILL_DIR / 'references' / gate}")
-
-
-def cmd_status(a):
-    if not Path(a.root).is_dir():
-        print(f"no handoff root at {a.root}: nothing to resume")
-        return
-    for topic in topics(a.root):
-        topic = topic.resolve()
-        am = topic / "assignments.md"
-        text = am.read_text(encoding="utf-8") if am.exists() else ""
-        head = [l for l in text.split("\n") if re.match(r"(Status|Next step):", l)]
-        print(f"== {topic.name}")
-        print("  " + ("\n  ".join(head) if head else "no assignments.md / no Status line: treat as draft"))
-        if not (topic / "plan.json").exists():
-            print("  no plan.json (older topic): rebuild plan.json from assignments.md and get approval again")
-            continue
-        try:
-            if approval_state(topic) == "changed":
-                print("  WARNING: plan or default flags changed after approval")
-            if any(topic.glob("*/ledger.json")):
-                print(board(topic))
-        except Refused as exc:
-            print("  WARNING:", exc)
-
-
 def cmd_reset_check(a):
     blockers = [f"{f}: run {r.get('run_id')} {r.get('status')}" for f, r in all_runs(a.root) if is_active(f, r)]
     for topic in topics(a.root) if Path(a.root).is_dir() else []:
@@ -2619,8 +2473,13 @@ def cmd_reset_check(a):
     print("no blocker in this project. Other projects are not checked: ask the user.")
 
 
+GUARDED = {"ask", "decide", "split", "prefer", "publish", "self-start", "self-done", "render", "choose",
+           "approve", "launch", "host-start", "host-done", "check", "review", "integrate", "wrapup"}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--user-says-direct", help=machine.DIRECT_HELP)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, *specs):
@@ -2637,7 +2496,6 @@ def main():
     root = (["--root"], {"default": ".superpowers/diff-agents"})
     quote = (["--quote"], {"required": True})
     says = [(["--after-violation"], {}), (["--user-says"], {})]
-    add("step", cmd_step, root)
     add("hash", cmd_hash, (["skill_dir"], {}))
     add("ask", cmd_ask, topic, (["--work"], {}), (["--task"], {}), (["--title"], {}),
         (["--weight"], {"choices": TIERS, "default": "Medium"}), (["--again"], {"action": "store_true"}), (["--lang"], {"choices": ["vi", "en"]}))
@@ -2653,8 +2511,6 @@ def main():
     add("render", cmd_render, topic, nxt)
     add("choose", cmd_choose, topic, nxt, (["--strategy"], {"choices": STRATEGIES, "required": True}), quote)
     add("approve", cmd_approve, topic, nxt, quote)
-    add("next", cmd_next, topic, task)
-    add("prompt", cmd_prompt, topic, task)
     add("board", cmd_board, topic)
     add("launch", cmd_launch, topic, task, slot, cwd, (["--detach"], {"action": "store_true"}), *says)
     add("_exec", cmd_exec, (["folder"], {}), (["cwd"], {}), (["limit"], {"type": float}), (["command"], {"nargs": argparse.REMAINDER}))
@@ -2667,10 +2523,10 @@ def main():
     add("integrate", cmd_integrate, topic, task, (["--message"], {"required": True}))
     add("wrapup", cmd_wrapup, topic, (["--merge"], {"action": "store_true"}), (["--clean"], {"action": "store_true"}),
         (["--abandon"], {"action": "store_true"}), (["--keep"], {}), (["--quote"], {}))
-    add("status", cmd_status, root)
     add("reset-check", cmd_reset_check, root)
     args = ap.parse_args()
     try:
+        machine.guard("dta.py", args, GUARDED)
         args.fn(args)
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)

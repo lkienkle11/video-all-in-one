@@ -1,0 +1,39 @@
+# Writing the task list and briefs
+
+## Task list (`<topic>/tasks.json`)
+Shape: [templates/tasks.json](templates/tasks.json). You describe; the script decides order, weight, rounds, who and reviewers.
+
+| Field | Meaning |
+|---|---|
+| `id`, `title`, `work` | required; `work`: code, docs, writing, spec, plan, design, mockup, research ([work-types.md](work-types.md)) |
+| `writes` | code and docs: the files it may change (plan files + ripple list). Drafts write their own folder: leave out |
+| `reads`, `produces`, `consumes`, `shared` | what makes order. `produces` with `"fixed": true`: name and shape already fixed, nobody has to wait for it. `shared`: an irreversible resource or a check that cannot run twice |
+| `after` | any other order, as `[{"task", "reason"}]` |
+| `estimate_min` | 5 to 65; default by weight |
+| `sensitive`, `needs_design`, `exact_steps: false` | raise the weight |
+| `web`, `deep`, `run` | research needs the web or running commands |
+| `skills`, `no_skill_reason`, `ripple_classes` | shown in the table |
+| `irreversible` | what cannot be undone (data, a shipped contract, deleting, production); the user approves it by name |
+
+Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`.
+
+To change tasks later, edit this file and run the orchestrator. A task that already ran keeps its work and files: add a new task instead.
+
+## Ripple scan (every task writing the project)
+Before fixing `writes` find what breaks: consumers of every changed function, type, table, endpoint, key or contract; generated artifacts; tests and fixtures of changed behaviour; guard checks (types, lint, schema, architecture); ordering that leaves a commit red.
+
+A worker may apply only these without stopping, only in ripple-list files, reported under "Ripple edits": (1) propagate where compiler or validator flags; (2) update a test to assert the intentionally changed behaviour (never delete, skip or weaken); (3) regenerate an artifact with the project's command; (4) satisfy an enforced guard rule.
+
+**Always stop and ask first:** irreversible, destructive or real-data work (dropping or rewriting data, editing a shipped migration, backfill, changing an externally consumed contract, deleting a resource, production). Ask for a backup or dry run.
+
+## Brief (`<topic>/<task>/brief.md`)
+Shape: [templates/brief.md](templates/brief.md). The script adds worker rules, checklist and, after a failure, the handoff. A worker sees nothing else: no project rules, skills or chat.
+- At most 30 lines; the script sends a longer one back.
+- One output with a fixed schema, readable and writable paths, stop condition, small batches. Copy exact test names, signatures, commands.
+- Writing, spec, plan, design, mockup: reader or user, goal, required content, format, length, language, sources and style.
+- Reviewer: what changed and the acceptance criteria. A built-in vendor review does not receive the brief.
+- Read-only: no result file; the reply is the result.
+- Never write only "use the TDD skill" or "follow the project rules": deliver them ([skill-delivery.md](skill-delivery.md)).
+
+## Unknown vendor
+Copy [templates/vendor.json](templates/vendor.json) into `<settings folder>/vendors.json` under its name; fill every field from the CLI's `--help` or official docs, never from memory; show the user. Then `orchestrate.py user scan`; probing decides what it can do.

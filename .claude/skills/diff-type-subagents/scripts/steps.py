@@ -17,20 +17,20 @@ DECIDERS = ["delegate", "self", "compare"]
 # output: where a writer writes. repo = allowed paths in the project (worktrees under C/D);
 # draft = its own folder under the topic, never a worktree, published into the project only on the user's word.
 WORK = {
-    "code":     {"kind": "write", "output": "repo",  "caps": ["read", "write", "run"], "vi": "viết code", "en": "code"},
-    "docs":     {"kind": "write", "output": "repo",  "caps": ["write"], "vi": "cập nhật docs", "en": "docs"},
-    "writing":  {"kind": "write", "output": "draft", "caps": ["write"], "vi": "viết văn, nội dung", "en": "writing"},
-    "spec":     {"kind": "write", "output": "draft", "caps": ["write"], "vi": "viết spec", "en": "spec"},
-    "plan":     {"kind": "write", "output": "draft", "caps": ["write"], "vi": "lập plan", "en": "plan"},
-    "design":   {"kind": "write", "output": "draft", "caps": ["write"], "vi": "thiết kế", "en": "design", "taste": True},
-    "mockup":   {"kind": "write", "output": "draft", "caps": ["write"], "vi": "dựng mockup", "en": "mockup", "taste": True},
-    "research": {"kind": "research", "output": None, "caps": ["read"], "vi": "nghiên cứu", "en": "research"},
-    "review":   {"kind": "review", "output": None, "caps": ["read"], "vi": "review", "en": "review"},
+    "code":     {"kind": "write", "output": "repo",  "caps": ["read", "write", "run"], "en": "code"},
+    "docs":     {"kind": "write", "output": "repo",  "caps": ["write"], "en": "docs"},
+    "writing":  {"kind": "write", "output": "draft", "caps": ["write"], "en": "writing"},
+    "spec":     {"kind": "write", "output": "draft", "caps": ["write"], "en": "spec"},
+    "plan":     {"kind": "write", "output": "draft", "caps": ["write"], "en": "plan"},
+    "design":   {"kind": "write", "output": "draft", "caps": ["write"], "en": "design", "taste": True},
+    "mockup":   {"kind": "write", "output": "draft", "caps": ["write"], "en": "mockup", "taste": True},
+    "research": {"kind": "research", "output": None, "caps": ["read"], "en": "research"},
+    "review":   {"kind": "review", "output": None, "caps": ["read"], "en": "review"},
 }
 
 
-def label(work, vi=True):
-    return WORK[work]["vi" if vi else "en"]
+def label(work):
+    return WORK[work]["en"]
 
 
 def rubric(work):
@@ -132,8 +132,11 @@ def candidates(base, work, weight, caps=None, exclude_family=None):
     prefer = machine.policy()["prefer"].get(work, [])
     want = TIERS.index(weight)
     out = []
-    for key in sorted(machine.registry()["models"]):
+    data = machine.registry()
+    for key in sorted(data["models"]):
         info = machine.model_info(key)
+        if not info.get("selected") or key.split(":")[0] not in data["picked"]:
+            continue                                  # only what the user picked for this delegation
         if info.get("status") != "usable" or not info.get("confirmed") or machine.forbidden_model(key):
             continue
         if any(info.get("caps", {}).get(c) != "yes" for c in caps):
@@ -149,12 +152,12 @@ def candidates(base, work, weight, caps=None, exclude_family=None):
         bucket = 1 if total < 2 else 0 if rate >= 0.7 else 2 if rate < 0.5 else 1
         why = []
         if key in prefer:
-            why.append(machine.tr("your stated preference for this kind", "bạn từng chốt ưu tiên cho loại việc này"))
+            why.append("your stated preference for this kind")
         first = f"{s.get('first', 0)}/{total}"
-        why.append(machine.tr(f"passed first review {first}", f"qua review lần đầu {first}") if total
-                   else machine.tr("no review result for this kind yet", "chưa có kết quả review loại việc này"))
-        why.append(f"tier {info.get('tier', 'Small')} " + (machine.tr("fits", "vừa đủ") if tier == want
-                                                           else machine.tr("above need", "cao hơn mức cần")))
+        why.append(f"passed first review {first}" if total
+                   else "no review result for this kind yet")
+        why.append(f"tier {info.get('tier', 'Small')} " + ("fits" if tier == want
+                                                           else "above need"))
         rank = (prefer.index(key) if key in prefer else 99, bucket, tier - want, -s.get("first", 0), key)
         out.append({"key": key, "family": family, "why": "; ".join(why), "rank": rank, "proven": bool(total or key in prefer)})
     return sorted(out, key=lambda c: c["rank"])
@@ -321,16 +324,6 @@ def split(topic, raw, base, again=False, ask_first=True):
         count(reviewing, t["rows"][0])
         t.setdefault("why", "split by script: another vendor than the writer")
     return plan, problems
-
-
-def policy_line():
-    p = machine.policy()
-    banned, forbidden = ", ".join(p["banned_efforts"]) or "-", ", ".join(p["forbidden"]) or "-"
-    return machine.tr(
-        f"Rules in force (policy.json): spread {p['spread']} · banned effort: {banned} · forbidden models: {forbidden} "
-        f"· at most {p['parallel_limit']} in parallel",
-        f"Luật đang áp (policy.json): chia việc {p['spread']} · effort bị cấm: {banned} · model bị cấm: {forbidden} "
-        f"· song song tối đa {p['parallel_limit']}")
 
 
 # ---------------------------------------------------------------- scores and preferences
