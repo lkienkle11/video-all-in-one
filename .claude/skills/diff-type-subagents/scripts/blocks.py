@@ -81,7 +81,8 @@ def render(block):
     if block.kind == "ASK":
         out.append(f"SPEAK: {machine.user_lang()} — show everything below in this language, drop and add nothing, "
                    "ask, and end your turn.\n"
-                   "REPLY: if they hand the choice back to you ('you pick', 'gì cũng được') do NOT run THEN: explain "
+                   "REPLY: Edit no file while this question is open, also not on 'just fix it' or a complaint about the "
+                   "questions; then offer one way out: stop the skill and you fix it, after their yes. If they hand the choice back to you ('you pick', 'gì cũng được') do NOT run THEN: explain "
                    "the options in plain words and ask again. If they do pick, record it with THEN first, even "
                    "'nothing'. To stop instead: user stop --quote")
     if block.kind in UNFINISHED:

@@ -36,7 +36,7 @@ Said unasked: `... orchestrate.py user strategy|model|slot|stop|vendors|scan|web
 
 ## Never
 
-1. Work, or start a worker, before the user's answer and approval.
+1. Work, or start a worker, before the user's answer and approval; edit no file while a question is open, also not on 'just fix it' (offer: stop the skill, then you fix it).
 2. Choose for them or write words they did not say. Their handing the choice back is not an answer: do not run `answer`; explain and ask again.
 3. Download, install or run a dangerous command without asking. Type a safety-bypass flag.
 4. Work around `REFUSED`, repair silently, take over a worker's task, publish, push or merge unless a block says so.

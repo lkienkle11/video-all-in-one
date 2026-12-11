@@ -99,6 +99,16 @@ class HandedBack(unittest.TestCase):
         self.assertIn("handing the choice back is not an answer: do not run `answer`", text)
 
 
+class Impatient(unittest.TestCase):
+    def test_an_open_question_forbids_editing_and_gives_one_way_out(self):
+        with helpers.Project() as p:
+            to_who(p)
+            out = p.orch()
+            self.assertIn("Edit no file while this question is open, also not on 'just fix it'", out)
+            self.assertIn("offer one way out: stop the skill and you fix it", out)
+            self.assertIn("also not on 'just fix it'", (helpers.SCRIPTS.parent / "SKILL.md").read_text())
+
+
 class Reviewer(unittest.TestCase):
     def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
         claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
