@@ -56,6 +56,8 @@ def open_question(cwd):
 
 def changes(command):
     """Could this shell command change something? Anything not known to only read counts."""
+    if "$(" in command or "`" in command:
+        return True
     lex = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     try:

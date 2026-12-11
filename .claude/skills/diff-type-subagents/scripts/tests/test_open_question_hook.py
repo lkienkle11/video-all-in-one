@@ -24,7 +24,7 @@ def agy(p, tool, **args):
 
 
 SHELL_WRITES = ("echo x > bill.py", "sed -i s/a/b/ bill.py", "python3 - <<'X'\nopen('bill.py','w')\nX",
-                "apply_patch <<'X'", "git checkout -- bill.py", "cat a >> bill.py")
+                "apply_patch <<'X'", "echo $(rm bill.py)", "cat `rm bill.py`", "git checkout -- bill.py", "cat a >> bill.py")
 SHELL_READS = ("cat bill.py", "rtk git diff HEAD", "grep -n total bill.py 2>/dev/null", "ls && git status")
 
 
