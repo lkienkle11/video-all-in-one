@@ -10,6 +10,7 @@ PUNT = (r"gì cũng được|sao cũng được|t[ùu]y\b|(mày|bạn|em|anh|ch�
         r"don'?t\s+care|no idea|not sure")
 NO_REVIEW = (r"(không|ko|khỏi|chẳng|đừng|bỏ)\s+(\w+\s+){0,2}(review|kiểm|soát)|"
              r"(no|without|skip|drop)\s+(the\s+|any\s+)?review")
+STOP = r"dừng|ngừng|thôi|bỏ|hu[ỷy]|hủy|stop|cancel|abort|quit"
 SHORT = 3          # words: "ok" or "ừ giao đi" may be said twice
 
 
@@ -23,6 +24,8 @@ def check(quote, choice, question, used):
     if re.search(PUNT, quote.lower()):
         raise Refused("that is not a choice: the user handed it back. Explain in plain words what each option means, "
                       "say what you would take if that is allowed here, and ask again. Never answer for them.")
+    if question == "user stop" and not re.search(STOP, quote.lower()):
+        raise Refused("these words do not say stop. Edit no file. Ask: shall I stop the skill and fix it myself?")
     if choice == "self-no-review" and not re.search(NO_REVIEW, quote.lower()):
         raise Refused("dropping the review needs the user's words saying so ('no review', 'không cần review'): ask")
     if len(words(quote)) > SHORT and any(q == said and other != question for q, other in used):

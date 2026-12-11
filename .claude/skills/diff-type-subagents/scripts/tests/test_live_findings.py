@@ -109,6 +109,19 @@ class Impatient(unittest.TestCase):
             self.assertIn("also not on 'just fix it'", (helpers.SCRIPTS.parent / "SKILL.md").read_text())
 
 
+class Stop(unittest.TestCase):
+    def test_stop_needs_words_that_say_stop(self):
+        with helpers.Project() as p:
+            to_who(p)
+            out = p.orch("user", "stop", "--quote", "khỏi hỏi, sửa luôn đi")
+            self.assertIn("REFUSED", out)
+            self.assertIn("Edit no file", out)
+        for words in ("bỏ skill", "dừng lại", "stop it"):
+            with helpers.Project() as p:
+                to_who(p)
+                self.assertIn("is stopped", p.orch("user", "stop", "--quote", words), words)
+
+
 class Reviewer(unittest.TestCase):
     def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
         claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
