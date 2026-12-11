@@ -24,6 +24,24 @@ pub(super) struct Snapshot {
     pub(super) failed: bool,
     pub(super) seek_id: u64,
 }
+/// A picture is the same only when it is the same allocation: pixels are never compared.
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        // Naming every field makes a new one a compile error here until it is compared.
+        let Self {
+            image,
+            position,
+            duration,
+            loaded,
+            playing,
+            failed,
+            seek_id,
+        } = self;
+        image.as_ref().map(Arc::as_ptr) == other.image.as_ref().map(Arc::as_ptr)
+            && (*position, *duration, *seek_id) == (other.position, other.duration, other.seek_id)
+            && (*loaded, *playing, *failed) == (other.loaded, other.playing, other.failed)
+    }
+}
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
@@ -104,6 +122,19 @@ pub(super) fn apply(
     Ok(())
 }
 
+/// Sends `snapshot` to the view only when it differs from the last one, so an idle preview
+/// is never redrawn. Returns `false` when the view no longer listens.
+pub(super) fn publish(sender: &watch::Sender<Snapshot>, snapshot: &Snapshot) -> bool {
+    sender.send_if_modified(|sent| {
+        let changed = sent != snapshot;
+        if changed {
+            sent.clone_from(snapshot);
+        }
+        changed
+    });
+    !sender.is_closed()
+}
+
 pub(super) fn playback(
     path: &Path,
     audio: bool,
@@ -150,7 +181,7 @@ pub(super) fn playback(
             }
         }
         snapshot.position = player.position();
-        if sender.send(snapshot.clone()).is_err() {
+        if !publish(sender, &snapshot) {
             return Ok(());
         }
         let command = match receiver.recv_timeout(Duration::from_millis(33)) {
