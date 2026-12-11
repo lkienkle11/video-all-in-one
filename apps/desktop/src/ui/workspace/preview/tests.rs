@@ -1,10 +1,14 @@
 use super::*;
 use gpui_kit::{test::TestWindowExt, App, TestAppContext, WindowOptions};
-use std::sync::{Arc, OnceLock};
+use std::{
+    sync::{Arc, OnceLock},
+    thread,
+    time::{Duration, Instant},
+};
 use tokio::runtime::Runtime;
 use vaio_core::update::UpdateState::Idle;
 use vaio_platform::{channel::Channel::Development, settings_store::SettingsStore};
-use worker::{test_frame, test_snap};
+use worker::{publish, test_frame, test_snap};
 
 fn rt() -> tokio::runtime::Handle {
     static RT: OnceLock<Runtime> = OnceLock::new();
@@ -238,4 +242,112 @@ fn a_seek_to_or_past_the_duration_leaves_the_preview_loaded(cx: &mut TestAppCont
         assert!(p.read(cx).loaded() && !p.read(cx).snapshot.failed);
         assert_eq!(p.read(cx).position(), TimeMs(24_960));
     });
+}
+
+/// Waits until the worker has sent a snapshot that is `reached` and then nothing for half a
+/// second, and returns that snapshot. A slow machine only makes the wait longer.
+fn quiet(
+    snapshots: &mut watch::Receiver<Snapshot>,
+    reached: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let last = snapshots.borrow_and_update().clone();
+        thread::sleep(Duration::from_millis(500));
+        if reached(&last) && !snapshots.has_changed().unwrap() {
+            return last;
+        }
+        assert!(Instant::now() < deadline, "not reached, or never silent");
+    }
+}
+
+#[gpui_kit::test]
+fn the_worker_is_silent_while_nothing_changes_and_stops_with_its_view(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("vaio-prev-idle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let clip = dir.join("clip.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args("-v error -y -f lavfi -i testsrc2=size=64x48:rate=10 -t 2".split_whitespace())
+        .args(["-c:v", "libx264", "-preset", "ultrafast"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let svg = cx.update(|cx| cx.svg_renderer());
+    let (commands, receiver) = mpsc::channel();
+    let (sender, mut snapshots) = watch::channel(Snapshot::default());
+    let worker = thread::spawn(move || playback(&clip, false, false, receiver, &sender, svg));
+
+    // Paused after loading: the first picture arrives, then nothing.
+    let loaded = quiet(&mut snapshots, |s| s.loaded);
+    assert!(loaded.image.is_some() && !loaded.playing);
+
+    // A seek to the position already shown is still acknowledged.
+    let target = loaded.position;
+    commands.send(Command::Seek { id: 1, target }).unwrap();
+    quiet(&mut snapshots, |s| s.seek_id == 1);
+
+    // Playback sends the new pictures and goes silent on the last one.
+    commands.send(Command::Toggle).unwrap();
+    quiet(&mut snapshots, |s| s.playing && s.position.0 >= 1_800);
+
+    // The view drops its receiver while the command channel is still open.
+    drop(snapshots);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !worker.is_finished() {
+        assert!(Instant::now() < deadline, "the worker did not stop");
+        thread::sleep(Duration::from_millis(20));
+    }
+    worker.join().unwrap().unwrap();
+    drop(commands);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Publishes `next` after `first` and says whether the view would be woken for it.
+fn wakes(first: &Snapshot, next: &Snapshot) -> bool {
+    let (sender, mut snapshots) = watch::channel(Snapshot::default());
+    assert!(publish(&sender, first));
+    snapshots.borrow_and_update();
+    assert!(publish(&sender, next));
+    snapshots.has_changed().unwrap()
+}
+
+#[test]
+fn the_same_snapshot_wakes_the_view_only_once() {
+    let first = test_snap(1_000, 1, false, None);
+    let (sender, mut snapshots) = watch::channel(Snapshot::default());
+    assert!(publish(&sender, &first));
+    assert!(snapshots.has_changed().unwrap());
+    snapshots.borrow_and_update();
+    assert!(publish(&sender, &first.clone()));
+    assert!(!snapshots.has_changed().unwrap());
+}
+
+#[gpui_kit::test]
+fn every_changed_field_and_a_new_picture_wake_the_view(cx: &mut TestAppContext) {
+    let [shown, other] = cx.update(|cx| [1, 1].map(|r| test_frame(r, cx.svg_renderer())));
+    let first = test_snap(1_000, 1, false, Some(shown.clone()));
+    assert!(!wakes(&first, &first.clone()));
+    let mut changes: [Snapshot; 8] = std::array::from_fn(|_| first.clone());
+    changes[0].position = TimeMs(1_100);
+    changes[1].duration = TimeMs(26_000);
+    changes[2].loaded = false;
+    changes[3].playing = true;
+    changes[4].failed = true;
+    changes[5].seek_id = 2;
+    changes[6].image = Some(other);
+    changes[7].image = None;
+    for (index, next) in changes.iter().enumerate() {
+        assert!(wakes(&first, next), "change {index} did not wake the view");
+    }
+}
+
+#[test]
+fn publishing_stops_when_the_view_drops_its_receiver() {
+    let (sender, snapshots) = watch::channel(Snapshot::default());
+    let first = test_snap(1_000, 1, false, None);
+    assert!(publish(&sender, &first));
+    drop(snapshots);
+    // Also for a snapshot that changes nothing.
+    assert!(!publish(&sender, &first));
 }
