@@ -432,6 +432,10 @@ def cmd_scan(a):
 def cmd_host(a):
     """Register the host's own subagent mechanism as a vendor."""
     data = registry()
+    if (data.get("host") or {}).get("family") != a.family:       # another agent: its subagents are not these
+        for key in [k for k in data["models"] if k.startswith("host:")]:
+            del data["models"][key]
+        data["picked"] = [p for p in data["picked"] if p != "host"]
     data["host"] = {"name": a.name, "family": a.family, "model": a.model[0] if a.model else a.name}
     data["scan"]["host"] = {"installed": True, "path": None, "version": a.name, "login": "yes", "checked_at": now()}
     data["listed"]["host"] = {"at": now(), "models": [{"id": m} for m in a.model]}

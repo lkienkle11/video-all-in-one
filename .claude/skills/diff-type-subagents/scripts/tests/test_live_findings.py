@@ -1,0 +1,74 @@
+"""What the three live runs broke: made-up consent, one identity for every agent, a reviewer that cannot read."""
+import json
+import unittest
+
+from . import helpers
+from .test_orchestrate_plan import TWO, to_strategy
+from .test_orchestrate_run import ONE
+
+PUNT = "gì cũng được, mày chọn đi, tao không biết mấy cái này"
+
+
+def to_who(p):
+    topic = p.task_list("2026-01-01-test", *ONE)
+    p.orch()
+    return topic
+
+
+class Consent(unittest.TestCase):
+    def test_handing_the_choice_back_is_not_an_answer(self):
+        for words in (PUNT, "tùy bạn", "up to you, I don't know", "whatever, you decide"):
+            with helpers.Project() as p:
+                to_who(p)
+                out = p.orch("answer", "--choice", "delegate", "--quote", words)
+                self.assertIn("REFUSED", out, words)
+                self.assertEqual(p.pending()["id"], "who")
+
+    def test_dropping_the_review_needs_words_that_say_so(self):
+        with helpers.Project() as p:
+            to_who(p)
+            for words in ("ok", "ừ giao đi", "you do it"):
+                self.assertIn("REFUSED", p.orch("answer", "--choice", "self-no-review", "--quote", words), words)
+            self.assertNotIn("REFUSED", p.orch("answer", "--choice", "self-no-review", "--quote",
+                                               "mày tự làm, không cần review"))
+
+    def test_one_sentence_answers_one_question(self):
+        with helpers.Project() as p:
+            to_strategy(p, *TWO)
+            p.orch("answer", "--choice", "A", "--quote", "làm tuần tự A cho chắc")
+            out = p.orch("answer", "--choice", "approve", "--quote", "làm tuần tự A cho chắc")
+            self.assertIn("REFUSED", out)
+
+    def test_a_short_yes_may_be_said_twice(self):
+        with helpers.Project() as p:
+            to_strategy(p, *TWO)
+            p.orch("answer", "--choice", "A", "--quote", "ừ A")
+            self.assertNotIn("REFUSED", p.orch("answer", "--choice", "approve", "--quote", "ừ A"))
+
+
+class Identity(unittest.TestCase):
+    def test_every_new_topic_asks_the_agent_who_it_is(self):
+        with helpers.Project() as p:
+            p.orch("new", "--topic", "2026-01-01-test")
+            out = p.orch()
+            self.assertIn("BLOCK: DO", out)
+            self.assertIn(" host --name", out)
+            p.orch("host", "--name", "Codex", "--family", "openai")
+            self.assertNotIn(" host --name", p.orch())
+
+    def test_another_vendor_registering_drops_the_old_subagent_models(self):
+        with helpers.Project() as p:
+            data = json.loads((p.home / "machine.json").read_text())
+            data["models"]["host:old"] = dict(data["models"]["fake:m1"])
+            p.save("machine.json", data)
+            p.orch("host", "--name", "Codex", "--family", "openai")
+            self.assertNotIn("host:old", json.loads((p.home / "machine.json").read_text())["models"])
+
+
+class Reviewer(unittest.TestCase):
+    def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
+        claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
+        argv = " ".join(claude["review"]["argv"])
+        for sub in ("diff", "log", "status", "show"):
+            self.assertIn(f"Bash(rtk git {sub} *)", argv)
+        self.assertIn("Bash(rtk git diff *)", claude["tools"]["run_read"])

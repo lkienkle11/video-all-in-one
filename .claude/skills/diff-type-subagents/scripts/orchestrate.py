@@ -11,6 +11,7 @@ from pathlib import Path
 
 import blocks
 import ci
+import consent
 import dta
 import machine
 import stages_plan
@@ -57,7 +58,13 @@ def answer(root, args):
         if not args.choice or any(c not in choices for c in given):
             raise Refused(f"--choice must be one of: {', '.join(choices)}")
     ctx.topic = Path(question["topic"]) if question["topic"] else None
+    state = blocks.store.root_state(ctx.root)
+    used = state.setdefault("used", {}).get(question["topic"] or "", [])
+    said = consent.check(args.quote, args.choice, question["id"], used)
     HANDLERS[question["id"]](ctx, question, args)
+    state = blocks.store.root_state(ctx.root)
+    state.setdefault("used", {}).setdefault(question["topic"] or "", []).append([said, question["id"]])
+    blocks.store.save_root(ctx.root, state)
     clear_pending(ctx)
     return next_block(ctx.root)
 
@@ -66,7 +73,8 @@ def cmd_new(root, args):
     ctx = blocks.Ctx(root)
     ctx.topic = ctx.root / args.topic
     dta.project_of(ctx.topic)
-    return stages_setup.task_list_block(ctx)
+    ctx.topic.mkdir(parents=True, exist_ok=True)
+    return next_block(ctx.root)
 
 
 def cmd_user(root, args):
@@ -75,6 +83,8 @@ def cmd_user(root, args):
     ctx.topic = Path(args.topic).resolve() if args.topic else stages_setup.current_topic(ctx.root)
     clear_pending(ctx)
     quote = args.quote.strip()
+    if quote:
+        consent.check(quote, args.choice, f"user {args.action}", [])
     if not quote:
         raise Refused("--quote must be the user's own words")
     if args.action == "setup":
@@ -193,6 +203,11 @@ def run(args):
         return cmd_new(root, args)
     if args.cmd == "host":
         blocks.call(machine.cmd_host, name=args.name, family=args.family, model=args.model)
+        topic = stages_setup.current_topic(blocks.Ctx(root).root)
+        if topic:                                  # who runs this topic: another agent may open the next one
+            state = blocks.store.topic_state(topic)
+            state["host"] = args.name
+            blocks.store.save_topic(topic, state)
         return next_block(root)
     if args.cmd == "host-probe":
         text = blocks.call(machine.cmd_host_probe, model=args.model, reply_file=args.reply_file, web_url=None,

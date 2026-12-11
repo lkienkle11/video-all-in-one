@@ -40,7 +40,8 @@ class Intake(unittest.TestCase):
             out = p.orch()
             self.assertIn("BLOCK: DO", out)
             self.assertIn("orchestrate.py", out)
-            self.assertIn("tasks.json", p.orch("new", "--topic", "2026-01-01-x"))
+            self.assertIn(" host --name", p.orch("new", "--topic", "2026-01-01-x"))
+            self.assertIn("tasks.json", p.orch("host", "--name", "test host", "--family", "hostfam"))
 
     def test_task_list_leads_to_who_then_split(self):
         with helpers.Project() as p:

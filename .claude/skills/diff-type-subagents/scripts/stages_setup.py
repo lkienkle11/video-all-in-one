@@ -32,7 +32,7 @@ def selectable(data):
 
 def machine_stage(ctx):
     data = machine.registry()
-    if not data.get("host"):
+    if not data.get("host") or ctx.topic and not store.topic_state(ctx.topic).get("host"):
         return Block("DO", "Register yourself, the chatting agent (family: the vendor of your model, such as "
                            "anthropic, openai or google).",
                      ctx.cmd("host", "--name \"<your product>\"", "--family <vendor>"))

@@ -106,6 +106,8 @@ class Project:
         topic.mkdir(parents=True, exist_ok=True)
         entries = entries or ({"id": "T1", "title": "write a", "work": "code", "writes": ["src/a.txt"]},)
         (topic / "tasks.json").write_text(json.dumps({"tasks": list(entries)}))
+        if not (topic / "orchestrate.json").exists():
+            (topic / "orchestrate.json").write_text(json.dumps({"host": "test host"}))
         return topic
 
     def policy(self):
