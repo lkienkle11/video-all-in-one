@@ -729,26 +729,13 @@ def offered(plan):
     return STRATEGIES if any(repo_writer(t) for t in plan["tasks"]) else STRATEGIES[:2]
 
 
-def best_strategy(plan):
-    times = [totals(plan, waves(plan, s)) for s in offered(plan)]
-    return min(range(len(times)), key=lambda i: (times[i], i))
-
-
 def proposal(plan, L):
     choices = offered(plan)
-    results = [(s, waves(plan, s)) for s in choices]
-    times = [totals(plan, r) for _, r in results]
-    best = best_strategy(plan)
     rows = []
-    for i, (_, rounds) in enumerate(results):
-        note = L["best"] if i == best else ""
-        if not note:
-            faster = [j for j in range(i) if times[j] <= times[i]]
-            if faster:
-                note = L["same"].format(x="ABCD"[faster[-1]])
-        rows.append(["ABCD"[i], L["names"][i] + note,
-                     " → ".join(" + ".join(t["id"] for t in r) for r in rounds),
-                     times[i], L["git"][i]])
+    for i, strategy in enumerate(choices):
+        rounds = waves(plan, strategy)
+        rows.append(["ABCD"[i], L["names"][i], " → ".join(" + ".join(t["id"] for t in r) for r in rounds),
+                     totals(plan, rounds), L["git"][i]])
     out = [L["prop"], ""] + table(L["phead"], rows)
     if len(choices) == 2:
         out += ["", L["norepo"]]
@@ -980,6 +967,8 @@ def render_tables(plan, topic):
     vi = plan["lang"] == "vi"
     strategy = plan.get("strategy")
     out = [PLAN_START, L["main"], ""] + main_rows(plan, topic, L, vi)
+    if plan.get("edges"):
+        out += ["", "## Why tasks wait", ""] + [f"- {e['task']} after {e['after']}: {e['why']}" for e in plan["edges"]]
     if strategy:
         info = derive(plan, topic)
         out += ["", L["lanes"], ""] + lanes(plan, topic, L)
@@ -991,9 +980,7 @@ def render_tables(plan, topic):
             out += ["", L["drafts"]]
         out += ["", L["chosen"].format(s=f"{'ABCD'[STRATEGIES.index(strategy)]}. {L['names'][STRATEGIES.index(strategy)]}")]
     else:
-        pick = best_strategy(plan)
         out += [""] + proposal(plan, L)
-        out += ["", L["lanes_if"].format(x="ABCD"[pick]), ""] + lanes({**plan, "strategy": offered(plan)[pick]}, topic, L)
         letters = "A, B, C hay D" if vi else "A, B, C or D"
         if len(offered(plan)) < 4:
             letters = "A hay B" if vi else "A or B"

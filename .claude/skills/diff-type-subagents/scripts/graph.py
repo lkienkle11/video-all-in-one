@@ -150,3 +150,16 @@ def apply(topic):
                and any(was.get(t["id"], {}).get(k) != t.get(k) for k in ("title", "work", "allowed_paths"))]
     dta.write_json(topic / "plan.json", plan)
     return changed
+
+
+def checkpoints(rounds):
+    """Where to stop in process mode 4: close a group at the end of a round once it holds 5 tasks or 60 minutes.
+    rounds: [[(task id, minutes)]]. Returns the last id of every group except the final one."""
+    out, count, minutes = [], 0, 0
+    for i, members in enumerate(rounds):
+        count += len(members)
+        minutes += max((m for _, m in members), default=0)
+        if (count >= 5 or minutes >= 60) and i + 1 < len(rounds):
+            out.append(members[-1][0])
+            count, minutes = 0, 0
+    return out

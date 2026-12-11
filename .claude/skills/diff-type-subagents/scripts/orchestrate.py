@@ -11,12 +11,14 @@ from pathlib import Path
 import blocks
 import dta
 import machine
+import stages_plan
 import stages_setup
 from machine import Refused
 
-STAGES = [stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage]
-HANDLERS = {**stages_setup.HANDLERS}
-NEEDS_TOPIC = {stages_setup.who_stage}
+STAGES = [stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
+          stages_plan.mode_stage]
+HANDLERS = {**stages_setup.HANDLERS, **stages_plan.HANDLERS}
+NEEDS_TOPIC = {stages_setup.who_stage, stages_plan.plan_stage, stages_plan.mode_stage}
 
 
 def next_block(root):

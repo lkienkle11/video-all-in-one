@@ -111,6 +111,11 @@ def who_stage(ctx):
                    "another vendor reviewing, or you without any review?",
                    ["delegate", "self", "self-no-review"] + (["compare"] if compare else []),
                    data={"kinds": sorted(kinds)}, hint="--choice <one> [--task <id>] [--model <cli:model>]")
+    said = [steps.decision_for(ctx.topic, {"id": t["id"], "work": t.get("work", "code")}) for t in producing(plan)]
+    if all(d["by"] == "self" and d.get("no_review") for d in said) and not plan.get("no_final_review_reason"):
+        plan["no_final_review_reason"] = said[0]["quote"]          # the user dropped every review
+        plan["tasks"] = producing(plan)
+        dta.write_json(ctx.topic / "plan.json", plan)
     if any(not t.get("rows") and t.get("by") != "self" for t in producing(plan)) \
             or any(not t.get("rows") for t in plan["tasks"] if t.get("work") == "review"):
         table = call(dta.cmd_split, topic=ctx.topic, again=False)
