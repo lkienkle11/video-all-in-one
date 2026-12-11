@@ -31,7 +31,7 @@ While a question to you is open it blocks changes to the project; to leave, say 
 |---|---|---|
 | Antigravity | `.agents/hooks.json`, added by the orchestrator | blocked a live edit |
 | Claude Code | `SKILL.md` header | unit tests only |
-| Codex | `.codex/hooks.json`; its sandbox cannot write it, so you run the printed command, then `/hooks` | unit tests only |
+| Codex | `.codex/hooks.json`; its sandbox cannot write it, so you run the printed command, then `/hooks` | blocked a live edit |
 | Gemini CLI, goose | `.gemini/settings.json`, `.agents/plugins/` | from their docs, never run |
 | Cursor, aider, opencode | none | instructions only |
 
