@@ -13,6 +13,7 @@ Shape: [templates/tasks.json](templates/tasks.json). You describe; the script de
 | `sensitive`, `needs_design`, `exact_steps: false` | raise the weight |
 | `web`, `deep`, `run` | research needs the web or running commands |
 | `skills`, `no_skill_reason`, `ripple_classes` | shown in the table |
+| `irreversible` | what cannot be undone (data, a shipped contract, deleting, production); the user approves it by name |
 
 Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`.
 

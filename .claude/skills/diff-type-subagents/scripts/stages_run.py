@@ -235,7 +235,7 @@ def start(ctx, plan):
         if any(tid == a for a, _ in active) or dta.task_complete(plan, ctx.topic, t):
             continue
         said = words(ctx, tid)
-        slot = said["slot"]
+        slot, news = said["slot"], ""
         if not runs:
             if not all(dta.ready(plan, ctx.topic, t, d) for d in t["depends_on"]):
                 continue
@@ -251,6 +251,9 @@ def start(ctx, plan):
                     if t["kind"] == "review" and run.get("status") == "done":
                         continue
                     return no_next_slot(ctx, t, why)
+                if run.get("reason"):
+                    news = (f"Tell the user first: {tid} did not finish on {dta.row_text(t['rows'][run.get('slot', 0)])} "
+                            f"({why}). Next: {dta.row_text(t['rows'][slot])}.\n")
         brief = ctx.topic / tid / "brief.md"
         if not brief.exists():
             return Block("DO", f"Write {brief} for {tid} '{t.get('title', 'review')}', at most {BRIEF_LINES} lines "
@@ -274,7 +277,7 @@ def start(ctx, plan):
             continue
         limit = dta.limit_for(t, runs, slot)
         seen = dta.session_check({"cli": cli, "working_folder": "the worker's folder"})
-        return Block("BACKGROUND", f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
+        return Block("BACKGROUND", news + f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
                                    f"script stops it at its limit.\n{seen}\nThen run the orchestrator again.",
                      ctx.on("run", "--task", tid), timeout_min=limit + MARGIN_MIN)
     if active:
@@ -468,7 +471,7 @@ def answer_publish(ctx, q, a):
     if a.choice == "publish" and not a.to:
         raise Refused("--to <path in the project> says where the user wants it")
     call(dta.cmd_publish, topic=ctx.topic, task=q["data"]["task"], to=a.to, keep=a.choice == "keep",
-         overwrite=False, quote=a.quote)
+         overwrite=a.overwrite, quote=a.quote)
     if a.choice == "publish":
         remember_winner(dta.load_plan(ctx.topic), q["data"]["task"])
 
@@ -485,6 +488,8 @@ def answer_merge(ctx, q, a):
 def answer_cleanup(ctx, q, a):
     if a.choice == "clean":
         wrapup(ctx, a.quote, clean=True)
+    elif open_spaces(ctx):                      # their decision, recorded: setup is not blocked by it later
+        wrapup(ctx, a.quote, keep=",".join(open_spaces(ctx)))
     update(ctx, cleanup=a.quote)
 
 
@@ -578,7 +583,9 @@ def cmd_review(ctx, args):
 
 def cmd_commit(ctx, args):
     call(dta.cmd_integrate, topic=ctx.topic, task=args.task, message=args.message)
-    return None
+    folders = ", ".join(e["path"] for e in open_spaces(ctx).values() if e.get("kind") == "workspace")
+    return Block("DO", f"{args.task} is committed. Run the project's build and full tests in {folders}, one folder at a "
+                       "time. A failure stops that folder: show it and ask.", ctx.cmd())
 
 
 def cmd_settle(ctx, args):

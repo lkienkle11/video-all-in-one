@@ -38,17 +38,39 @@ def short_table(ctx, rendered, *headings):
     """What a person needs to decide: who does what, how long, what may change. The rest stays in the file."""
     plan = dta.load_plan(ctx.topic)
     who = lambda t: "you (this chat)" if t.get("by") == "self" else dta.row_text(t["rows"][0])
-    out = ["| Task | What | Done by | Reviewed by | Min | May change |", "|---|---|---|---|---|---|"]
+    out = ["| Task | What | Done by | Backup | Reviewed by | Min | May change |", "|---|---|---|---|---|---|---|"]
     for t in producing(plan):
         check = next((who(r) for r in plan["tasks"] if r.get("reviews") == t["id"]), "-")
         files = ", ".join(t.get("allowed_paths", [])) or "drafts only"
-        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {check} | {dta.budget(plan, t)} | {files} |")
+        backup = ", ".join(dta.row_text(r) for r in t.get("rows", [])[1:]) or "-"
+        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {backup} | {check} | {dta.budget(plan, t)} | {files} |")
+    for t in producing(plan):
+        if t.get("ripple_classes"):
+            out.append(f"{t['id']} may also edit without asking: {'; '.join(t['ripple_classes'])}")
+        if t.get("skills"):
+            out.append(f"{t['id']} gives the worker these skills: {', '.join(map(str, t['skills']))}")
+    out += warnings(plan)
     out += [f"Final review of the whole change: {who(t)}" for t in plan["tasks"] if t.get("reviews") == "branch"]
     for heading in headings:
         out += section(rendered, heading)
     out += [x for x in rendered.split("\n") if x.startswith("Default flags:") and "none" not in x]
     out.append(f"Full table, if they ask: {ctx.topic / 'assignments.md'}")
     return "\n".join(out)
+
+
+def warnings(plan):
+    """What approving also says yes to: work that cannot be undone, writing straight into the user's branch."""
+    out = [f"CANNOT BE UNDONE: {t['id']}: {t['irreversible']}. Approving is a yes to this; ask for a backup or dry run."
+           for t in producing(plan) if t.get("irreversible")]
+    base = plan.get("base")
+    if str(plan.get("strategy", "")).startswith("worktree") or not any(dta.repo_writer(t) for t in producing(plan)):
+        return out
+    branch = dta.git_text(base, "branch", "--show-current")
+    if branch in dta.default_branch(base):
+        out.append(f"WARNING: this writes straight into your default branch '{branch}'. Approving is a yes to this.")
+    if dta.dirty(base):
+        out.append(f"WARNING: your folder has uncommitted work {dta.dirty(base)[:5]}: the changes will mix with it.")
+    return out
 
 
 def mode_of(topic):
@@ -103,7 +125,8 @@ def plan_stage(ctx):
         state = store.topic_state(ctx.topic)
         mode = state.get("mode")
         added = state.get("tasks_sha") != state.get("approved_tasks")
-        if approval == "changed" and added and mode and mode["n"] in (2, 3):   # fix tasks ride on the mode answer
+        undoable = not any(t.get("irreversible") for t in producing(plan) if not dta.last_run(ctx.topic, t["id"]))
+        if approval == "changed" and added and undoable and mode and mode["n"] in (2, 3):   # fix tasks ride on the mode answer
             approve(ctx, f"process mode {mode['n']}: {mode['quote']}")      # the answer may be one character
             state = store.topic_state(ctx.topic)
             mode = state["mode"]

@@ -186,6 +186,7 @@ def parser():
     p.add_argument("--model", action="append", default=[])
     p.add_argument("--task")
     p.add_argument("--to")
+    p.add_argument("--overwrite", action="store_true")
     p.add_argument("--quote", required=True)
     p = sub.add_parser("new")
     p.add_argument("--topic", required=True)
