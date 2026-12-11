@@ -22,6 +22,35 @@ def may_ask(mode, question_id):
     return question_id not in NEVER_ASKED.get(mode, set())
 
 
+NO_ADVICE = "(To the agent: Give no advice on which to pick. The user chooses.)"
+
+
+def section(text, heading):
+    lines = text.split("\n")
+    start = next((i for i, x in enumerate(lines) if x.startswith(heading)), None)
+    if start is None:
+        return []
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(("## ", "<!--"))), len(lines))
+    return [x for x in lines[start:end] if x.strip()]
+
+
+def short_table(ctx, rendered, *headings):
+    """What a person needs to decide: who does what, how long, what may change. The rest stays in the file."""
+    plan = dta.load_plan(ctx.topic)
+    who = lambda t: "you (this chat)" if t.get("by") == "self" else dta.row_text(t["rows"][0])
+    out = ["| Task | What | Done by | Reviewed by | Min | May change |", "|---|---|---|---|---|---|"]
+    for t in producing(plan):
+        check = next((who(r) for r in plan["tasks"] if r.get("reviews") == t["id"]), "-")
+        files = ", ".join(t.get("allowed_paths", [])) or "drafts only"
+        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {check} | {dta.budget(plan, t)} | {files} |")
+    out += [f"Final review of the whole change: {who(t)}" for t in plan["tasks"] if t.get("reviews") == "branch"]
+    for heading in headings:
+        out += section(rendered, heading)
+    out += [x for x in rendered.split("\n") if x.startswith("Default flags:") and "none" not in x]
+    out.append(f"Full table, if they ask: {ctx.topic / 'assignments.md'}")
+    return "\n".join(out)
+
+
 def mode_of(topic):
     return store.topic_state(topic).get("mode") or {}
 
@@ -68,7 +97,8 @@ def plan_stage(ctx):
                 choose(ctx, "sequential", "only one strategy possible")
                 return plan_stage(ctx)
             choices = list(LETTERS[:len(dta.offered(plan))])
-            return ask(ctx, "strategy", table + f"\n\nWhich way to run: {', '.join(choices)}?", choices,
+            short = short_table(ctx, table, "## Run strategy proposal", "## Why tasks wait")
+            return ask(ctx, "strategy", short + f"\n\nWhich way to run: {', '.join(choices)}?\n{NO_ADVICE}", choices,
                        hint="--choice <letter>")
         state = store.topic_state(ctx.topic)
         mode = state.get("mode")
@@ -82,7 +112,10 @@ def plan_stage(ctx):
             return None
     except Refused as exc:
         return task_list_block(ctx, str(exc))
-    return ask(ctx, "approve", table + "\n\nApprove this table, or change it?", ["approve", "change"])
+    chosen = [x for x in table.split("\n") if x.startswith("Chosen strategy:")]
+    trees = ["## Worktrees and branches"] if plan["strategy"].startswith("worktree") else []
+    short = "\n".join(chosen + [short_table(ctx, table, *trees)])
+    return ask(ctx, "approve", short + "\n\nApprove this, or change it?", ["approve", "change"])
 
 
 def rounds_of(plan):
@@ -100,7 +133,7 @@ def mode_stage(ctx):
         return None
     mode = mode_of(ctx.topic)
     if not mode:
-        return ask(ctx, "mode", MODES, ["1", "2", "3", "4"])
+        return ask(ctx, "mode", f"{MODES}\n{NO_ADVICE}", ["1", "2", "3", "4"])
     if mode["n"] == 4 and not mode.get("confirmed"):
         stops = ", ".join(mode["checkpoints"]) or "none (all tasks fit in one group)"
         order = " → ".join(" + ".join(f"{i} ({m} min)" for i, m in group) for group in rounds_of(plan))
