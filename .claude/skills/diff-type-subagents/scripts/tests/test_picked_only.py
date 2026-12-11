@@ -5,7 +5,6 @@ from .test_orchestrate_plan import TWO, to_strategy
 
 
 class PickedOnly(unittest.TestCase):
-    """Found by the first live run: a model the user did not pick was given work."""
 
     def used(self, p, topic):
         return {f"{r['cli']}:{r['model']}" for t in p.plan_json(topic)["tasks"] for r in t.get("rows", [])}

@@ -63,4 +63,6 @@ def parse_handoff(text):
 
 
 def work_left(handoff):
-    return bool(handoff) and handoff["not_done"].strip(" .-").lower() not in ("", "none", "nothing")
+    word = lambda k: (handoff or {}).get(k, "").strip(" .-").lower()
+    closed = word("in_progress") == word("next_step") == "none"      # then "Not done" is a stated limit
+    return bool(handoff) and word("not_done") not in ("", "none", "nothing") and not closed

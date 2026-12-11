@@ -1,6 +1,6 @@
 import unittest
 
-from . import helpers  # noqa: F401  (puts the scripts on the path)
+from . import helpers
 import graph
 import machine
 

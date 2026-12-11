@@ -55,7 +55,7 @@ class OneFolderOneUnreviewedWriter(unittest.TestCase):
                 p.orch("answer", "--choice", "approve", "--quote", "approved")
                 seen = drive.drive(p, topic, mode="2", stop_at="next")
                 starts = [x for out in seen for x in out.split() if x in ("T2", "RT1")]
-                if letter != "D":                                  # D gives each writer its own folder
+                if letter != "D":
                     self.assertLess(starts.index("RT1"), starts.index("T2"), letter)
 
     def test_a_refused_merge_is_said(self):
@@ -77,7 +77,7 @@ class SideBySide(unittest.TestCase):
                 p.orch("answer", "--choice", letter, "--quote", letter)
                 p.orch("answer", "--choice", "approve", "--quote", "approved")
                 p.orch("answer", "--choice", "2", "--quote", "2")
-                asked = p.orch()                                    # every brief that is due, in one go
+                asked = p.orch()
                 self.assertIn(str(topic / "T2" / "brief.md"), asked)
                 drive.briefs(topic, p.plan_json(topic))
                 (topic / "T1" / "brief.md").write_text("FAKE: sleep 8\nFAKE: write src/a.txt\n")

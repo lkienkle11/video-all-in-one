@@ -32,6 +32,10 @@ class Continuation(unittest.TestCase):
             self.assertEqual(p.runs(topic)[-1]["limit_min"], 15)
             self.assertIn("Not done: tests", (topic / "T1" / "prompt.txt").read_text())
 
+    def test_a_limit_with_no_next_step_is_finished(self):
+        said = {"not_done": "callers not read", "in_progress": "none", "next_step": "none"}
+        self.assertFalse(timing.work_left(said))
+
     def test_no_handoff_gets_a_built_one(self):
         with helpers.Project() as p:
             topic = p.approved_topic(brief="FAKE: write src/a.txt\nFAKE: sleep 20")
