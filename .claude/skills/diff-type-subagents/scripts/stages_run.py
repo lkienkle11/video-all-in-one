@@ -278,7 +278,7 @@ def start(ctx, plan):
         limit = dta.limit_for(t, runs, slot)
         seen = dta.session_check({"cli": cli, "working_folder": "the worker's folder"})
         return Block("BACKGROUND", news + f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
-                                   f"script stops it at its limit.\n{seen}\nThen run the orchestrator again.",
+                                   f"script stops it at its limit.\n{seen}",
                      ctx.on("run", "--task", tid), timeout_min=limit + MARGIN_MIN)
     if active:
         hosts = [tid for tid, run in active if run["cli"] == "host"]
@@ -392,7 +392,9 @@ def wrapup_stage(ctx):
         if open_spaces(ctx) and not state.get("cleanup"):
             return ask(ctx, "delete", wrapup(ctx, None) + "\n\nDelete what is removable?", ["clean", "keep"])
     elif n == 2 and not state.get("next_done"):
-        return ask(ctx, "next", dta.board(ctx.topic) + "\n\nAll tasks are done. What next?",
+        said = f"\n\nNot merged: {state['merge_note']}" if state.get("merge_note") \
+            else "\n\nMerged." if state.get("merged_tried") else ""
+        return ask(ctx, "next", dta.board(ctx.topic) + said + "\n\nAll tasks are done. What next?",
                    ["merge", "clean", "release", "nothing"])
     elif n in (1, 4) and open_spaces(ctx):
         if not state.get("merged_tried"):

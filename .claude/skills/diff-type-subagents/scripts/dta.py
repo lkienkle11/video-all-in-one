@@ -1597,6 +1597,11 @@ def preflight(topic, plan, args, host=None):
                 raise Refused(f"pilot: {row['model']}/{row['effort']} has not passed a review of this kind of work yet; "
                               f"{f.name} is its pilot. Wait for that review.")
     real = os.path.realpath(cwd)
+    for other in plan["tasks"]:
+        done = last_run(topic, other["id"]) if other["id"] != task_id else {}
+        if repo_writer(task) and repo_writer(other) and done.get("working_folder") == real and done.get("changed") \
+                and not task_complete(plan, topic, other):
+            raise Refused(f"the work of {other['id']} in this folder is not reviewed and settled yet: wait")
     for f, r in active:
         if r.get("working_folder") == real and (task["writes"] or r.get("writes")):
             raise Refused(f"folder {real} is shared with active run {f.name} and one of them writes")

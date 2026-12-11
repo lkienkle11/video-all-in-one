@@ -15,8 +15,9 @@ DROP = ("NEXT:", "ASK", "READ:", "THEN:", "[draft saved", "Paste everything")
 
 # an agent has reported success and ended its turn with work still pending
 UNFINISHED = {"DO": "NOT FINISHED: carry on now with this; never report the work as done from here.",
-              "BACKGROUND": "NOT FINISHED: never report the work as done. When this command ends, run the "
-                            "orchestrator again.",
+              "BACKGROUND": "NOT FINISHED: never report the work as done. Start it in the background, then run the "
+                            "orchestrator again right away: it hands you what may run beside it, or says WAIT. Run it "
+                            "again too when a worker ends.",
               "HOST": "NOT FINISHED: never report the work as done. When your subagent ends, run THEN."}
 
 
