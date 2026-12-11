@@ -16,6 +16,7 @@ This version fixes ten problems reported by users, gives the app a new look and 
 - Messages in the corner now close by themselves, show a countdown and always have a close button. An activity log keeps them.
 - The details panel is shorter and no longer repeats lines. "Video details" opens the full list and can copy it.
 - The preview has a mute button and updates while you drag the slider.
+- The app no longer keeps redrawing the preview while the video is paused, so it uses less processor power.
 - The layout fits small windows, down to 960 × 600. The save folder and file name fields use the full width.
 - "Process all" stops at the first wrong time field, shows it and starts nothing until every field is valid.
 
@@ -32,6 +33,7 @@ Bản này sửa mười lỗi người dùng báo, đổi giao diện mới và
 - Thông báo ở góc nay tự đóng, có thanh đếm ngược và luôn có nút đóng. Nhật ký hoạt động giữ lại các thông báo.
 - Bảng chi tiết gọn hơn, không còn dòng lặp. "Chi tiết video" mở danh sách đầy đủ và sao chép được.
 - Phần xem trước có nút tắt tiếng và cập nhật ngay khi bạn kéo thanh trượt.
+- Ứng dụng không còn vẽ lại phần xem trước liên tục khi video đang dừng, nên đỡ tốn bộ xử lý.
 - Bố cục vừa với cửa sổ nhỏ, tới 960 × 600. Ô thư mục lưu và tên tệp dùng hết chiều ngang.
 - "Xử lý tất cả" dừng ở ô thời gian sai đầu tiên, chỉ ra ô đó và không chạy gì cho tới khi mọi ô đều đúng.
 
