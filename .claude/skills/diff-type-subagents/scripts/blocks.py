@@ -80,7 +80,7 @@ def render(block):
     out = [f"BLOCK: {block.kind}"]
     if block.kind == "ASK":
         out.append(f"SPEAK: {machine.user_lang()} — show everything below in this language, drop and add nothing, "
-                   "ask, and end your turn")
+                   "ask, and end your turn. When they answer, record it with THEN first, even 'stop' or 'nothing'")
     if block.kind in UNFINISHED:
         out.append(UNFINISHED[block.kind])
     out.append(block.body)

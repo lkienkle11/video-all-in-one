@@ -78,6 +78,13 @@ class Unfinished(unittest.TestCase):
             self.assertNotIn("NOT FINISHED", p.orch())
 
 
+class Recorded(unittest.TestCase):
+    def test_a_question_says_to_record_every_answer_even_a_stop(self):
+        with helpers.Project() as p:
+            to_who(p)
+            self.assertIn("record it with THEN first, even 'stop' or 'nothing'", p.orch())
+
+
 class Reviewer(unittest.TestCase):
     def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
         claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
