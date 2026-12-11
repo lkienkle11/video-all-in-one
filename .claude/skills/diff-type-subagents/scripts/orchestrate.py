@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import blocks
+import ci
 import dta
 import machine
 import stages_plan
@@ -18,7 +19,7 @@ from machine import Refused
 
 STAGES = [stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
           stages_plan.mode_stage, stages_run.run_stage, stages_run.wrapup_stage]
-HANDLERS = {**stages_setup.HANDLERS, **stages_plan.HANDLERS, **stages_run.HANDLERS}
+HANDLERS = {**stages_setup.HANDLERS, **stages_plan.HANDLERS, **stages_run.HANDLERS, **ci.HANDLERS}
 NEEDS_TOPIC = {stages_setup.who_stage, stages_plan.plan_stage, stages_plan.mode_stage, stages_run.run_stage,
                stages_run.wrapup_stage}
 
@@ -91,6 +92,10 @@ def parser():
         p.add_argument("--topic", required=True)
         for flag, kw in options:
             p.add_argument(flag, **kw)
+    for name, (_, options) in ci.COMMANDS.items():
+        p = sub.add_parser(name)
+        for flag, kw in options:
+            p.add_argument(flag, **kw)
     return ap
 
 
@@ -116,6 +121,8 @@ def run(args):
         ctx = blocks.Ctx(root)
         ctx.topic = Path(args.topic).resolve()
         return stages_run.COMMANDS[args.cmd][0](ctx, args) or next_block(ctx.root)
+    if args.cmd in ci.COMMANDS:
+        return ci.COMMANDS[args.cmd][0](blocks.Ctx(root), args)
     raise Refused(f"unknown command {args.cmd}")
 
 

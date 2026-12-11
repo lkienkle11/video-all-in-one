@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 
+import ci
 import dta
 import machine
 import steps
@@ -254,6 +255,9 @@ def release(ctx, plan):
     state = store.topic_state(ctx.topic)
     if state.get("released"):
         return None
+    limits = ci.question(ctx)
+    if limits:
+        return limits
     if not state.get("version"):
         proposal = state.get("version_proposal")
         if not proposal:
