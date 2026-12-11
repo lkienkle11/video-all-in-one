@@ -341,9 +341,16 @@ def quick(cli, key=None):
     return None
 
 
+OUTPUT_EN = False   # the orchestrator sets it: it prints English and the agent translates
+
+
+def user_lang():
+    return os.environ.get("DTA_LANG") or policy()["lang"]
+
+
 def lang():
     """Language of the tables the user reads. Everything the agent reads is English."""
-    return os.environ.get("DTA_LANG") or policy()["lang"]
+    return "en" if OUTPUT_EN else user_lang()
 
 
 def tr(en, vi, which=None):

@@ -16,6 +16,7 @@ import machine  # noqa: E402
 
 FAKE = Path(__file__).resolve().parent / "fake_cli.py"
 VENDORS = {"fake": "m1", "fake2": "m2"}
+HOST = {"name": "test host", "family": "hostfam", "model": "test"}
 
 
 def adapter(family):
@@ -49,13 +50,15 @@ class Project:
         os.environ["DTA_HOME"] = str(self.home)
         os.environ.pop("DTA_MINUTE_S", None)
         os.environ.pop("DTA_LANG", None)
-        self.save("vendors.json", {c: adapter(c) for c in VENDORS})
+        shipped = json.loads((SCRIPTS / "vendors.json").read_text())
+        hidden = {c: {"binary": "dta-test-not-installed"} for c in shipped}
+        self.save("vendors.json", {**hidden, **{c: adapter(c) for c in VENDORS}})
         self.save("policy.json", {"lang": self.lang})
         if self.ready:
             self.save("machine.json", {
                 "scan": {c: {"installed": True, "path": str(FAKE), "version": "fake 1.0.0", "login": "yes"}
                          for c in VENDORS},
-                "picked": list(VENDORS), "listed": {c: [m] for c, m in VENDORS.items()},
+                "picked": list(VENDORS), "listed": {c: [m] for c, m in VENDORS.items()}, "host": HOST,
                 "models": {f"{c}:{m}": model() for c, m in VENDORS.items()}, "numbering": []})
         (self.base / ".gitignore").write_text(".superpowers/\n")
         (self.base / "src").mkdir()
@@ -85,6 +88,26 @@ class Project:
         if done.returncode:
             raise AssertionError(f"{script} {args}: {done.stdout}\n{done.stderr}")
         return done.stdout
+
+    # ---- the orchestrator
+    def orch(self, *args, env=None):
+        done = self.run("orchestrate.py", "--root", self.root, *args, env=env)
+        if "Traceback" in done.stderr:
+            raise AssertionError(done.stderr)
+        return done.stdout + done.stderr
+
+    def pending(self):
+        return json.loads((self.root / "orchestrate.json").read_text()).get("pending") or {}
+
+    def task_list(self, name="2026-01-01-test", *entries):
+        topic = self.root / name
+        topic.mkdir(parents=True, exist_ok=True)
+        entries = entries or ({"id": "T1", "title": "write a", "work": "code", "writes": ["src/a.txt"]},)
+        (topic / "tasks.json").write_text(json.dumps({"tasks": list(entries)}))
+        return topic
+
+    def plan_json(self, topic):
+        return json.loads((topic / "plan.json").read_text())
 
     # ---- topics
     def task(self, tid="T1", path="src/a.txt", **extra):
