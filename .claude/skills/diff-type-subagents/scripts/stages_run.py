@@ -1,7 +1,9 @@
 """Stages while tasks run and after: start, wait, check, review, commit, checkpoints, wrap-up, release."""
 import argparse
 import datetime as dt
+import os
 import re
+import signal
 import time
 from pathlib import Path
 
@@ -15,6 +17,66 @@ from blocks import Block, ask, call
 from machine import Refused
 from stages_plan import may_ask
 from stages_setup import producing
+
+
+BRIEF_LINES = 30          # a worker's brief the user would still read
+MARGIN_MIN = 3            # the host's timeout comes after the script's own stop
+
+
+# ---------------------------------------------------------------- stopping
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def kill_group(pid):
+    try:
+        if os.name == "nt":
+            os.kill(pid, signal.SIGTERM)
+        else:
+            os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def stop_worker(ctx, tid):
+    """Mark first, so the run is read as 'the user stopped it', then stop the process."""
+    folder = ctx.topic / tid
+    (folder / "stopped-by-user").write_text(dta.now())
+    pid = folder / "launch.pid"
+    if pid.exists():
+        kill_group(int(pid.read_text()))
+
+
+def running(ctx, plan):
+    return [(t["id"], last(ctx, t["id"])) for t in plan["tasks"]
+            if last(ctx, t["id"]) and dta.is_active(ctx.topic / t["id"], last(ctx, t["id"]))]
+
+
+def bury_orphans(ctx, plan):
+    """The process that watched a worker is gone without a result: stop the worker, call it a timeout."""
+    for tid, run in running(ctx, plan):
+        folder = ctx.topic / tid
+        runner = folder / "runner.pid"
+        if run["cli"] in ("self", "host") or not runner.exists() or alive(int(runner.read_text())):
+            continue
+        if (folder / "launch.pid").exists():
+            kill_group(int((folder / "launch.pid").read_text()))
+        (folder / "timeout").write_text(dta.now())
+        (folder / "exit.code").write_text("124")
+        (folder / "done").write_text("")
+
+
+def user_stopped(ctx, plan):
+    for t in plan["tasks"]:
+        run = last(ctx, t["id"])
+        if run.get("reason") == "user-stop" and not words(ctx, t["id"])["user_says"]:
+            return ask(ctx, "stopped", f"You stopped {t['id']} '{t.get('title', '')}'. Run it again, or stop here?",
+                       ["rerun", "stop"], data={"task": t["id"]})
+    return None
 
 
 # ---------------------------------------------------------------- small facts
@@ -189,9 +251,14 @@ def start(ctx, plan):
                     if t["kind"] == "review" and run.get("status") == "done":
                         continue
                     return no_next_slot(ctx, t, why)
-        if not (ctx.topic / tid / "brief.md").exists():
-            return Block("DO", f"Write {ctx.topic / tid / 'brief.md'} for {tid} '{t['title']}' (shape: "
-                               f"{dta.SKILL_DIR / 'references' / 'templates' / 'brief.md'}).", ctx.cmd())
+        brief = ctx.topic / tid / "brief.md"
+        if not brief.exists():
+            return Block("DO", f"Write {brief} for {tid} '{t.get('title', 'review')}', at most {BRIEF_LINES} lines "
+                               f"(shape: {dta.SKILL_DIR / 'references' / 'templates' / 'brief.md'}).", ctx.cmd())
+        size = sum(1 for x in brief.read_text(encoding="utf-8").splitlines() if x.strip())
+        if size > BRIEF_LINES:
+            return Block("DO", f"{brief} is {size} lines. Cut it to {BRIEF_LINES} lines: only what the worker needs.",
+                         ctx.cmd())
         cli = t["rows"][slot]["cli"]
         args = start_args(ctx, tid, slot=said["slot"])
         try:
@@ -209,7 +276,7 @@ def start(ctx, plan):
         seen = dta.session_check({"cli": cli, "working_folder": "the worker's folder"})
         return Block("BACKGROUND", f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
                                    f"script stops it at its limit.\n{seen}\nThen run the orchestrator again.",
-                     ctx.on("run", "--task", tid), timeout_min=limit)
+                     ctx.on("run", "--task", tid), timeout_min=limit + MARGIN_MIN)
     if active:
         hosts = [tid for tid, run in active if run["cli"] == "host"]
         if hosts:
@@ -227,8 +294,9 @@ def run_stage(ctx):
     if asked and asked.get("tasks_sha") == state.get("tasks_sha"):
         return Block("DO", f"Edit {ctx.topic / 'tasks.json'}: {asked['quote']}", ctx.cmd())
     plan = dta.load_plan(ctx.topic)
+    bury_orphans(ctx, plan)
     check_finished(ctx, plan)
-    return violations(ctx, plan) or accept(ctx, plan) or gate(ctx, plan) or start(ctx, plan)
+    return violations(ctx, plan) or user_stopped(ctx, plan) or accept(ctx, plan) or gate(ctx, plan) or start(ctx, plan)
 
 
 # ---------------------------------------------------------------- after the tasks
@@ -332,6 +400,15 @@ def wrapup_stage(ctx):
 
 
 # ---------------------------------------------------------------- answers
+def answer_stopped(ctx, q, a):
+    tid = q["data"]["task"]
+    if a.choice == "stop":
+        update(ctx, closed=True)
+    else:
+        run = last(ctx, tid)
+        note_in(ctx, "override", tid, {"run": run["run_id"], "slot": run.get("slot", 0), "quote": a.quote})
+
+
 def answer_violation(ctx, q, a):
     tid = q["data"]["task"]
     if a.choice == "stop":
@@ -372,8 +449,14 @@ def settle(ctx, tid, choice, why, model=None):
             raise Refused(f"--model must be one of the approved rows: {', '.join(keys)}")
         slot = keys.index(model)
     note_in(ctx, "override", tid, {"run": run["run_id"], "slot": slot, "quote": why})
+    if choice == "split":
+        state = store.topic_state(ctx.topic)
+        state["split"] = sorted(set(state.get("split", [])) | {tid})
+        store.save_topic(ctx.topic, state)
     if choice in ("estimate", "split"):
-        update(ctx, change_requested={"quote": f"{choice} {tid}: {why}",
+        how = f"keep {tid} with fewer files and add new tasks for the rest" if choice == "split" \
+            else f"set a new estimate_min for {tid}"
+        update(ctx, change_requested={"quote": f"{choice} {tid} ({how}): {why}",
                                       "tasks_sha": store.topic_state(ctx.topic).get("tasks_sha")})
 
 
@@ -427,7 +510,7 @@ def answer_version(ctx, q, a):
     update(ctx, version=a.choice)
 
 
-HANDLERS = {"violation": answer_violation, "taste": answer_taste, "continue": answer_continue,
+HANDLERS = {"stopped": answer_stopped, "violation": answer_violation, "taste": answer_taste, "continue": answer_continue,
             "no-next-slot": answer_no_next_slot, "publish": answer_publish, "merge": answer_merge,
             "cleanup": answer_cleanup, "delete": answer_cleanup, "next": answer_next, "version": answer_version}
 
@@ -452,7 +535,7 @@ def cmd_timer(ctx, args):
         return Block("DO", f"TIME: hand off {args.task} now.",
                      ctx.on("handoff", "--task", args.task, "--file <file with the HANDOFF block>"))
     return Block("HOST", f"TIME: stop the subagent of {args.task} now.",
-                 ctx.on("host-done", "--task", args.task, "--exit 1", "--log <what it replied>"))
+                 ctx.on("host-done", "--task", args.task, "--exit 124", "--log <what it replied>"))
 
 
 def own_run(ctx, tid):

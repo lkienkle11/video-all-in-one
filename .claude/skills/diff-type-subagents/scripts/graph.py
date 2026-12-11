@@ -3,6 +3,7 @@ Standard library only. Rules: files and products make the order; only 'after' wi
 import dta
 import machine
 import steps
+import store
 import timing
 from machine import TIERS, Refused
 
@@ -111,10 +112,25 @@ def planned(task):
     return out
 
 
+def shapes(tasks_doc):
+    """Refuse a task list of the wrong shape before anything reads it."""
+    if not isinstance(tasks_doc, dict) or not isinstance(tasks_doc.get("tasks"), list) or not tasks_doc["tasks"]:
+        raise Refused('tasks.json is {"tasks": [ ... ]} with at least one task')
+    for t in tasks_doc["tasks"]:
+        if not isinstance(t, dict) or not isinstance(t.get("id"), str):
+            raise Refused(f"every task is an object with a text 'id': {t!r}")
+        for key in ("writes", "reads", "consumes", "shared", "skills", "ripple_classes"):
+            if not (isinstance(t.get(key, []), list) and all(isinstance(x, str) for x in t.get(key, []))):
+                raise Refused(f"{t['id']}: '{key}' is a list of texts")
+        for key, need in (("produces", "name"), ("after", "task")):
+            if not (isinstance(t.get(key, []), list)
+                    and all(isinstance(x, dict) and isinstance(x.get(need), str) for x in t.get(key, []))):
+                raise Refused(f"{t['id']}: '{key}' is a list of objects with a '{need}'")
+
+
 def build_plan(tasks_doc, old_plan, base):
-    given = tasks_doc.get("tasks") or []
-    if not given:
-        raise Refused("tasks.json has no tasks")
+    shapes(tasks_doc)
+    given = tasks_doc["tasks"]
     tasks = [planned(t) for t in given]
     found = edges(given)
     for t in tasks:
@@ -145,11 +161,16 @@ def apply(topic):
             continue
         after = plan["tasks"][now[tid]] if tid in now else None
         paths = before.get("allowed_paths", [])
+        split = tid in store.topic_state(topic).get("split", []) \
+            and dta.last_run(topic, tid).get("review") != "passed"
+        if split and after is not None:
+            paths = [x for x in paths if dta.path_allowed(x, after.get("allowed_paths", []))]
         if after is None or after["work"] != before.get("work") \
                 or any(not dta.path_allowed(x, after.get("allowed_paths", [])) for x in paths):
             raise Refused(f"{tid} already ran: it cannot be removed, changed to other work or lose files; "
                           "add a new task instead")
-        plan["tasks"][now[tid]] = {**before, "depends_on": after["depends_on"],
+        plan["tasks"][now[tid]] = {**before, "depends_on": after["depends_on"], "weight": after["weight"],
+                                   "estimate_min": after["estimate_min"],
                                    **({"allowed_paths": after["allowed_paths"]} if paths else {})}
     changed = [t["id"] for t in plan["tasks"] if t.get("work") != "review" and t.get("kind") != "review"
                and any(was.get(t["id"], {}).get(k) != t.get(k) for k in ("title", "work", "allowed_paths"))]

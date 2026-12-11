@@ -13,5 +13,7 @@ if args[:2] == ["run", "view"]:
     if not view.exists():
         sys.exit("could not find any run")
     print(view.read_text())
+elif args[:2] == ["run", "cancel"] and os.environ.get("FAKE_GH_NO_CANCEL"):
+    sys.exit("cannot cancel")
 elif args[:2] == ["release", "view"]:
     print("assets: 2")

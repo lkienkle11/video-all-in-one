@@ -73,6 +73,20 @@ def task_list_block(ctx, problem=""):
     return Block("DO", body, ctx.cmd())
 
 
+def redo_final_review(topic):
+    """Tasks changed after the whole change was reviewed: set that run aside so it happens again."""
+    for t in dta.read_json(topic / "plan.json")["tasks"]:
+        folder = topic / t["id"]
+        if t.get("reviews") != "branch" or not (folder / "ledger.json").exists():
+            continue
+        old = topic / "_old" / f"{t['id']}-{len(list((topic / '_old').glob('*'))) + 1}"
+        old.parent.mkdir(exist_ok=True)
+        folder.rename(old)
+        folder.mkdir()
+        if (old / "brief.md").exists():
+            (folder / "brief.md").write_bytes((old / "brief.md").read_bytes())
+
+
 def topic_stage(ctx):
     if not ctx.topic:
         if dta.topics(ctx.root) if ctx.root.is_dir() else []:
@@ -91,6 +105,8 @@ def topic_stage(ctx):
         except Refused as exc:
             return task_list_block(ctx, str(exc))
         state["tasks_sha"] = digest
+        if state.pop("final_review", None):
+            redo_final_review(ctx.topic)
         store.save_topic(ctx.topic, state)
     return None
 

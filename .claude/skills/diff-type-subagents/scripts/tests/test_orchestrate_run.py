@@ -35,7 +35,7 @@ class Run(unittest.TestCase):
             out = p.orch()
             self.assertIn("BLOCK: BACKGROUND", out)
             self.assertIn(" run --topic", out)
-            self.assertIn("timeout: 10 min", out)
+            self.assertIn("timeout: 13 min", out)
 
     def test_finished_worker_is_checked_without_being_asked(self):
         with helpers.Project() as p:

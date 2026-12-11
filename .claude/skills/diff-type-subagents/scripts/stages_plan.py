@@ -36,6 +36,9 @@ def render(ctx):
 
 def approve(ctx, quote):
     call(dta.cmd_approve, topic=ctx.topic, next=None, quote=quote)
+    state = store.topic_state(ctx.topic)
+    state["approved_tasks"] = state.get("tasks_sha")
+    store.save_topic(ctx.topic, state)
 
 
 def choose(ctx, strategy, quote):
@@ -67,9 +70,13 @@ def plan_stage(ctx):
             choices = list(LETTERS[:len(dta.offered(plan))])
             return ask(ctx, "strategy", table + f"\n\nWhich way to run: {', '.join(choices)}?", choices,
                        hint="--choice <letter>")
+        state = store.topic_state(ctx.topic)
         mode = state.get("mode")
-        if approval == "changed" and mode and mode["n"] in (2, 3):   # fix tasks ride on the mode answer
-            approve(ctx, mode["quote"])
+        added = state.get("tasks_sha") != state.get("approved_tasks")
+        if approval == "changed" and added and mode and mode["n"] in (2, 3):   # fix tasks ride on the mode answer
+            approve(ctx, f"process mode {mode['n']}: {mode['quote']}")      # the answer may be one character
+            state = store.topic_state(ctx.topic)
+            mode = state["mode"]
             mode["decided"].append("plan changed during the run and was approved under the process mode")
             store.save_topic(ctx.topic, state)
             return None
@@ -105,7 +112,7 @@ def mode_stage(ctx):
 
 def names_choice(quote, letter):
     strategy = dta.STRATEGIES[LETTERS.index(letter)]
-    return bool(re.search(rf"(?<!\w){letter}(?!\w)", quote) or quote.strip().upper() == letter
+    return bool(re.search(rf"(?<!\w){letter}(?!\w)", quote, re.I) or quote.strip().upper() == letter
                 or re.search(rf"(?<![\w-]){strategy}(?![\w-])", quote.lower()))
 
 
@@ -116,9 +123,10 @@ def answer_strategy(ctx, q, a):
 
 
 def answer_approve(ctx, q, a):
-    state = store.topic_state(ctx.topic)
     if a.choice == "approve":
         approve(ctx, a.quote)
+    state = store.topic_state(ctx.topic)                  # approve writes the state too
+    if a.choice == "approve":
         state.pop("change_requested", None)
     else:
         state["change_requested"] = {"quote": a.quote, "tasks_sha": state.get("tasks_sha")}

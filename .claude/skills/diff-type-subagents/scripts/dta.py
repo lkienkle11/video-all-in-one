@@ -1411,6 +1411,8 @@ def route(plan, topic, task, runs):
         return None, "already passed review; a new change needs a new task"
     if last.get("review") == "correction":
         return slot, "small correction on the same row"
+    if last.get("reason") == "user-stop":
+        return None, "the user stopped it: ask before it runs again"
     if last.get("review") == "failed":
         reason = "rejected"
     elif last.get("status") == "failed":
@@ -1446,7 +1448,7 @@ def route(plan, topic, task, runs):
 
 
 def classify(folder, run, code, changed):
-    if (folder / "timeout").exists() or code == 124:
+    if (folder / "timeout").exists() or code in (124, 143, -15):
         return "timeout"
     if code == 0:
         return None
@@ -1659,6 +1661,7 @@ def rotate(folder, runs):
         return
     dest = folder / runs[-1]["run_id"]
     for name in ("done", "exit.code", "launch.pid", "run.log", "result.md", "timeout", "prompt.txt", "command.json",
+                 "stopped-by-user", "runner.pid",
                  "handoff.md"):
         if (folder / name).exists():
             dest.mkdir(exist_ok=True)
@@ -1744,6 +1747,7 @@ def execute(folder, cwd, argv, limit_s):
                 log.write(f"launch failed: {exc}\n".encode())
             else:
                 (folder / "launch.pid").write_text(str(proc.pid))
+                (folder / "runner.pid").write_text(str(os.getpid()))
                 signal.signal(signal.SIGTERM, stop_signal)
                 try:
                     code = proc.wait(timeout=limit_s)
@@ -1792,8 +1796,19 @@ def show(a, block, plan_id):
           "(every table, every column), then end your turn.")
 
 
+def drop_old_time_keys(topic):
+    raw = read_json(topic / "plan.json", default={})
+    old = "time_budget" in raw or any("time_limit_min" in t for t in raw.get("tasks", []))
+    if old:
+        raw.pop("time_budget", None)
+        for t in raw.get("tasks", []):
+            t.pop("time_limit_min", None)
+        write_json(topic / "plan.json", raw)
+
+
 def cmd_render(a):
     asked_for(a.topic)
+    drop_old_time_keys(a.topic)
     plan = load_plan(a.topic, strict=True)
     waiting = "waiting for the user to approve the table" if plan.get("strategy") else \
         "waiting for the user to pick a run strategy A/B/C/D"
@@ -1977,6 +1992,8 @@ def cmd_host_start(a):
 
 def cmd_host_done(a):
     folder = a.topic / a.task
+    if a.log and not Path(a.log).is_file():
+        raise Refused(f"--log: there is no file {a.log}")
     if a.log:
         (folder / "run.log").write_bytes(Path(a.log).read_bytes())
     (folder / "exit.code").write_text(str(a.exit))
@@ -2097,10 +2114,11 @@ def cmd_check(a):
     auto = classify(folder, run, code, changed)
     hidden = silent_failure(folder, code, changed)
     auto = auto or hidden
-    reason = a.reason or auto
+    stopped = (folder / "stopped-by-user").exists()
+    reason = "user-stop" if stopped else a.reason or auto
     if a.reason and auto not in (None, "error", "launch", a.reason) and not a.evidence:
         raise Refused(f"the log says '{auto}', not '{a.reason}'. Add --evidence \"<what you saw>\" to override.")
-    status = "done" if code == 0 and not a.reason and not hidden else "failed"
+    status = "done" if code == 0 and not a.reason and not hidden and not stopped else "failed"
     log = folder / "run.log"
     said = timing.parse_handoff(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
     if status == "done" and timing.work_left(said):

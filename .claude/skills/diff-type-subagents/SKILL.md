@@ -60,7 +60,7 @@ A new piece of work first: `... orchestrate.py new --topic YYYY-MM-DD-<name>` (t
 4. Never invent a vendor, model, flag, capability or skill path. Never type a safety-bypass flag (`--dangerously-*`, `--yolo`); only the scripts add the `default_flags` of `scripts/vendors.json`.
 5. Evidence over claims: read the files and run the checks yourself ([review](references/review.md)). Whoever made something never approves it. The user judges design and mockups.
 6. Never claim a vendor or model is better at a kind of work without the record the script shows.
-7. Stop and ask rather than repair silently: never take over a worker's task, publish, push, or merge into the default branch.
+7. Stop and ask rather than repair silently: never take over a worker's task, publish, push, or merge into the default branch, unless a block tells you to after the user's answer.
 8. The old scripts refuse direct calls. Only when the orchestrator is broken and the user agrees: `--user-says-direct "<their words>"`.
 
 Read when a block names them: [Task list and briefs](references/tasks.md) · [Reviewing](references/review.md) · [Skills for workers](references/skill-delivery.md) · [Checklists per kind of work](references/work-types.md) · [Worker rules](references/worker-rules.md)

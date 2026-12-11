@@ -5,8 +5,7 @@ It reads state from files, runs every mechanical step itself and stops at the fi
 Standard library only. Exit 0 = a block was printed, exit 1 = refused.
 """
 import argparse
-import os
-import signal
+import json
 import sys
 from pathlib import Path
 
@@ -19,7 +18,7 @@ import stages_run
 import stages_setup
 from machine import Refused
 
-STAGES = [stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
+STAGES = [ci.raise_stage, stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
           stages_plan.mode_stage, stages_run.run_stage, stages_run.wrapup_stage]
 HANDLERS = {**stages_setup.HANDLERS, **stages_plan.HANDLERS, **stages_run.HANDLERS, **ci.HANDLERS}
 NEEDS_TOPIC = {stages_setup.who_stage, stages_plan.plan_stage, stages_plan.mode_stage, stages_run.run_stage,
@@ -100,6 +99,9 @@ def cmd_user(root, args):
     if not ctx.topic:
         raise Refused("no open topic")
     if args.action == "stop" and not args.task:
+        if (ctx.topic / "plan.json").exists():
+            for tid, run_ in stages_run.running(ctx, dta.load_plan(ctx.topic)):
+                stages_run.stop_worker(ctx, tid)
         stages_run.update(ctx, closed=True)
         return blocks.Block("DONE", f"{ctx.topic.name} is stopped. Worktrees, if any, are kept.")
     if args.action == "strategy":
@@ -125,13 +127,15 @@ def cmd_user(root, args):
             raise Refused("--choice is the number of an approved fallback slot of a task that has run")
         stages_run.note_in(ctx, "override", args.task, {"run": run_["run_id"], "slot": int(args.choice), "quote": quote})
     elif args.action == "stop":
-        pid = ctx.topic / args.task / "launch.pid"
-        if not pid.exists() or (ctx.topic / args.task / "done").exists():
-            raise Refused(f"{args.task} has no running worker process (stop a subagent in your own tool)")
-        if os.name == "nt":
-            os.kill(int(pid.read_text()), signal.SIGTERM)
-        else:
-            os.killpg(int(pid.read_text()), signal.SIGTERM)
+        folder = ctx.topic / args.task
+        run_ = dta.last_run(ctx.topic, args.task)
+        if not run_ or (folder / "done").exists():
+            raise Refused(f"{args.task} is not running")
+        stages_run.stop_worker(ctx, args.task)
+        if run_["cli"] in ("host", "self"):
+            todo = ctx.on("host-done" if run_["cli"] == "host" else "handoff", "--task", args.task,
+                          "--exit 1" if run_["cli"] == "host" else "--file <HANDOFF block>")
+            return blocks.Block("DO", f"Stop {args.task} now, then record it.", todo)
         return blocks.Block("WAIT", f"Stopping {args.task}. Run the orchestrator again when it has ended.")
     return next_block(ctx.root)
 
@@ -206,13 +210,29 @@ def run(args):
     raise Refused(f"unknown command {args.cmd}")
 
 
+def journal(root, argv, block, text, question=None):
+    """What the agent ran and what it was told: how well the skill was followed is read from this."""
+    folder = Path(root)
+    if not folder.is_dir():
+        return
+    entry = {"at": dta.now(), "argv": argv, "block": block, "question": question, "lines": len(text.splitlines())}
+    with (folder / "journal.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
 def main(argv=None):
     machine.OUTPUT_EN = True
+    argv = list(sys.argv[1:] if argv is None else argv)
     args = parser().parse_args(argv)
     try:
-        print(blocks.render(run(args)))
+        block = run(args)
+        text = blocks.render(block)
+        pending = blocks.store.root_state(Path(args.root).resolve()).get("pending") or {}
+        journal(args.root, argv, block.kind, text, pending.get("id") if block.kind == "ASK" else None)
+        print(text)
     except Refused as exc:
         text = str(exc).replace("dta.py", "orchestrate.py").replace("machine.py", "orchestrate.py")
+        journal(args.root, argv, "REFUSED", text)
         print(f"REFUSED: {text}", file=sys.stderr)
         sys.exit(1)
 

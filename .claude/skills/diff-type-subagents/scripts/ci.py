@@ -10,6 +10,7 @@ from pathlib import Path
 
 import dta
 import machine
+import stages_setup
 import store
 import timing
 from blocks import Block, ask
@@ -66,11 +67,12 @@ def watch(run_id, limit_min, gh=None):
     """Follow a run; cancel it when its minutes pass. {result, minutes, jobs, detail}."""
     gh = gh or tool()
     while True:
-        code, out, err = gh_run(gh, "run", "view", run_id, "--json", "status,conclusion,startedAt,jobs")
+        code, out, err = gh_run(gh, "run", "view", run_id, "--json", "status,conclusion,startedAt,createdAt,jobs")
         try:
             view = json.loads(out) if code == 0 else None
-            started = dt.datetime.fromisoformat(view["startedAt"].replace("Z", "+00:00")) if view else None
-        except (ValueError, KeyError):
+            since = (view.get("startedAt") or view.get("createdAt")) if view else None
+            started = dt.datetime.fromisoformat(since.replace("Z", "+00:00")) if view else None
+        except (ValueError, KeyError, AttributeError, TypeError):
             view = started = None
         if view is None:
             return {"result": "cannot-watch", "minutes": None, "jobs": [], "detail": err.strip() or f"exit {code}"}
@@ -81,8 +83,9 @@ def watch(run_id, limit_min, gh=None):
             result = "success" if view.get("conclusion") == "success" else "failure"
             return {"result": result, "minutes": minutes, "jobs": jobs, "detail": view.get("conclusion", "")}
         if minutes >= limit_min:
-            gh_run(gh, "run", "cancel", run_id)
-            return {"result": "cancelled-for-time", "minutes": minutes, "jobs": jobs, "detail": ""}
+            code, out, err = gh_run(gh, "run", "cancel", run_id)
+            result = "cancelled-for-time" if code == 0 else "cannot-cancel"
+            return {"result": result, "minutes": minutes, "jobs": jobs, "detail": err.strip()}
         time.sleep(timing.minute_s() / 2)
 
 
@@ -95,20 +98,33 @@ def limits(project):
     return machine.read_data("ci-limits.json", {}).get(project, {})
 
 
-def set_limits(project, values):
+def set_limits(project, values, owner=None):
+    """The limits belong to one release: `owner` is the topic they were chosen for."""
     data = machine.read_data("ci-limits.json", {})
-    data.setdefault(project, {}).update(values)
+    entry = data.setdefault(project, {})
+    if owner is not None and entry.get("for") != owner:
+        entry.clear()
+        entry["for"] = owner
+    entry.update(values)
     machine.save_data("ci-limits.json", data)
 
 
-def unset(project):
-    return [s for s in stages(Path(project)) if s not in limits(project)]
+def owner_of(ctx):
+    topic = ctx.topic or stages_setup.current_topic(ctx.root)
+    return topic.name if topic else ""
+
+
+def unset(project, owner):
+    known = limits(project)
+    if known.get("for", "") != owner:
+        known = {}
+    return [s for s in stages(Path(project)) if s not in known]
 
 
 def question(ctx):
     """One round: every stage without a limit. None when there is nothing to ask."""
     project = project_of(ctx)
-    todo = unset(project)
+    todo = unset(project, owner_of(ctx))
     if not todo:
         return None
     lines, proposals = ["How many minutes at most for each? The clock starts with the run and includes waiting for "
@@ -118,7 +134,7 @@ def question(ctx):
         proposals[stage] = number
         offer = f"proposed {number} ({evidence})" if number else f"no proposal ({evidence})"
         lines.append(f"- {stage}: {LABELS[stage]}: {offer} | 15 | your number")
-    return ask(ctx, "ci-limits", "\n".join(lines), data={"project": project, "proposals": proposals},
+    return ask(ctx, "ci-limits", "\n".join(lines), data={"project": project, "proposals": proposals, "for": owner_of(ctx)},
                hint="--choice <stage=minutes,stage=proposed>")
 
 
@@ -138,7 +154,7 @@ def answer_limits(ctx, q, a):
     missing = [s for s in proposals if s not in values]
     if missing:
         raise Refused(f"no answer for: {', '.join(missing)}")
-    set_limits(q["data"]["project"], values)
+    set_limits(q["data"]["project"], values, q["data"]["for"])
 
 
 def answer_raise(ctx, q, a):
@@ -148,11 +164,23 @@ def answer_raise(ctx, q, a):
             raise Refused("--to <minutes> is the new limit the user gave")
         set_limits(project, {stage: int(a.to)})
     state = store.root_state(ctx.root)
+    state.pop("raise", None)
     state.get("overruns", {}).pop(stage, None)
     store.save_root(ctx.root, state)
 
 
 HANDLERS = {"ci-limits": answer_limits, "ci-raise": answer_raise}
+
+
+def ask_raise(ctx, held):
+    return ask(ctx, "ci-raise", held["body"], ["raise", "keep", "stop"],
+               data={"stage": held["stage"], "project": held["project"]}, hint="--choice <one> [--to <minutes>]")
+
+
+def raise_stage(ctx):
+    """A second overrun is waiting for the user: it is asked until answered."""
+    held = store.root_state(ctx.root).get("raise")
+    return ask_raise(ctx, held) if held else None
 
 
 # ---------------------------------------------------------------- commands
@@ -186,6 +214,9 @@ def cmd_ci(ctx, args):
     table = "\n".join(f"- {j['name']}: {j['state']}, time went to {j['where']}" for j in found["jobs"])
     if found["result"] == "failure":
         return Block("DO", f"Run {args.run} failed ({found['detail']}):\n{table}\nRead the log and fix the cause.", again)
+    if found["result"] == "cannot-cancel":
+        return Block("DO", f"Run {args.run} is past {limit} min and could not be cancelled: {found['detail']}. "
+                           "It may still be running; tell the user.", again)
     overruns[args.stage] = overruns.get(args.stage, 0) + 1
     store.save_root(ctx.root, state)
     head = f"Run {args.run} was cancelled at {found['minutes']:g} min (limit {limit}).\n{table}"
@@ -193,11 +224,12 @@ def cmd_ci(ctx, args):
         code, out, err = gh_run(tool(), "release", "view", args.tag)
         head += f"\nOn the release page for {args.tag}: {out.strip() if code == 0 else 'nothing found'}"
     if overruns[args.stage] >= 2:
-        return ask(ctx, "ci-raise", head + "\nThat is the second time. Raise the limit, keep it and make the run "
-                   "faster, or stop? Say why it is slow.", ["raise", "keep", "stop"],
-                   data={"stage": args.stage, "project": project}, hint="--choice <one> [--to <minutes>]")
+        state["raise"] = {"stage": args.stage, "project": project, "body": head + "\nThat is the second time. Raise "
+                          "the limit, keep it and make the run faster, or stop? Say why it is slow."}
+        store.save_root(ctx.root, state)
+        return ask_raise(ctx, state["raise"])
     places = {j["where"] for j in found["jobs"]}
-    if places and places <= {"waiting", "setup"}:
+    if places <= {"waiting", "setup"}:                    # no jobs listed yet: it never started
         problem = rerun(args.run)
         if problem:
             return Block("DO", head + f"\nThe rerun did not start: {problem}", again)
