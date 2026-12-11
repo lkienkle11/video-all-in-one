@@ -109,7 +109,7 @@ def cmd_user(root, args):
     if not ctx.topic:
         raise Refused("no open topic")
     if args.action == "stop" and not args.task:
-        if (ctx.topic / "plan.json").exists():
+        if any(ctx.topic.glob("*/ledger.json")):          # nothing has run before the plan is approved
             for tid, run_ in stages_run.running(ctx, dta.load_plan(ctx.topic)):
                 stages_run.stop_worker(ctx, tid)
         stages_run.update(ctx, closed=True)
