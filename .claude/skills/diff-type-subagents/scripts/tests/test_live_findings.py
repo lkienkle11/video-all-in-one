@@ -122,6 +122,21 @@ class Stop(unittest.TestCase):
                 self.assertIn("is stopped", p.orch("user", "stop", "--quote", words), words)
 
 
+class Reset(unittest.TestCase):
+    def test_setting_up_again_needs_words_that_ask_for_it(self):
+        with helpers.Project() as p:
+            to_who(p)
+            out = p.orch("user", "setup", "--choice", "fake", "--quote", "agy đi")
+            self.assertIn("REFUSED", out)
+            self.assertTrue(json.loads((p.home / "machine.json").read_text())["models"])
+            self.assertNotIn("REFUSED", p.orch("user", "setup", "--quote", "cài lại từ đầu đi"))
+
+    def test_the_way_out_names_words_the_script_accepts(self):
+        with helpers.Project() as p:
+            to_who(p)
+            self.assertIn("once they say 'dừng skill' or 'stop the skill'", p.orch())
+
+
 class Reviewer(unittest.TestCase):
     def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
         claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
