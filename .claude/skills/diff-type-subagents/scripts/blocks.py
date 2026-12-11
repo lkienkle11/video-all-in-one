@@ -13,6 +13,13 @@ ME = Path(__file__).resolve().parent / "orchestrate.py"
 DROP = ("NEXT:", "ASK", "READ:", "THEN:", "[draft saved", "Paste everything")
 
 
+# an agent has reported success and ended its turn with work still pending
+UNFINISHED = {"DO": "NOT FINISHED: carry on now with this; never report the work as done from here.",
+              "BACKGROUND": "NOT FINISHED: never report the work as done. When this command ends, run the "
+                            "orchestrator again.",
+              "HOST": "NOT FINISHED: never report the work as done. When your subagent ends, run THEN."}
+
+
 @dataclass
 class Block:
     kind: str                       # ASK DO BACKGROUND HOST WAIT DONE
@@ -74,6 +81,8 @@ def render(block):
     if block.kind == "ASK":
         out.append(f"SPEAK: {machine.user_lang()} — show everything below in this language, drop and add nothing, "
                    "ask, and end your turn")
+    if block.kind in UNFINISHED:
+        out.append(UNFINISHED[block.kind])
     out.append(block.body)
     if block.question and block.question["choices"]:
         out.append("CHOICES: " + " | ".join(block.question["choices"]))

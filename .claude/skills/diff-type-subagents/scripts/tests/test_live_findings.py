@@ -65,6 +65,19 @@ class Identity(unittest.TestCase):
             self.assertNotIn("host:old", json.loads((p.home / "machine.json").read_text())["models"])
 
 
+class Unfinished(unittest.TestCase):
+    def test_a_block_with_work_left_says_not_to_stop_or_claim_success(self):
+        with helpers.Project() as p:
+            out = p.orch("new", "--topic", "2026-01-01-test")
+            self.assertIn("BLOCK: DO", out)
+            self.assertIn("NOT FINISHED", out)
+
+    def test_a_question_does_not_carry_that_line(self):
+        with helpers.Project() as p:
+            to_who(p)
+            self.assertNotIn("NOT FINISHED", p.orch())
+
+
 class Reviewer(unittest.TestCase):
     def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
         claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
