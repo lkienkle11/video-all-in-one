@@ -24,5 +24,5 @@ Tell your agent your language. Settings live on your machine, never in a project
 ## Limits of the scripts
 They cannot force the agent to run them, verify that a quoted answer is real, judge taste or review quality, or see writes to git-ignored paths.
 
-## Hook (Claude Code only)
-Declared in `SKILL.md`, so it comes with the skill: nothing to install, and it is active only in a session that has loaded the skill. It blocks a new spec or plan until you said who writes it, blocks bypass flags typed by the agent, and makes Claude Code ask before `git push/merge/rebase/reset --hard`, before downloads and installs, and when a worker CLI starts around the orchestrator. It looks for the skill in the project's `.claude/skills`, then in `~/.claude/skills`. Do not add it to `settings.json` too.
+## Hook
+While a question to you is open, it blocks every change to the project; to leave, say "stop the skill". Claude Code takes it from `SKILL.md`. For Codex and Antigravity the orchestrator adds `.codex/hooks.json` or `.agents/hooks.json` to the project (kept out of git, an existing file is not touched); in Codex run `/hooks` once and trust it. It also blocks bypass flags and a spec or plan nobody was asked to write, and asks before `git push/merge/rebase/reset --hard`, downloads, installs and worker CLIs started around the orchestrator.

@@ -5,6 +5,8 @@ It reads state from files, runs every mechanical step itself and stops at the fi
 Standard library only. Exit 0 = a block was printed, exit 1 = refused.
 """
 import argparse
+import subprocess
+import shlex
 import json
 import sys
 from pathlib import Path
@@ -69,6 +71,32 @@ def answer(root, args):
     return next_block(ctx.root)
 
 
+def project_hook(topic, family):
+    """Claude Code reads the hook from SKILL.md; these hosts only from a file in the project."""
+    where = {"openai": ".codex/hooks.json", "google": ".agents/hooks.json"}.get(family)
+    if not where:
+        return ""
+    base = Path(dta.project_of(topic))
+    path, guard = base / where, Path(__file__).resolve().parent / "guard_hook.py"
+    if path.exists():
+        if "guard_hook.py" in path.read_text(encoding="utf-8"):
+            return ""
+        return f"Tell the user: {where} already exists, so edits are not blocked until guard_hook.py is added to it."
+    hook = [{"hooks": [{"type": "command", "command": f"python3 {shlex.quote(str(guard))}", "timeout": 30}]}]
+    if family == "google":
+        hook[0]["matcher"] = "run_command|write_file|edit_file"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"hooks" if family == "openai" else "diff-type-subagents": {"PreToolUse": hook}}),
+                    encoding="utf-8")
+    exclude = base / subprocess.run(["git", "-C", str(base), "rev-parse", "--git-path", "info/exclude"],
+                                    capture_output=True, text=True).stdout.strip()
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    with exclude.open("a", encoding="utf-8") as out:
+        out.write(f"\n{where}\n")
+    return (f"Tell the user: I added {where}. In Codex run /hooks once and trust it; until then edits are not blocked."
+            if family == "openai" else "")
+
+
 def cmd_new(root, args):
     ctx = blocks.Ctx(root)
     ctx.topic = ctx.root / args.topic
@@ -81,12 +109,11 @@ def cmd_user(root, args):
     """What the user says without being asked. Each action goes through the same gate as before."""
     ctx = blocks.Ctx(root)
     ctx.topic = Path(args.topic).resolve() if args.topic else stages_setup.current_topic(ctx.root)
-    clear_pending(ctx)
     quote = args.quote.strip()
-    if quote:
-        consent.check(quote, args.choice, f"user {args.action}", [])
     if not quote:
         raise Refused("--quote must be the user's own words")
+    consent.check(quote, args.choice, f"user {args.action}", [])
+    clear_pending(ctx)                          # only now: a refused action leaves the question open
     if args.action == "setup":
         blocks.call(dta.cmd_reset_check, root=str(ctx.root))
         blocks.call(machine.cmd_setup, all=False)
@@ -208,7 +235,11 @@ def run(args):
             state = blocks.store.topic_state(topic)
             state["host"] = args.name
             blocks.store.save_topic(topic, state)
-        return next_block(root)
+        block = next_block(root)
+        if topic:
+            note = project_hook(topic, args.family)
+            block.body = f"{note}\n\n{block.body}" if note else block.body
+        return block
     if args.cmd == "host-probe":
         text = blocks.call(machine.cmd_host_probe, model=args.model, reply_file=args.reply_file, web_url=None,
                            web_question=None, web_expect=None)

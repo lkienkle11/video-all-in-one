@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook for the orchestrator's own Bash, Write and Edit calls.
+"""PreToolUse hook for the orchestrator's own shell and file calls: Claude Code, Codex and Antigravity.
 
-deny: flags that bypass approvals or the sandbox (dta.py adds a vendor's default flags itself; nobody types them);
+deny: any change while a question to the user is open; flags that bypass approvals or the sandbox (dta.py adds a vendor's default flags itself; nobody types them);
       creating a spec or plan under docs/superpowers/ before the user said who writes it (dta.py decide).
 ask:  git actions the user must always decide, downloads and installs, worker CLIs started around the scripts.
-Declared in the SKILL.md header: active once the skill is loaded. Other hosts ignore this file.
+Claude Code takes it from the SKILL.md header; Codex and Antigravity from the project file the orchestrator writes.
 """
 import json
 import re
+import shlex
 import sys
+import time
 from pathlib import Path
 
 DENY = r"(--dangerously[\w-]*|--yolo\b|--skip-permissions|--bypass[\w-]*|--no-sandbox|danger-full-access|bypassPermissions)"
@@ -19,12 +21,71 @@ FETCH = (r"(^|[;&|]\s*)(?:sudo\s+)?((?:brew|apt|apt-get|pip|pip3|npm|pnpm|yarn|c
 ASK = r"\bgit\b[^;&|]*\b(push|merge(?!-base)|reset\s+--hard|rebase|branch\s+-D|worktree\s+remove[^;&|]*--force|clean\s+-\w*f)"
 
 
+ANTIGRAVITY = False
+READS = {"cd", "ls", "cat", "head", "tail", "rg", "grep", "nl", "wc", "pwd", "which", "echo", "true"}
+GIT_READS = {"status", "diff", "log", "show", "hash-object", "ls-files", "rev-parse"}
+OPEN = ("diff-type-subagents: a question to the user is open, so nothing may be changed. Ask and end your turn. To "
+        "leave the skill they say 'dừng skill' or 'stop the skill': orchestrate.py user stop --quote \"<their words>\"")
+
+
 def answer(decision, reason):
-    print(json.dumps({"hookSpecificOutput": {
+    print(json.dumps({"decision": decision, "reason": reason} if ANTIGRAVITY else {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": decision,
         "permissionDecisionReason": reason}}))
     sys.exit(0)
+
+
+def passed():
+    if ANTIGRAVITY:
+        print(json.dumps({"decision": "allow"}))      # still subject to the host's own permission rules
+    sys.exit(0)
+
+
+def open_question(cwd):
+    here = Path(cwd).resolve()
+    for folder in (here, *here.parents):
+        state = folder / ".superpowers" / "diff-agents" / "orchestrate.json"
+        if state.exists():
+            try:                                      # a question left for half a day no longer holds the project
+                return time.time() - state.stat().st_mtime < 43200 and bool(json.loads(state.read_text()).get("pending"))
+            except (OSError, json.JSONDecodeError):
+                return False
+    return False
+
+
+def changes(command):
+    """Could this shell command change something? Anything not known to only read counts."""
+    lex = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return True
+    parts, part = [], []
+    for i, token in enumerate(tokens):
+        if token in (";", "&&", "||", "|", "&"):
+            parts, part = parts + [part], []
+            continue
+        if token.startswith("<<") or (">" in token and set(token) <= set("<>&|")
+                                       and (tokens[i + 1:i + 2] or [""])[0] not in ("/dev/null", "1", "2")):
+            return True
+        part.append(token)
+    for part in parts + [part]:
+        while part and (part[0] in ("rtk", "proxy") or "=" in part[0].split("/")[0]):
+            part = part[1:]
+        if not part:
+            continue
+        name, rest = part[0].rsplit("/", 1)[-1], part[1:]
+        if name in ("sh", "bash", "zsh") and len(rest) > 1 and rest[0] in ("-c", "-lc"):
+            if changes(rest[1]):
+                return True
+        elif not (name in READS or name == "git" and rest[:1] and rest[0] in GIT_READS
+                  or name == "sed" and "-n" in rest and not any(x.startswith("-i") for x in rest)
+                  or name == "find" and not {"-delete", "-exec"} & set(rest)
+                  or name.startswith("python") and any(x.endswith("orchestrate.py") for x in rest[:3])):
+            return True
+    return False
 
 
 DOC = r"docs/superpowers/(specs|plans)/(\d{4}-\d\d-\d\d)-[^/\s'\"]*\.md"
@@ -55,14 +116,28 @@ def main():
         data = json.load(sys.stdin)
     except json.JSONDecodeError:
         sys.exit(0)
-    tool, given, cwd = data.get("tool_name"), data.get("tool_input", {}), data.get("cwd") or "."
+    global ANTIGRAVITY
+    tool, given, cwd = data.get("tool_name"), data.get("tool_input") or {}, data.get("cwd") or "."
+    call = data.get("toolCall")
+    if call:                                          # Antigravity: same rules, its own names
+        ANTIGRAVITY = True
+        args = call.get("args") or {}
+        tool = {"run_command": "Bash", "write_file": "Write", "edit_file": "Edit"}.get(call.get("name"))
+        given = {"command": args.get("CommandLine", ""), "file_path": args.get("Path", "")}
+    command = given.get("command", "")
+    command = command[-1] if isinstance(command, list) and command else command or ""
+    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch") and open_question(cwd):
+        paths = [given["file_path"]] if given.get("file_path") else re.findall(r"\*\*\* \w+ File: (.+)", command)
+        if not paths or any(".superpowers" not in p for p in paths):
+            answer("deny", OPEN)
+    if tool == "Bash" and open_question(cwd) and changes(command):
+        answer("deny", OPEN)
     if tool in ("Write", "Edit"):
         reason = unasked(given.get("file_path", ""), cwd)
         if reason:
             answer("deny", reason)
     if tool != "Bash":
-        sys.exit(0)
-    command = given.get("command", "")
+        passed()
     for target in re.findall(REDIRECT, command):
         reason = unasked(target[0], cwd)
         if reason:
@@ -78,7 +153,7 @@ def main():
     hit = re.search(ASK, command)
     if hit:
         answer("ask", f"diff-type-subagents: 'git {hit.group(1)}' needs your decision.")
-    sys.exit(0)
+    passed()
 
 
 if __name__ == "__main__":
