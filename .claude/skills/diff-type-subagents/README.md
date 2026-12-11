@@ -27,7 +27,7 @@ They cannot force the agent to run them, verify that a quoted answer is real, ju
 ## Hook
 While a question to you is open it blocks changes to the project; to leave, say "stop the skill". It also blocks bypass flags and a spec or plan nobody was asked to write, and asks before `git push/merge/rebase/reset --hard`, downloads, installs and workers started around the orchestrator.
 
-| Host | Where | State (2026-12-11) |
+| Host | Where | State |
 |---|---|---|
 | Antigravity | `.agents/hooks.json`, added by the orchestrator | blocked a live edit |
 | Claude Code | `SKILL.md` header | unit tests only |
@@ -35,4 +35,4 @@ While a question to you is open it blocks changes to the project; to leave, say 
 | Gemini CLI, goose | `.gemini/settings.json`, `.agents/plugins/` | from their docs, never run |
 | Cursor, aider, opencode | none | instructions only |
 
-Added files stay out of git and an existing file is not touched.
+Added files stay out of git.
