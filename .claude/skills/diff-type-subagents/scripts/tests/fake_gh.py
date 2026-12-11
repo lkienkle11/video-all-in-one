@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A pretend gh for the tests. FAKE_GH names a folder holding view.json; every call is written to log.txt there."""
 import os
 import sys
 from pathlib import Path

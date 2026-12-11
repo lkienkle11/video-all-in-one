@@ -79,6 +79,12 @@ class OpenQuestion(unittest.TestCase):
                 p.orch("host", "--name", name, "--family", family)
                 self.assertIn("guard_hook.py", (p.base / path).read_text())
 
+    def test_a_host_that_may_not_write_the_file_is_told(self):
+        with helpers.Project() as p:
+            (p.base / ".codex").write_text("")
+            p.orch("new", "--topic", "2026-01-01-test")
+            self.assertIn("could not write", p.orch("host", "--name", "Codex", "--family", "openai"))
+
     def test_an_existing_hook_file_is_left_alone(self):
         with helpers.Project() as p:
             (p.base / ".codex").mkdir()

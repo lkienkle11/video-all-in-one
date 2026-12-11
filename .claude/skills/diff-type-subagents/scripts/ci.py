@@ -1,5 +1,4 @@
-"""CI, merge and release runs held to the minutes the user chose. One clock per stage, from the start of the run,
-waiting for a machine included. Uses gh; without it nothing is claimed. Standard library only."""
+"""CI, merge and release runs held to the minutes the user chose. Uses gh; without it nothing is claimed."""
 import datetime as dt
 import json
 import os

@@ -1,5 +1,4 @@
-"""The plan from the task list: weights, dependencies and their reasons. The agent describes tasks; this decides.
-Standard library only. Rules: files and products make the order; only 'after' with a reason adds to them."""
+"""The plan from the task list: weights, dependencies and reasons. Only files, products and 'after' make the order."""
 import dta
 import machine
 import steps

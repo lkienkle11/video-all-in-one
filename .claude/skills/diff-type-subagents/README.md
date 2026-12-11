@@ -19,7 +19,7 @@ Before any step that produces or changes something (code, docs, writing, spec, p
 Tell your agent your language. Settings live on your machine, never in a project: `~/.claude/diff-type-subagents/`, else `~/.diff-type-subagents/` (`~` is `%USERPROFILE%` on Windows); `DTA_HOME` overrides.
 
 ## Adapters
-`scripts/vendors.json` ships codex, claude, agy and gemini. Their flags were read from `--help` (codex, claude, gemini) or official docs only (agy) on 2026-12-04, without a signed-in account: the probe on your machine decides whether a model works. Add others in your own `vendors.json` (template in `references/templates/`).
+`scripts/vendors.json` lists the CLIs; the probe on your machine decides whether a model works. Add others in your own `vendors.json` (template in `references/templates/`).
 
 ## Limits of the scripts
 They cannot force the agent to run them, verify that a quoted answer is real, judge taste or review quality, or see writes to git-ignored paths.
@@ -31,7 +31,7 @@ While a question to you is open it blocks changes to the project; to leave, say 
 |---|---|---|
 | Antigravity | `.agents/hooks.json`, added by the orchestrator | blocked a live edit |
 | Claude Code | `SKILL.md` header | unit tests only |
-| Codex | `.codex/hooks.json`; run `/hooks` once to trust it | unit tests only |
+| Codex | `.codex/hooks.json`; its sandbox cannot write it, so you run the printed command, then `/hooks` | unit tests only |
 | Gemini CLI, goose | `.gemini/settings.json`, `.agents/plugins/` | from their docs, never run |
 | Cursor, aider, opencode | none | instructions only |
 

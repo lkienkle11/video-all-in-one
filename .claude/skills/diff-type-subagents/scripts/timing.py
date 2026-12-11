@@ -1,4 +1,4 @@
-"""One time number per task: the estimate. It is also the limit the worker is held to. Standard library only."""
+"""One time number per task: the estimate, which is also the worker's limit."""
 import os
 import re
 

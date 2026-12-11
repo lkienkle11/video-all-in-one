@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""A pretend worker CLI for the tests: no model, no network. It does what the FAKE: lines of its prompt say."""
 import sys
 import time
 from pathlib import Path

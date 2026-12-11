@@ -100,8 +100,15 @@ def project_hook(topic, who):
                 notes.append(f"Tell the user: {where} already exists, so edits are not blocked until guard_hook.py is "
                              "added to it.")
             continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(content), encoding="utf-8")
+        try:                                  # Codex's sandbox keeps .codex read-only
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(content), encoding="utf-8")
+        except OSError:
+            again = shlex.join(["python3", __file__, "--root", str(topic.parent), "host", "--name", who.rsplit(" ", 1)[0],
+                                "--family", who.rsplit(" ", 1)[1]])
+            notes.append(f"Tell the user: I could not write {where}, so edits are not blocked. To block them they run "
+                         f"in their own terminal: {again}")
+            continue
         exclude = base / subprocess.run(["git", "-C", str(base), "rev-parse", "--git-path", "info/exclude"],
                                         capture_output=True, text=True).stdout.strip()
         exclude.parent.mkdir(parents=True, exist_ok=True)

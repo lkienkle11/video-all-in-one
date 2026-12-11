@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Machine registry for diff-type-subagents (standard library only).
-
-Which vendor CLIs are installed and signed in, which of their models really answer, what each can
-do (read, write, run commands, web), and the default flags a vendor always gets.
-Exit 0 = ok, exit 1 = REFUSED. A refusal is a stop: fix the cause or ask the user.
-"""
+"""Which vendor CLIs and models work on this machine. A refusal is a stop."""
 import argparse
 import datetime as dt
 import fnmatch
