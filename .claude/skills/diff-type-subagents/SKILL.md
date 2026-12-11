@@ -55,7 +55,7 @@ A new piece of work first: `... orchestrate.py new --topic YYYY-MM-DD-<name>` (t
 ## Rules that never bend
 
 1. No work by anyone before the user's answer; no worker before approval. A **step** is anything that produces or changes something; answering a question is not a step.
-2. `--quote` takes their real words. Never choose for them, never write words they did not say.
+2. `--quote` takes their real words. Never choose for them, never write words they did not say. Their handing the choice back is not an answer: do not run `answer`; explain and ask again.
 3. Always ask before a download, an install or a dangerous command, whatever the process mode.
 4. Never invent a vendor, model, flag, capability or skill path. Never type a safety-bypass flag (`--dangerously-*`, `--yolo`); only the scripts add the `default_flags` of `scripts/vendors.json`.
 5. Evidence over claims: read the files and run the checks yourself ([review](references/review.md)). Whoever made something never approves it. The user judges design and mockups.

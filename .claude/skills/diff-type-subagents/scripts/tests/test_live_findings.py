@@ -85,6 +85,17 @@ class Recorded(unittest.TestCase):
             self.assertIn("record it with THEN first, even 'stop' or 'nothing'", p.orch())
 
 
+class HandedBack(unittest.TestCase):
+    def test_the_question_says_a_handed_back_choice_is_not_submitted(self):
+        with helpers.Project() as p:
+            to_who(p)
+            self.assertIn("hand the choice back to you ('you pick', 'gì cũng được') do NOT run THEN", p.orch())
+
+    def test_the_skill_rules_say_it_too(self):
+        text = (helpers.SCRIPTS.parent / "SKILL.md").read_text()
+        self.assertIn("handing the choice back is not an answer: do not run `answer`", text)
+
+
 class Reviewer(unittest.TestCase):
     def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
         claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
