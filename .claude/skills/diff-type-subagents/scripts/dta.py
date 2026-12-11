@@ -197,12 +197,12 @@ def needs(task):
     return list(dict.fromkeys(["read"] + web + (["run_read"] if task.get("run") else []) + extra))
 
 
-def work_name(task, vi=True):
+def work_name(task):
     if task["kind"] == "research" and task.get("deep"):
-        return "nghiên cứu sâu" if vi else "deep research"
+        return "deep research"
     if task["kind"] == "review":
         return "review"
-    return steps.label(task["work"], vi)
+    return steps.label(task["work"])
 
 
 def repo_writer(task):
@@ -599,74 +599,23 @@ def row_text(row):
 def short_row(task, i, slot=True, marks=True):
     row = task["rows"][i]
     if row["cli"] == "self":
-        return machine.tr("chatting agent", "AI đang chat", task.get("lang")) + f" ({row['model']})"
+        return "chatting agent" + f" ({row['model']})"
     mark = f" ({', '.join(row['marks'])})" if marks and row.get("marks") else ""
     return (f"s{i} " if slot else "") + f"{row['cli']}/{row['model']}/{row['effort']}{mark}"
 
 
-def method_text(row, vi=True):
+def method_text(row):
     if row["cli"] == "self":
-        return "AI đang chat tự review" if vi else "the chatting agent reviews"
+        return "the chatting agent reviews"
     method = method_of(row)
     if method == "builtin":
         return machine.adapters()[row["cli"]]["review"]["name"]
     if method == "manual":
-        return "tự review từ đầu theo checklist" if vi else "manual review with the checklist"
+        return "manual review with the checklist"
     return method
 
 
 TEXT = {
-    "vi": {
-        "main": "## Bảng phân công: ai làm, chạy thế nào",
-        "head": ["Task", "Việc", "Ai làm", "Đợt", "Sync / Async", "Song song với", "Worktree nhóm", "Nơi chạy", "Phút", "Ai review"],
-        "chain": "## Chuỗi dự phòng khi lỗi",
-        "rules": ["- 429 · lỗi ngay khi spawn · model không hỗ trợ: s1 (cùng hãng) → khác hãng → hỏi bạn",
-                  "- Server 5xx: đợi {w}′, chạy lại đúng model 1 lần → khác hãng → hỏi bạn{route}",
-                  "- Hết giờ: dừng, đúng model đó làm tiếp (≤{n} lần) → hỏi bạn",
-                  "- Hết quota · lỗi login · bị bác khi review: khác hãng → hỏi bạn",
-                  "- Lỗi không rõ loại: chạy lại cùng slot 1 lần → khác hãng → hỏi bạn"],
-        "route": " (riêng {f}: thử s1 cùng hãng trước)",
-        "chead": ["Task", "s0 (chính)", "s1 cùng hãng, khác model", "s2, s3 khác hãng"],
-        "detail": "## Chi tiết task", "dhead": ["Task", "Được sửa", "Phụ thuộc", "Lý do chọn"],
-        "ripple": "Ripple", "skills": "Skills",
-        "folder": "Thư mục gốc: `{base}`",
-        "async": "async", "sync": "sync",
-        "mine": "AI tự làm: lỗi thì hỏi bạn", "me": "AI đang chat",
-        "ro": "chỉ đọc", "none": "không", "noreview": "— ({w})",
-        "nodraft": "không (nháp)", "nobase": "không (thư mục gốc)", "final_ws": "gộp các nhóm",
-        "at_base": "thư mục gốc", "at_draft": "nháp {t}/out", "at_ws": "worktree {n}", "at_task": "task worktree {n}",
-        "at_ro": "bản chỉ đọc {n}", "at_final": "bản gộp final",
-        "limits": "Song song tối đa {p} run, tối đa {m} run cùng một model. Số phút là ước tính (tối đa 65), cũng là giới hạn; bạn sửa được.",
-        "lanes": "## Sơ đồ theo đợt (cùng cột = chạy song song)", "lanes_if": "## Sơ đồ theo đợt nếu chọn {x}",
-        "lane": "Nơi chạy", "round": "Đợt {n}",
-        "lane_ws": "worktree nhóm {n}", "lane_task": "↳ task worktree {n} (song song trong nhóm)", "lane_ro": "↳ bản chỉ đọc {n}",
-        "lane_final": "bản gộp final", "lane_base": "thư mục gốc (không worktree)", "lane_draft": "thư mục nháp (không code, không worktree)",
-        "par": "## Cái gì song song với cái gì", "phead2": ["Đợt", "Chạy cùng lúc", "Kiểu song song"],
-        "nopar": "Không đợt nào chạy song song.",
-        "p_ws": "worktree song song ({x})", "p_task": "task worktree song song trong {w}",
-        "p_draft": "task nháp song song (không cần worktree)", "p_read": "task chỉ đọc song song", "p_mix": "nháp / chỉ đọc chạy cùng task khác",
-        "models": "## Model được phân công", "mhead": ["Hãng : model", "Loại", "Tier"], "flags": "Cờ mặc định",
-        "noflags": "Cờ mặc định: không.", "own": "tự làm (hãng {f})",
-        "reviews": "## Review (code và không code)", "rhead": ["Review", "Soát", "Ai review (hãng / model / effort)", "Cách review"],
-        "needs": "Cần bạn duyệt", "yes": "có", "low": " ⚠ cùng hãng người làm",
-        "branch": "toàn bộ (final)",
-        "trees": "## Worktree và branch", "thead": ["Thư mục", "Loại", "Branch", "Tách từ", "Task (đợt)", "Dọn khi"],
-        "kinds": {"workspace": "worktree nhóm", "task": "task worktree (song song)", "ro": "bản chỉ đọc", "final": "bản gộp để review cuối"},
-        "drop": {"workspace": "đã gộp vào base, sạch, bạn đồng ý", "task": "đã merge vào branch nhóm, sạch, bạn đồng ý",
-                 "ro": "sạch, bạn đồng ý", "final": "sạch, bạn đồng ý"},
-        "notrees": "Không tạo worktree hay branch nào.",
-        "drafts": "Bản nháp nằm trong thư mục topic, chỉ vào dự án khi bạn đồng ý (`dta.py publish`).",
-        "prop": "## Đề xuất cách chạy", "phead": ["Chọn", "Cách chạy", "Các đợt (cùng đợt = song song)", "Tổng phút", "Tạo gì trong git"],
-        "names": ["Tuần tự", "Task song song, không worktree (task ghi vào repo chạy một mình)",
-                  "Gom nhóm theo worktree (worktree song song, trong nhóm tuần tự)", "Worktree nhóm và task worktree song song trong nhóm"],
-        "git": ["không tạo gì", "không tạo gì", "worktree + branch mỗi nhóm; script commit và merge sau review",
-                "worktree mỗi nhóm + task worktree mỗi task ghi song song; script commit và merge sau review"],
-        "best": " (đề xuất)", "same": " (không nhanh hơn {x})",
-        "norepo": "Không có task nào ghi vào repo nên không cần worktree: chỉ có A và B.",
-        "q": "**Bạn chọn {x}?** Sau đó bạn vẫn đổi được người làm, model review, thời gian, task trước khi duyệt.",
-        "chosen": "Cách chạy đã chọn: {s}",
-        "same_rest": "Chuỗi dự phòng, model, review và chi tiết task: không đổi so với bảng vừa xem (đủ trong assignments.md).",
-    },
     "en": {
         "main": "## Assignment table: who does what, how it runs",
         "head": ["Task", "Work", "Done by", "Round", "Sync / Async", "In parallel with", "Workspace worktree", "Runs in", "Min", "Reviewed by"],
@@ -891,16 +840,16 @@ def model_rows(plan, L):
     return table(L["mhead"], rows) + ["", L["noflags"]]
 
 
-def review_rows(plan, L, vi):
+def review_rows(plan, L):
     by_id = {t["id"]: t for t in plan["tasks"]}
     out, tastes = [], []
     for t in (t for t in plan["tasks"] if t["kind"] == "review"):
         rows = t["rows"]
         whole = t["reviews"] == "branch"
         targets = [w for w in plan["tasks"] if w["id"] == t["reviews"] or (whole and w["writes"])]
-        target = (L["branch"] if whole else t["reviews"]) + f" ({', '.join(steps.label(w, vi) for w in t['target_works'])})"
-        method = method_text(rows[0], vi)
-        method += "".join(f"; s{i}: {method_text(r, vi)}" for i, r in enumerate(rows) if i and method_text(r, vi) != method_text(rows[0], vi))
+        target = (L["branch"] if whole else t["reviews"]) + f" ({', '.join(steps.label(w) for w in t['target_works'])})"
+        method = method_text(rows[0])
+        method += "".join(f"; s{i}: {method_text(r)}" for i, r in enumerate(rows) if i and method_text(r) != method_text(rows[0]))
         if not whole and any(r["family"] == by_id[t["reviews"]]["rows"][0]["family"] for r in rows):
             method += L["low"]
         out.append([t["id"], target, " / ".join(str(rows[0][k]) for k in ("cli", "model", "effort")), method])
@@ -930,7 +879,7 @@ def detail_rows(plan, L):
     return table(head, rows)
 
 
-def main_rows(plan, topic, L, vi):
+def main_rows(plan, topic, L):
     info = derive(plan, topic)
     strategy = plan.get("strategy")
     by_review = {}
@@ -943,7 +892,7 @@ def main_rows(plan, topic, L, vi):
         if t["kind"] == "review":
             what, reviewer = f"{t['title']} ({t['weight']})", "—"
         else:
-            what = f"{t['title']} ({work_name(t, vi)}, {t['weight']})"
+            what = f"{t['title']} ({work_name(t)}, {t['weight']})"
             if t["id"] in by_review:
                 reviewer = "; ".join(f"{r['id']}: " + "/".join(str(r['rows'][0][k]) for k in ("cli", "model", "effort"))
                                      for r in by_review[t["id"]])
@@ -963,10 +912,9 @@ def main_rows(plan, topic, L, vi):
 
 def render_tables(plan, topic):
     """Static part (chain, models, reviews, details) comes last so that 'choose' can leave it out when unchanged."""
-    L = TEXT[plan["lang"]]
-    vi = plan["lang"] == "vi"
+    L = TEXT["en"]
     strategy = plan.get("strategy")
-    out = [PLAN_START, L["main"], ""] + main_rows(plan, topic, L, vi)
+    out = [PLAN_START, L["main"], ""] + main_rows(plan, topic, L)
     if plan.get("edges"):
         out += ["", "## Why tasks wait", ""] + [f"- {e['task']} after {e['after']}: {e['why']}" for e in plan["edges"]]
     if strategy:
@@ -981,14 +929,14 @@ def render_tables(plan, topic):
         out += ["", L["chosen"].format(s=f"{'ABCD'[STRATEGIES.index(strategy)]}. {L['names'][STRATEGIES.index(strategy)]}")]
     else:
         out += [""] + proposal(plan, L)
-        letters = "A, B, C hay D" if vi else "A, B, C or D"
+        letters = "A, B, C or D"
         if len(offered(plan)) < 4:
-            letters = "A hay B" if vi else "A or B"
+            letters = "A or B"
         out += ["", L["q"].format(x=letters)]
     out += [STATIC_START, L["chain"], ""] + chain_rules(plan, L) + [""] + chain_rows(plan, L)
     out += ["", L["limits"].format(p=plan.get("parallel_limit", 3), m=plan.get("per_model_limit", PER_MODEL_LIMIT))]
     out += ["", L["models"], ""] + model_rows(plan, L)
-    reviews = review_rows(plan, L, vi)
+    reviews = review_rows(plan, L)
     if reviews:
         out += ["", L["reviews"], ""] + reviews
     out += ["", L["detail"], ""] + detail_rows(plan, L) + ["", L["folder"].format(base=plan["base"])]
@@ -1261,15 +1209,15 @@ def inspect_entries(plan, topic, abandon=False):
         unfinished = [t["id"] for t in plan["tasks"]
                       if folders[t["id"]]["folder"] == e["path"] and not task_complete(plan, topic, t)]
         if unfinished and not abandon:
-            why = machine.tr("unfinished tasks: ", "task chưa xong: ", plan["lang"]) + ", ".join(unfinished)
+            why = "unfinished tasks: " + ", ".join(unfinished)
         elif os.path.realpath(e["path"]) in active:
-            why = machine.tr("a run is active", "đang có run", plan["lang"])
+            why = "a run is active"
         elif exists and dirty(e["path"]):
-            why = machine.tr("uncommitted files", "còn file chưa commit", plan["lang"])
+            why = "uncommitted files"
         elif e["branch"] and git_ok(base, "rev-parse", "--verify", "-q", "refs/heads/" + e["branch"]):
             target = "HEAD"
             if not git_ok(parent, "merge-base", "--is-ancestor", e["branch"], target):
-                why = machine.tr("not merged into ", "chưa merge vào ", plan["lang"]) + ("base" if e["parent"] == "base" else e["parent"])
+                why = "not merged into " + ("base" if e["parent"] == "base" else e["parent"])
         out.append({"name": name, "entry": e, "parent": parent, "exists": exists, "keep": why})
     listed = {e["branch"] for e in data["entries"].values() if e["state"] != "cleaned"}
     branches = git_text(base, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{prefix}").split()
@@ -1337,15 +1285,14 @@ def cmd_wrapup(a):
         ws_save(a.topic, data)
     data = ws_load(a.topic)
     entries, orphans = inspect_entries(plan, a.topic)
-    tr = lambda en, vi: machine.tr(en, vi, plan["lang"])
     rows = [[i["name"], i["entry"]["kind"], i["entry"]["branch"] or "(detached)", data["entries"][i["name"]]["state"],
-             tr("keep: ", "giữ: ") + i["keep"] if i["keep"] else tr("removable", "xoá được")] for i in entries]
-    rows += [["—", tr("leftover branch", "branch thừa"), o["branch"], tr("not recorded", "không có trong sổ"),
-              tr("removable (merged)", "xoá được (đã merge)") if o["merged"] else tr("keep: not merged", "giữ: chưa merge")]
+             "keep: " + i["keep"] if i["keep"] else "removable"] for i in entries]
+    rows += [["—", "leftover branch", o["branch"], "not recorded",
+              "removable (merged)" if o["merged"] else "keep: not merged"]
              for o in orphans]
-    print(tr("\n## Worktrees and branches left\n", "\n## Worktree và branch còn lại\n"))
-    print("\n".join(table(tr(["Name", "Kind", "Branch", "State", "On cleanup"], ["Tên", "Loại", "Branch", "Trạng thái", "Khi dọn"]), rows))
-          if rows else tr("(nothing left: clean)", "(không còn gì: đã sạch)"))
+    print("\n## Worktrees and branches left\n")
+    print("\n".join(table(["Name", "Kind", "Branch", "State", "On cleanup"], rows))
+          if rows else "(nothing left: clean)")
     if rows and not (a.merge or a.clean):
         unmerged = [n for n, e in spaces.items() if not git_ok(base, "merge-base", "--is-ancestor", e["branch"], "HEAD")]
         print("\nASK, in the user's language, one question after the other, default no to both:")
@@ -1833,7 +1780,7 @@ def cmd_choose(a):
     plan = load_plan(a.topic, strict=True)
     block = write_assignments(a.topic, "draft", a.next or "waiting for the user to approve the table", plan)
     if seen and static_part(block) == seen:
-        L = TEXT[plan["lang"]]
+        L = TEXT["en"]
         block = block[:block.index(STATIC_START)] + L["same_rest"] + "\n" + PLAN_END
     show(a, block, plan_hash(a.topic))
 
@@ -1866,14 +1813,14 @@ def cmd_next(a):
 
 
 def next_obligation(plan, topic, task, runs):
-    run, vi = runs[-1], plan["lang"] == "vi"
+    run = runs[-1]
     folder = topic / task["id"]
     if run.get("status") in ("pending", "running"):
         if not (folder / "done").exists():
             age = (dt.datetime.now().astimezone() - dt.datetime.fromisoformat(run["launched_at"])).total_seconds() / 60
             if age > run.get("limit_min", 15):
                 return "PAST ITS LIMIT, no 'done' -> run orchestrate.py"
-            return "đang chạy" if vi else "running"
+            return "running"
         return "run 'check'"
     if run.get("compliance") == "pending":
         return "run 'check'"
@@ -1883,15 +1830,15 @@ def next_obligation(plan, topic, task, runs):
         if task_complete(plan, topic, task):
             target = task["reviews"]
             if target != "branch" and last_run(topic, target).get("review") == "pending":
-                return f"đọc findings, rồi review --task {target}" if vi else f"read findings, then review --task {target}"
-            return "xong" if vi else "complete"
+                return f"read findings, then review --task {target}"
+            return "complete"
     if task["kind"] != "review" and run.get("review") == "pending" and run.get("status") == "done":
         waiting = [t["id"] for t in plan["tasks"] if t.get("reviews") == task["id"] and not task_complete(plan, topic, t)]
         if waiting:
-            return f"chờ review {', '.join(waiting)}" if vi else f"waits for review {', '.join(waiting)}"
+            return f"waits for review {', '.join(waiting)}"
         return "review it (references/review.md)"
     if run.get("review") == "passed":
-        done = "xong" if vi else "complete"
+        done = "complete"
         return "integrate" if repo_writer(task) and uses_worktrees(plan) and not run.get("merged") else done
     slot, why = route(plan, topic, task, runs)
     return why if slot is None else f"slot {slot}: {why}"
@@ -1900,10 +1847,8 @@ def next_obligation(plan, topic, task, runs):
 def board(topic):
     plan = load_plan(topic)
     info = derive(plan, topic)
-    vi = plan["lang"] == "vi"
-    L = TEXT[plan["lang"]]
-    head = (["Task", "Chạy", "Trạng thái", "Worker hiện tại", "Phút: đã chạy / giới hạn", "Việc kế tiếp"] if vi else
-            ["Task", "Run", "State", "Current worker", "Min: spent / limit", "Next"])
+    L = TEXT["en"]
+    head = (["Task", "Run", "State", "Current worker", "Min: spent / limit", "Next"])
     rows = []
     for t in plan["tasks"]:
         x, runs = info[t["id"]], ledger(topic, t["id"])["runs"]
@@ -1912,8 +1857,8 @@ def board(topic):
             if plan.get("strategy") else "-"
         if not runs:
             blocked = [d for d in t.get("depends_on", []) if not ready(plan, topic, t, d)]
-            wait_for = (("chờ " if vi else "waits for ") + ", ".join(blocked)) if blocked else ("sẵn sàng" if vi else "ready")
-            rows.append([t["id"], run, "chưa chạy" if vi else "not started", short_row(t, 0),
+            wait_for = (("waits for ") + ", ".join(blocked)) if blocked else ("ready")
+            rows.append([t["id"], run, "not started", short_row(t, 0),
                          f"0 / {x['est']}", wait_for])
             continue
         r, folder = runs[-1], topic / t["id"]
@@ -2240,7 +2185,7 @@ def option_rows(base, work, weight):
     own = steps.self_row()
     own_family = family_of("self") if own else None
     review = lambda family: (r := steps.reviewer_for(base, weight, family)) and r["key"] \
-        or machine.tr("no other-vendor model yet", "chưa có model hãng khác")
+        or "no other-vendor model yet"
     return first, other, own, own_family, review
 
 
@@ -2249,8 +2194,6 @@ def cmd_ask(a):
     base = project_of(a.topic)
     if a.lang:
         machine.set_lang(a.lang)
-    tr = machine.tr
-    vi = machine.lang() == "vi"
     here = f"python3 {ME} decide --topic {a.topic}"
     if a.work:
         if a.work not in steps.WORK or a.work == "review":
@@ -2264,36 +2207,32 @@ def cmd_ask(a):
         weight = a.weight
         first, other, own, own_family, review = option_rows(base, a.work, weight)
         out = steps.WORK[a.work]["output"]
-        where = {"repo": tr("writes into the project", "ghi vào dự án"),
-                 "draft": tr("draft folder (no worktree)", "thư mục nháp (không worktree)"),
-                 None: tr("writes no file", "không ghi file")}[out]
-        print(tr("## Who does this step?", "## Ai làm step này?") + f"\n\nStep: **{a.title or a.work}** · "
-              + tr("kind: ", "loại việc: ") + steps.label(a.work, vi) + tr(" · weight: ", " · độ nặng: ") + f"{weight} · {where}\n")
+        where = {"repo": "writes into the project",
+                 "draft": "draft folder (no worktree)",
+                 None: "writes no file"}[out]
+        print("## Who does this step?" + f"\n\nStep: **{a.title or a.work}** · "
+              + "kind: " + steps.label(a.work) + " · weight: " + f"{weight} · {where}\n")
         rows, n = [], 0
-        for c, name in ((first, tr("Delegate (recommended)", "Giao (đề xuất)")), (other, tr("Delegate, other model", "Giao model khác"))):
+        for c, name in ((first, "Delegate (recommended)"), (other, "Delegate, other model")):
             if c:
                 n += 1
                 rows.append([n, name, c["key"], c["why"], review(c["family"])])
         n += 1
-        rows.append([n, tr("The chatting agent does it", "AI đang chat tự làm") + ("" if first else tr(" (recommended)", " (đề xuất)")),
+        rows.append([n, "The chatting agent does it" + ("" if first else " (recommended)"),
                      own["model"] if own else "?",
-                     tr("no worker quota; still reviewed by another vendor", "không tốn quota worker; vẫn có review của hãng khác") if own
-                     else tr("register first: machine.py host", "đăng ký trước: machine.py host"),
+                     "no worker quota; still reviewed by another vendor" if own
+                     else "register first: machine.py host",
                      review(own_family) if own else "-"])
         if first and other and (out == "draft" or a.work == "research"):
-            rows.append([n + 1, tr("Compare 2 models, you pick", "So 2 model, bạn chọn bản hơn"), f"{first['key']} + {other['key']}",
-                         tr("double cost; your pick is saved as a preference", "tốn gấp đôi; lựa chọn của bạn được lưu thành ưu tiên"),
+            rows.append([n + 1, "Compare 2 models, you pick", f"{first['key']} + {other['key']}",
+                         "double cost; your pick is saved as a preference",
                          review(first["family"])])
-        print("\n".join(table(tr(["#", "Choice", "Model", "Why", "Suggested reviewer"],
-                                 ["#", "Lựa chọn", "Model", "Vì sao", "Review đề xuất"]), rows)))
+        print("\n".join(table(["#", "Choice", "Model", "Why", "Suggested reviewer"], rows)))
         if not first:
-            print("\n" + tr("No model tested on this machine has the abilities and tier for this step.",
-                            "Không model nào đã thử trên máy này đủ khả năng và tier cho step này."))
+            print("\n" + "No model tested on this machine has the abilities and tier for this step.")
         elif not first["proven"]:
-            print("\n" + tr("No review result or preference for this kind of work yet: the suggestion rests only on proven abilities "
-                            "and tier. It does NOT say which model writes or designs better.",
-                            "Chưa có kết quả review hay ưu tiên nào cho loại việc này trên máy bạn: đề xuất chỉ dựa trên khả năng "
-                            "đã thử và tier, KHÔNG nói model nào viết hay thiết kế giỏi hơn."))
+            print("\n" + ("No review result or preference for this kind of work yet: the suggestion rests only on proven abilities "
+                            "and tier. It does NOT say which model writes or designs better."))
         scope = f"--task {a.task}" if a.task else f"--work {a.work}"
         print(f"\nASK: paste the table; ask with exactly these choices (question tool, at most 4) and whether the answer covers "
               f"every '{a.work}' step of this topic or only this one. Then STOP.\n"
@@ -2307,12 +2246,10 @@ def cmd_ask(a):
         print(f"Every step of the plan has an answer. NEXT: dta.py split --topic {a.topic}")
         return
     plan, problems = steps.split(a.topic, raw, base, ask_first=False)
-    print(tr("## Who does these steps?\n", "## Ai làm các step này?\n"))
+    print("## Who does these steps?\n")
     print_split(plan, problems)
     if needs_pick(a.topic):
-        print("\n" + tr("Preview only: vendors and models are not picked for this delegation yet "
-                        "(machine.py scan, vendors, models, select).",
-                        "Mới là bản xem trước: đợt này bạn chưa chọn hãng và model "
+        print("\n" + ("Preview only: vendors and models are not picked for this delegation yet "
                         "(machine.py scan, vendors, models, select)."))
     print(f"\nASK: paste the table; ask: delegate all as split here, one model for everything, or which steps should you "
           f"do or compare? Then STOP.\n"
@@ -2321,9 +2258,7 @@ def cmd_ask(a):
 
 
 def print_split(plan, problems):
-    """One line per producing task (writer and reviewer), the final review, the load per model and the rules."""
-    tr = machine.tr
-    vi = machine.lang() == "vi"
+    """One line per producing task (writer and reviewer) and the final review."""
     tasks = plan["tasks"]
     reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review"}
 
@@ -2331,27 +2266,15 @@ def print_split(plan, problems):
         if t is None:
             return "-"
         if t.get("by") == "self":
-            return tr("the chatting agent", "AI đang chat")
+            return "the chatting agent"
         if not t.get("rows"):
-            return tr("nobody: ", "không ai: ") + problems.get(t["id"], "?")
-        r = t["rows"][0]
-        return f"{r['cli']}:{r['model']}" + ("" if r["effort"] == "-" else f" / {r['effort']}")
+            return "nobody: " + problems.get(t["id"], "?")
+        return f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
 
-    rows = [[t["id"], t.get("title", ""), steps.label(t["work"], vi), t.get("weight", ""), who(t), who(reviews.get(t["id"]))]
-            for t in tasks if t.get("work") != "review"]
+    rows = [[t["id"], t.get("title", ""), who(t), who(reviews.get(t["id"]))] for t in tasks if t.get("work") != "review"]
     if "branch" in reviews:
-        rows.append(["RF", tr("final review of the branch", "review cuối cả nhánh"), "review",
-                     reviews["branch"].get("weight", ""), "-", who(reviews["branch"])])
-    print("\n".join(table(tr(["Task", "Title", "Kind", "Weight", "Does it", "Reviews it"],
-                             ["Task", "Tên", "Loại", "Độ nặng", "Giao cho", "Review"]), rows)))
-    load = {}
-    for t in tasks:
-        if t.get("rows") and t.get("by") != "self":
-            key = f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
-            load.setdefault(key, [0, 0])[t.get("work") == "review"] += 1
-    print("\n" + "\n".join(table(tr(["Model", "Writes", "Reviews"], ["Model", "Số task làm", "Số lần review"]),
-                                  [[k, *v] for k, v in load.items()])))
-    print("\n" + steps.policy_line())
+        rows.append(["RF", "final check of everything", "-", who(reviews["branch"])])
+    print("\n".join(table(["Task", "What", "Done by", "Checked by"], rows)))
 
 
 def cmd_split(a):

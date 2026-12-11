@@ -43,12 +43,11 @@ def machine_stage(ctx):
     new_delegation = ctx.topic and data.get("pick_used") not in (None, str(ctx.topic))
     if not data["picked"] or new_delegation:
         table = call(machine.cmd_scan, **scan)
-        return ask(ctx, "vendors", table + "\n\nWhich vendors for this work?", selectable(machine.registry()),
+        return ask(ctx, "vendors", table + "\n\nWhich tools may work on this? Type names or numbers.", selectable(machine.registry()),
                    hint="--choice <vendor,vendor>")
     selected = [k for k, m in data["models"].items() if m.get("selected") and k.split(":")[0] in data["picked"]]
     if data.get("need_select") or not selected or any(p not in data["listed"] for p in data["picked"]):
-        return ask(ctx, "models", call(machine.cmd_models, all=False) + "\n\nWhich models? Give your advice on which "
-                   "model for what; names outside the list are allowed.", hint="--model <cli:model> (repeat)")
+        return ask(ctx, "models", call(machine.cmd_models, all=False) + "\n\nWhich models? Type their numbers.", hint="--model <cli:model> (repeat)")
     todo = machine.pending(data)
     host = [k for k in todo if k.startswith("host:") and data["models"][k]["status"] in ("untested", "stale")]
     if host:
@@ -123,8 +122,8 @@ def who_stage(ctx):
                      lang=None)
         kinds = {t.get("work") for t in open_}
         compare = len(kinds) == 1 and (steps.WORK[next(iter(kinds))]["output"] == "draft" or kinds == {"research"})
-        return ask(ctx, "who", table + "\n\nWho does these steps: delegate them, you (the chatting agent) with "
-                   "another vendor reviewing, or you without any review?",
+        return ask(ctx, "who", table + "\n\nWho does the work? delegate = other AIs, as in the table · self = this chat, another AI checks · "
+                   "self-no-review = this chat, nobody checks",
                    ["delegate", "self", "self-no-review"] + (["compare"] if compare else []),
                    data={"kinds": sorted(kinds)}, hint="--choice <one> [--task <id>] [--model <cli:model>]")
     said = [steps.decision_for(ctx.topic, {"id": t["id"], "work": t.get("work", "code")}) for t in producing(plan)]

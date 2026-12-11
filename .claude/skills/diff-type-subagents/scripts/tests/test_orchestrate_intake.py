@@ -13,7 +13,7 @@ class Setup(unittest.TestCase):
             out = p.orch()
             self.assertIn("BLOCK: ASK", out)
             self.assertIn("SPEAK: vi", out)
-            self.assertIn("Model vendors on this machine", out)
+            self.assertIn("AI tools on this machine", out)
             self.assertEqual(p.pending()["id"], "vendors")
 
     def test_answer_without_a_question_or_outside_the_choices_is_refused(self):

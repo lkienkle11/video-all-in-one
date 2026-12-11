@@ -29,3 +29,14 @@ class Short(unittest.TestCase):
             for needed in ("T2", "src/a.txt", "Sequential"):
                 self.assertIn(needed, out)
             self.assertIn(NOTE, p.orch("answer", "--choice", "approve", "--quote", "approved"))
+
+    def test_setup_questions_carry_no_jargon(self):
+        with helpers.Project() as p:
+            p.task_list()
+            who = p.orch()
+            for jargon in ("policy.json", "spread", "| Writes |", "Weight"):
+                self.assertNotIn(jargon, who)
+            p.orch("user", "vendors", "--choice", "fake", "--quote", "fake")
+            out = p.orch()
+            for jargon in ("Version", "Settings folder", "Efforts", "xhigh", "Not installed"):
+                self.assertNotIn(jargon, out)

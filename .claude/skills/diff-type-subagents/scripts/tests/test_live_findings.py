@@ -82,7 +82,10 @@ class Recorded(unittest.TestCase):
     def test_a_question_says_to_record_every_answer_even_a_stop(self):
         with helpers.Project() as p:
             to_who(p)
-            self.assertIn("record it with THEN first, even 'stop' or 'nothing'", p.orch())
+            out = p.orch()
+            self.assertIn("To stop instead: user stop --quote", out)
+            self.assertIn("record it with THEN first, even 'nothing'", out)
+            self.assertIn("is stopped", p.orch("user", "stop", "--quote", "thôi bỏ đi, không làm nữa"))
 
 
 class HandedBack(unittest.TestCase):
