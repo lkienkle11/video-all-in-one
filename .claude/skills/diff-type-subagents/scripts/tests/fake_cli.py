@@ -20,7 +20,8 @@ def main(argv):
         if what == "write":
             target = Path(value)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("written\n")
+            with target.open("a") as f:           # always a real change
+                f.write("written\n")
         elif what == "sleep":
             time.sleep(float(value))
         elif what == "print":

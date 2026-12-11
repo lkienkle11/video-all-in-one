@@ -1509,7 +1509,8 @@ def context(plan, topic, task):
 def limit_for(task, previous, slot=None):
     """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row."""
     last = previous[-1] if previous else {}
-    if last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")):
+    if last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")) \
+            and last.get("estimate_min") in (None, timing.estimate(task)):     # a new estimate starts again
         return timing.next_limit(last["limit_min"])
     return timing.estimate(task)
 

@@ -12,13 +12,15 @@ import blocks
 import dta
 import machine
 import stages_plan
+import stages_run
 import stages_setup
 from machine import Refused
 
 STAGES = [stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
-          stages_plan.mode_stage]
-HANDLERS = {**stages_setup.HANDLERS, **stages_plan.HANDLERS}
-NEEDS_TOPIC = {stages_setup.who_stage, stages_plan.plan_stage, stages_plan.mode_stage}
+          stages_plan.mode_stage, stages_run.run_stage, stages_run.wrapup_stage]
+HANDLERS = {**stages_setup.HANDLERS, **stages_plan.HANDLERS, **stages_run.HANDLERS}
+NEEDS_TOPIC = {stages_setup.who_stage, stages_plan.plan_stage, stages_plan.mode_stage, stages_run.run_stage,
+               stages_run.wrapup_stage}
 
 
 def next_block(root):
@@ -84,6 +86,11 @@ def parser():
     p = sub.add_parser("host-probe")
     p.add_argument("--model", required=True)
     p.add_argument("--reply-file")
+    for name, (_, options) in stages_run.COMMANDS.items():
+        p = sub.add_parser(name)
+        p.add_argument("--topic", required=True)
+        for flag, kw in options:
+            p.add_argument(flag, **kw)
     return ap
 
 
@@ -105,6 +112,10 @@ def run(args):
             return next_block(root)
         return blocks.Block("DO", text, blocks.Ctx(root).cmd("host-probe", "--model", args.model,
                                                              "--reply-file <file with its reply>"))
+    if args.cmd in stages_run.COMMANDS:
+        ctx = blocks.Ctx(root)
+        ctx.topic = Path(args.topic).resolve()
+        return stages_run.COMMANDS[args.cmd][0](ctx, args) or next_block(ctx.root)
     raise Refused(f"unknown command {args.cmd}")
 
 
