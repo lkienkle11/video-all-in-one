@@ -1,0 +1,128 @@
+"""The plan from the task list: weights, dependencies and their reasons. The agent describes tasks; this decides.
+Standard library only. Rules: files and products make the order; only 'after' with a reason adds to them."""
+import dta
+import machine
+import steps
+import timing
+from machine import TIERS, Refused
+
+CARRIED = ("rows", "by", "why", "no_sibling_reason", "no_cross_reason", "no_review_reason", "independence")
+OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "reads")
+KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setup_command", "skill_resolution",
+        "delivery", "server_route", "server_wait_s", "no_final_review_reason", "lang")
+
+
+def weight(task, failures=0):
+    writes = task.get("writes") or []
+    if task.get("needs_design") or failures >= 2:
+        return "Very heavy"
+    files = sum(3 if p.endswith("/") or any(c in p for c in "*?[") else 1 for p in writes)
+    level = 0 if files <= 2 else 1 if files <= 8 else 2
+    level += (task.get("exact_steps") is False) + (failures == 1)
+    if task.get("sensitive"):
+        level = max(level, 2)
+    return TIERS[min(level, len(TIERS) - 1)]
+
+
+def overlap(one, two):
+    return sorted({x for x in one for y in two if dta.path_allowed(x, [y]) or dta.path_allowed(y, [x])})
+
+
+def reaches(after, start, goal):
+    """True when `start` already waits for `goal`, directly or through others."""
+    todo, seen = list(after.get(start, ())), set()
+    while todo:
+        d = todo.pop()
+        if d == goal:
+            return True
+        if d not in seen:
+            seen.add(d)
+            todo += after.get(d, ())
+    return False
+
+
+def edges(tasks):
+    """[{task, after, why}], at most one per pair. Files and shared things go earlier-listed first."""
+    ids = [t["id"] for t in tasks]
+    if len(ids) != len(set(ids)):
+        raise Refused("task ids are not unique")
+    after, out = {i: [] for i in ids}, []
+
+    def add(task, other, why):
+        if other in after[task]:
+            return
+        if task == other or reaches(after, other, task):
+            raise Refused(f"dependency cycle between {task} and {other}: {why}")
+        after[task].append(other)
+        out.append({"task": task, "after": other, "why": why})
+
+    for t in tasks:
+        for item in t.get("after") or []:
+            if item.get("task") not in after or not str(item.get("reason", "")).strip():
+                raise Refused(f"{t['id']}: 'after' needs a known task and a written reason")
+            add(t["id"], item["task"], item["reason"].strip())
+    made = {}
+    for t in tasks:
+        for item in t.get("produces") or []:
+            made.setdefault(item["name"], []).append((t["id"], bool(item.get("fixed"))))
+    for t in tasks:
+        for name in t.get("consumes") or []:
+            for producer, fixed in made.get(name, []):
+                if producer != t["id"] and not fixed:
+                    add(t["id"], producer, f"{t['id']} uses '{name}', which {producer} produces")
+    for i, a in enumerate(tasks):
+        for b in tasks[i + 1:]:
+            x, y = a["id"], b["id"]
+            if reaches(after, x, y) or reaches(after, y, x):
+                continue
+            both = overlap(a.get("writes") or [], b.get("writes") or [])
+            read = overlap(a.get("writes") or [], b.get("reads") or [])
+            written = overlap(a.get("reads") or [], b.get("writes") or [])
+            shared = sorted(set(a.get("shared") or []) & set(b.get("shared") or []))
+            why = (f"both write {', '.join(both)}" if both else
+                   f"{y} reads {', '.join(read)}, which {x} writes" if read else
+                   f"{y} writes {', '.join(written)}, which {x} reads" if written else
+                   f"they share {', '.join(shared)}" if shared else None)
+            if why:
+                add(y, x, why)
+    return out
+
+
+def planned(task):
+    """One task of plan.json from one entry of tasks.json."""
+    tid, work = task.get("id"), task.get("work")
+    if not tid or not task.get("title"):
+        raise Refused(f"{tid or '?'}: every task needs 'id' and 'title'")
+    if work not in steps.WORK or work == "review":
+        raise Refused(f"{tid}: 'work' must be one of {[w for w in steps.WORK if w != 'review']}")
+    out = {"id": tid, "title": task["title"], "work": work, "weight": weight(task)}
+    out["estimate_min"] = timing.estimate({**out, **({"estimate_min": task["estimate_min"]}
+                                                     if "estimate_min" in task else {})})
+    info = steps.WORK[work]
+    if info["kind"] == "write" and info["output"] == "repo":
+        if not task.get("writes"):
+            raise Refused(f"{tid}: '{work}' needs 'writes', the files it changes")
+        out["allowed_paths"] = list(task["writes"])
+    out.update({k: task[k] for k in OPTIONAL if task.get(k)})
+    return out
+
+
+def build_plan(tasks_doc, old_plan, base):
+    given = tasks_doc.get("tasks") or []
+    if not given:
+        raise Refused("tasks.json has no tasks")
+    tasks = [planned(t) for t in given]
+    found = edges(given)
+    for t in tasks:
+        t["depends_on"] = [e["after"] for e in found if e["task"] == t["id"]]
+    old = {t["id"]: t for t in (old_plan or {}).get("tasks", [])}
+    same = set()
+    for t in tasks:
+        was = old.get(t["id"])
+        if was and all(was.get(k) == t.get(k) for k in ("title", "work", "allowed_paths", "weight")):
+            same.add(t["id"])
+            t.update({k: was[k] for k in CARRIED if k in was})
+    reviews = [t for t in old.values() if t.get("work", t.get("kind")) == "review"
+               and (t.get("reviews") == "branch" or t.get("reviews") in same)]
+    plan = {k: (old_plan or {})[k] for k in KEPT if k in (old_plan or {})}
+    return {**plan, "base": base, "tasks": tasks + reviews, "edges": found}
