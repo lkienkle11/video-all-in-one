@@ -3,6 +3,40 @@
 All notable changes to Video All-in-One are written here, newest first. Every version has an
 English part and a Vietnamese part; the update dialog and the GitHub Release show them.
 
+## 0.5.0
+
+### English
+
+This version fixes ten problems reported by users, gives the app a new look and adds a timeline you can edit with the mouse.
+
+- New timeline: drag the playhead to move through the video, drag on the track to create a segment, drag its edges to change it. Segments never overlap. Delete or Backspace removes the selected segment after a confirmation, and the removal can be undone.
+- New colours (Lagoon) with a light or dark switch in Settings, a darker backdrop behind dialogs, and icons with tooltips on the common buttons.
+- Times are shown in whole seconds by default. Milliseconds can be turned back on in Settings; stored times do not change when you switch.
+- The start-up window now appears alone and the main window follows it. The main window reopens with the size, position and maximised state you left.
+- Messages in the corner now close by themselves, show a countdown and always have a close button. An activity log keeps them.
+- The details panel is shorter and no longer repeats lines. "Video details" opens the full list and can copy it.
+- The preview has a mute button and updates while you drag the slider.
+- The layout fits small windows, down to 960 × 600. The save folder and file name fields use the full width.
+- "Process all" stops at the first wrong time field, shows it and starts nothing until every field is valid.
+
+Known limits: on Linux the window behaviour (start-up order, restoring size) is not checked automatically, and on X11 the window position and maximised state are not restored. The new screens have not been checked by eye on every system.
+
+### Tiếng Việt
+
+Bản này sửa mười lỗi người dùng báo, đổi giao diện mới và thêm timeline chỉnh được bằng chuột.
+
+- Timeline mới: kéo đầu phát để tua video, kéo trên dải để tạo đoạn, kéo hai mép để chỉnh đoạn. Các đoạn không bao giờ chồng lên nhau. Phím Delete hoặc Backspace xóa đoạn đang chọn sau khi xác nhận, và có thể hoàn tác.
+- Bảng màu mới (Lagoon), có công tắc sáng hoặc tối trong Cài đặt, nền phía sau hộp thoại đậm hơn, các nút hay dùng có biểu tượng kèm chú thích.
+- Thời gian mặc định hiển thị theo giây tròn. Có thể bật lại mili giây trong Cài đặt; đổi qua lại không làm thay đổi thời gian đã lưu.
+- Cửa sổ khởi động hiện một mình, sau đó mới đến cửa sổ chính. Cửa sổ chính mở lại đúng kích thước, vị trí và trạng thái phóng to bạn đã để.
+- Thông báo ở góc nay tự đóng, có thanh đếm ngược và luôn có nút đóng. Nhật ký hoạt động giữ lại các thông báo.
+- Bảng chi tiết gọn hơn, không còn dòng lặp. "Chi tiết video" mở danh sách đầy đủ và sao chép được.
+- Phần xem trước có nút tắt tiếng và cập nhật ngay khi bạn kéo thanh trượt.
+- Bố cục vừa với cửa sổ nhỏ, tới 960 × 600. Ô thư mục lưu và tên tệp dùng hết chiều ngang.
+- "Xử lý tất cả" dừng ở ô thời gian sai đầu tiên, chỉ ra ô đó và không chạy gì cho tới khi mọi ô đều đúng.
+
+Hạn chế đã biết: trên Linux, hành vi cửa sổ (thứ tự khởi động, khôi phục kích thước) chưa được kiểm tra tự động, và trên X11 vị trí cùng trạng thái phóng to không được khôi phục. Các màn hình mới chưa được xem bằng mắt trên mọi hệ điều hành.
+
 ## 0.4.0
 
 ### English
