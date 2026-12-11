@@ -1,17 +1,15 @@
 //! Process All: one export job per configured source, queued all together or not at all.
 use crate::{
-    commands::{
-        export::{
-            check_source_file, default_output_dir, default_stem, error_key, plan_export_job,
-            ExportCommandError, ExportOptions,
-        },
-        segment_rows::check_row,
+    commands::export::{
+        check_source_file, default_output_dir, default_stem, error_key, plan_export_job,
+        ExportCommandError, ExportOptions,
     },
     state::SourceDraft,
 };
 use std::path::PathBuf;
 use vaio_core::{
-    domain::{export::PlanError, job::JobId, media::MediaInfo, segment::Segment, time::TimeMs},
+    domain::{export::PlanError, job::JobId, media::MediaInfo},
+    draft::list::{Edge, SegmentId},
     i18n::{tr, tr_fmt, Language, Text},
     services::job_scheduler::JobScheduler,
 };
@@ -29,7 +27,7 @@ pub struct BatchInput {
 pub struct BatchOutcome {
     /// The queued jobs, in source order.
     pub jobs: Vec<JobId>,
-    /// How many sources had no valid segment row and were left out.
+    /// How many sources had no segment and were left out.
     pub skipped: usize,
     /// Sources left out because their file is gone or cannot be read, in source order.
     pub unavailable: Vec<PathBuf>,
@@ -43,7 +41,30 @@ pub struct BatchError {
     pub error: ExportCommandError,
 }
 
+/// A time field that stops Process All.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidField {
+    pub source: PathBuf,
+    pub segment: SegmentId,
+    pub edge: Edge,
+}
+
+/// The first time field in error, in source order. Process All must not start while there is one.
+pub fn first_invalid(inputs: &[BatchInput]) -> Option<InvalidField> {
+    inputs.iter().find_map(|input| {
+        let times = &input.draft.as_ref()?.times;
+        let (segment, edge, _) = times.first_error(input.info.duration)?;
+        Some(InvalidField {
+            source: input.path.clone(),
+            segment,
+            edge,
+        })
+    })
+}
+
 /// Plans every configured source first, then persists all jobs together.
+/// Call [`first_invalid`] first: here a source with a field in error has nothing to export
+/// and is only counted as skipped.
 /// This does file-system and database work: call it from a blocking worker.
 pub fn process_all(
     scheduler: &JobScheduler,
@@ -59,12 +80,11 @@ pub fn process_all(
             source: Some(input.path.clone()),
             error,
         };
-        let rows = input
+        let segments = input
             .draft
             .as_ref()
-            .map(|draft| valid_rows(draft, input.info.duration))
-            .unwrap_or_default();
-        let (Some(draft), false) = (&input.draft, rows.is_empty()) else {
+            .and_then(|draft| draft.times.export_segments(input.info.duration));
+        let (Some(draft), Some(rows)) = (&input.draft, segments) else {
             skipped += 1;
             continue;
         };
@@ -112,15 +132,6 @@ pub fn process_all(
         skipped,
         unavailable,
     })
-}
-
-/// The rows of the draft that parse and fit inside the source; the others are left out.
-pub fn valid_rows(draft: &SourceDraft, duration: TimeMs) -> Vec<Segment> {
-    draft
-        .rows
-        .iter()
-        .filter_map(|(start, end)| check_row(start, end, duration).ok())
-        .collect()
 }
 
 /// The localized sentence the UI shows after Process All finished.

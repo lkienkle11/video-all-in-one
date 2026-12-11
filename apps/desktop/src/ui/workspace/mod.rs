@@ -1,7 +1,10 @@
 //! The local-media workspace shell.
+use crate::splash::{window_marker, Marker};
 use crate::ui::{
     modal::{open_dynamic_modal, ModalAction},
-    toast::{notify_grouped, notify_titled, FailedExports, FinishedExports, ToastLevel},
+    toast::{
+        notify_grouped, notify_titled, FailedExports, FinishedExports, ToastCenter, ToastLevel,
+    },
 };
 use crate::{state::AppState, ui::settings::SettingsView};
 use gpui_kit::{
@@ -11,7 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, AppContext, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+    AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
 };
 use std::{
     collections::HashSet,
@@ -20,7 +23,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        job::{JobId, JobState},
+        job::JobId,
         media::MediaInfo,
         source_check::{check_extension, check_media, source_error_text},
     },
@@ -29,22 +32,25 @@ use vaio_core::{
 use vaio_media::analysis::{analyze_source, check_source, AnalyzeError};
 use vaio_platform::file_dialog::pick_video_files;
 
+pub mod details;
 mod export_panel;
-mod inspector;
 mod job_queue_panel;
+pub mod layout;
 mod preview;
-mod segment_editor;
+mod segments;
 mod source_list;
-mod timeline_placeholder;
+mod timeline;
 mod toolbar;
 
 pub struct WorkspaceView {
     state: Entity<AppState>,
     settings: Entity<SettingsView>,
     preview: Entity<preview::PreviewView>,
-    editor: Entity<segment_editor::SegmentEditor>,
+    timeline: Entity<timeline::TimelineView>,
+    editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
     queue_collapsed_override: Option<bool>,
+    focus: FocusHandle,
     /// How many failed and finished jobs the toasts have already reported.
     /// Jobs that had already failed or finished when the window opened: history, never reported.
     old_failed: HashSet<JobId>,
@@ -75,41 +81,41 @@ impl WorkspaceView {
         let runtime = state.read(cx).runtime().clone();
         let preview =
             cx.new(|cx| preview::PreviewView::new(runtime, audio, settings.clone(), window, cx));
-        let editor = cx.new(|cx| {
-            segment_editor::SegmentEditor::new(
-                state.clone(),
-                settings.clone(),
-                preview.clone(),
-                window,
-                cx,
-            )
-        });
-        let export = cx.new(|cx| {
-            export_panel::ExportPanel::new(
-                state.clone(),
-                settings.clone(),
-                editor.clone(),
-                window,
-                cx,
-            )
-        });
+        let (s, set, p) = (state.clone(), settings.clone(), preview.clone());
+        let timeline =
+            cx.new(|cx| timeline::TimelineView::new(s.clone(), set.clone(), p.clone(), window, cx));
+        let editor =
+            cx.new(|cx| segments::SegmentEditor::new(s.clone(), set.clone(), p, window, cx));
+        let export =
+            cx.new(|cx| export_panel::ExportPanel::new(s, set, editor.clone(), window, cx));
+        let focus = timeline::delete::init(&timeline, window, cx);
+        ToastCenter::set_language(window, settings.read(cx).language(), cx);
         let subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
                 view.report_job_results(window, cx);
                 cx.notify();
             }),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe_in(&settings, window, |_, settings, window, cx| {
+                ToastCenter::set_language(window, settings.read(cx).language(), cx);
+                cx.notify();
+            }),
+            cx.subscribe(&editor, |_, _, _: &segments::DetailsTabChanged, cx| {
+                cx.notify()
+            }),
+            details::restore_focus_on_loss(window, cx),
         ];
         state.update(cx, |state, cx| state.observe_jobs(cx));
         // Jobs from earlier runs are already in the state; only new results get a toast.
-        let (old_failed, old_finished) = job_results(&state, cx);
+        let (old_failed, old_finished) = job_queue_panel::job_results(&state, cx);
         Self {
             state,
             settings,
             preview,
+            timeline,
             editor,
             export,
             queue_collapsed_override: None,
+            focus,
             old_failed,
             old_finished,
             reported_failed: 0,
@@ -213,7 +219,7 @@ impl WorkspaceView {
     /// Reports the jobs that failed or finished in this session, as one toast per kind; a burst
     /// replaces the same toast and counts up. Jobs from earlier runs are never counted.
     fn report_job_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (failed, finished) = job_results(&self.state, cx);
+        let (failed, finished) = job_queue_panel::job_results(&self.state, cx);
         let language = self.language(cx);
         let session_failed: Vec<JobId> = failed.difference(&self.old_failed).copied().collect();
         if session_failed.len() > self.reported_failed {
@@ -307,26 +313,34 @@ impl Drop for WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rem = window.rem_size();
-        let compact_height = window.viewport_size().height <= px(640.);
-        let queue_collapsed = self.queue_collapsed_override.unwrap_or(compact_height);
-        div()
+        let (layout, width_rem, _) = layout::window_metrics(window);
+        let (source_rem, details_rem) = layout::column_defaults_rem(width_rem, layout);
+        let source_range = if layout.source_rail {
+            rem * 4. ..rem * 4.
+        } else {
+            rem * 10. ..rem * 28.
+        };
+        let queue_collapsed = self
+            .queue_collapsed_override
+            .unwrap_or(layout.queue_collapsed);
+        timeline::delete::wire(div(), &self.focus, cx)
             .size_full()
             .flex()
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(toolbar::render(self, cx))
+            .child(toolbar::render(self, layout, window, cx))
             .child(
                 div().flex_1().min_h_0().min_w_0().child(
                     v_resizable("workspace-vertical")
                         .child(
-                            resizable_panel().size_range(rem * 16. ..rem * 1000.).child(
+                            resizable_panel().size_range(rem * 12. ..rem * 1000.).child(
                                 h_resizable("workspace-horizontal")
                                     .child(
                                         resizable_panel()
-                                            .size(rem * 14.)
-                                            .size_range(rem * 10. ..rem * 28.)
-                                            .child(source_list::render(self, cx)),
+                                            .size(rem * source_rem)
+                                            .size_range(source_range)
+                                            .child(source_list::render(self, layout, cx)),
                                     )
                                     .child(
                                         resizable_panel()
@@ -335,18 +349,16 @@ impl Render for WorkspaceView {
                                     )
                                     .child(
                                         resizable_panel()
-                                            .size(rem * 19.)
+                                            .size(rem * details_rem)
                                             .size_range(rem * 14. ..rem * 28.)
-                                            .child(inspector::render(self, cx)),
+                                            .child(details::render(self, layout, window, cx)),
                                     ),
                             ),
                         )
-                        .child(
-                            resizable_panel()
-                                .size(if compact_height { rem * 4. } else { rem * 7. })
-                                .size_range(rem * 3. ..rem * 14.)
-                                .child(timeline_placeholder::render(self.language(cx), cx)),
-                        )
+                        .child(timeline::panel(
+                            self.timeline.clone(),
+                            layout.queue_collapsed,
+                        ))
                         .when(!queue_collapsed, |this| {
                             this.child(
                                 resizable_panel()
@@ -358,31 +370,20 @@ impl Render for WorkspaceView {
                 ),
             )
             .when(queue_collapsed, |this| {
-                this.child(
-                    div()
-                        .h_12()
-                        .child(job_queue_panel::render(self, queue_collapsed, cx)),
-                )
+                this.child(div().h(rem * 3.).child(job_queue_panel::render(
+                    self,
+                    queue_collapsed,
+                    cx,
+                )))
             })
+            .child(ToastCenter::for_window(window, cx))
+            // Last, so that nothing in the workspace covers it.
+            .children(window_marker(cx, Marker::Main))
     }
 }
 
 /// The file name of `path`, or the whole path when it has none.
 pub(crate) fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
-/// The ids of the jobs of the state that have failed and of those that have finished.
-fn job_results(state: &Entity<AppState>, cx: &gpui_kit::App) -> (HashSet<JobId>, HashSet<JobId>) {
-    let jobs = state.read(cx).jobs();
-    let ids = |wanted| {
-        jobs.iter()
-            .filter(|job| job.state() == Some(wanted))
-            .map(|job| job.id())
-            .collect::<HashSet<_>>()
-    };
-    (ids(JobState::Failed), ids(JobState::Succeeded))
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
 }

@@ -4,8 +4,18 @@ use std::fmt;
 use std::str::FromStr;
 
 /// A position or duration in a media file, in milliseconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TimeMs(pub u64);
+
+/// The smallest unit times are shown and typed in. It never changes a stored value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TimeUnit {
+    /// Whole seconds: `HH:MM:SS`.
+    #[default]
+    Seconds,
+    /// Milliseconds: `HH:MM:SS.mmm`.
+    Milliseconds,
+}
 
 /// Why a time text was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +28,8 @@ pub enum TimeParseError {
     Malformed,
     /// The value does not fit in milliseconds held by a `u64`.
     OutOfRange,
+    /// The text has a fraction of a second where only whole seconds are accepted.
+    Fraction,
 }
 
 impl fmt::Display for TimeParseError {
@@ -27,6 +39,7 @@ impl fmt::Display for TimeParseError {
             TimeParseError::Negative => "time cannot be negative",
             TimeParseError::Malformed => "time is not in a supported format",
             TimeParseError::OutOfRange => "time is too large",
+            TimeParseError::Fraction => "time cannot have a fraction of a second",
         };
         f.write_str(text)
     }
@@ -54,6 +67,38 @@ impl TimeMs {
     /// The time in seconds.
     pub fn as_secs_f64(&self) -> f64 {
         self.0 as f64 / 1000.0
+    }
+
+    /// Writes the time in `unit`. Seconds drops the fraction: `HH:MM:SS`.
+    pub fn format(self, unit: TimeUnit) -> String {
+        let mut text = self.to_string();
+        if unit == TimeUnit::Seconds {
+            // `Display` always ends with a dot and three digits.
+            text.truncate(text.len() - 4);
+        }
+        text
+    }
+
+    /// Like [`TimeMs::parse`], but in `Seconds` a fraction is rejected.
+    pub fn parse_in(text: &str, unit: TimeUnit) -> Result<TimeMs, TimeParseError> {
+        let time = TimeMs::parse(text)?;
+        if unit == TimeUnit::Seconds && text.contains('.') {
+            return Err(TimeParseError::Fraction);
+        }
+        Ok(time)
+    }
+
+    /// The start of the whole second this time is in.
+    pub fn floor_secs(self) -> TimeMs {
+        TimeMs(self.0 - self.0 % 1_000)
+    }
+
+    /// This time rounded up to a whole second; unchanged if that does not fit.
+    pub fn ceil_secs(self) -> TimeMs {
+        match self.0.checked_next_multiple_of(1_000) {
+            Some(ms) => TimeMs(ms),
+            None => self,
+        }
     }
 
     /// Parses `HH:MM:SS`, `HH:MM:SS.mmm`, `MM:SS`, `MM:SS.mmm`, `SS` or `SS.mmm`.
@@ -271,6 +316,64 @@ mod tests {
         assert_eq!(TimeMs(3_723_456).to_string(), "01:02:03.456");
         assert_eq!(TimeMs(360_000_000).to_string(), "100:00:00.000");
         assert_eq!(TimeMs(360_000_000_000).to_string(), "100000:00:00.000");
+    }
+
+    #[test]
+    fn format_in_seconds_truncates_the_fraction() {
+        assert_eq!(TimeMs(52_700).format(TimeUnit::Seconds), "00:00:52");
+    }
+
+    #[test]
+    fn format_in_milliseconds_keeps_the_fraction() {
+        assert_eq!(
+            TimeMs(52_700).format(TimeUnit::Milliseconds),
+            "00:00:52.700"
+        );
+    }
+
+    #[test]
+    fn parse_in_seconds_rejects_a_fraction() {
+        assert_eq!(
+            TimeMs::parse_in("52.5", TimeUnit::Seconds),
+            Err(TimeParseError::Fraction)
+        );
+    }
+
+    #[test]
+    fn parse_in_seconds_accepts_whole_forms() {
+        assert_eq!(
+            TimeMs::parse_in("01:30", TimeUnit::Seconds),
+            Ok(TimeMs(90_000))
+        );
+    }
+
+    #[test]
+    fn parse_in_milliseconds_accepts_a_fraction() {
+        assert_eq!(
+            TimeMs::parse_in("52.5", TimeUnit::Milliseconds),
+            Ok(TimeMs(52_500))
+        );
+    }
+
+    #[test]
+    fn parse_in_seconds_reports_garbage_as_garbage() {
+        assert_eq!(
+            TimeMs::parse_in("a.b", TimeUnit::Seconds),
+            Err(TimeParseError::Malformed)
+        );
+    }
+
+    #[test]
+    fn floor_and_ceil_go_to_whole_seconds() {
+        assert_eq!(TimeMs(52_700).floor_secs(), TimeMs(52_000));
+        assert_eq!(TimeMs(52_700).ceil_secs(), TimeMs(53_000));
+        assert_eq!(TimeMs(52_000).ceil_secs(), TimeMs(52_000));
+        assert_eq!(TimeMs(u64::MAX).ceil_secs(), TimeMs(u64::MAX));
+    }
+
+    #[test]
+    fn default_time_unit_is_seconds() {
+        assert_eq!(TimeUnit::default(), TimeUnit::Seconds);
     }
 
     proptest! {

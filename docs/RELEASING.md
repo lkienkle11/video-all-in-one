@@ -171,6 +171,7 @@ If the app cannot install an update itself, it downloads and verifies the file a
 
 ## Licences
 
+- Every installer ships the Phosphor MIT licence as `phosphor-LICENSE` alongside `THIRD_PARTY.md` in its third-party folder.
 - The Windows build links the LGPL build of libmpv.
 - The macOS bundle and the Ubuntu package contain our own LGPL build of libmpv, FFmpeg and their libraries, with the licence texts and source URLs of every component (`LICENSES`). Users can replace the shared libraries. A notice file for the app itself that lists these components is not written yet.
 

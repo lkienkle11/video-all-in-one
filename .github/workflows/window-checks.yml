@@ -1,0 +1,232 @@
+name: Window checks
+
+# There is no Linux job: on the Ubuntu CI runner GPUI does not work under a virtual X server. No
+# frame is drawn (five set-ups all recorded only black) and the app does not quit when `wmctrl -c`
+# closes its window. So Linux window behaviour (splash order, size restore) is not checked
+# automatically.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/v0-4-0**']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Faster CI builds: no incremental state to save and no debug info to write or link.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # Overrides rust-toolchain.toml (channel "stable") so every run uses the same compiler.
+  RUSTUP_TOOLCHAIN: "1.99.1"
+  # Windows only: libmpv for Windows from the LGPL build of zhongfly/mpv-winbuild.
+  MPV_WIN_URL: "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-23-35efcf53d5/mpv-dev-lgpl-x86_64-20261123-git-35efcf53d5.7z"
+  MPV_WIN_SHA256: "029892b3c3951bbb738d05a338698d330e0682b767ff7c142a4da68da68c175a"
+
+jobs:
+  window-checks:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --no-self-update
+
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-ci-window-checks-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-ci-window-checks-${{ matrix.runner }}-${{ env.RUSTUP_TOOLCHAIN }}-
+
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
+
+      # Windows: unpack the pinned libmpv development package, check its SHA-256, and make an
+      # MSVC import library (mpv.lib) from the DLL's export list so that the linker can use it.
+      - name: Install libmpv (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'mpv-dev.7z'
+          $dir = Join-Path $env:RUNNER_TEMP 'mpv-dev'
+          Invoke-WebRequest -Uri $env:MPV_WIN_URL -OutFile $archive
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:MPV_WIN_SHA256) { throw "mpv-dev archive has SHA-256 $hash, expected $env:MPV_WIN_SHA256" }
+          7z x $archive "-o$dir" -y | Out-Null
+          if (-not (Test-Path (Join-Path $dir 'libmpv-2.dll'))) { throw 'libmpv-2.dll is not in the archive' }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $tools = Join-Path $vs 'VC\Tools\MSVC'
+          $libexe = Get-ChildItem $tools -Recurse -Filter lib.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $dumpbin = Get-ChildItem $tools -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          # The package has no .def file (only a MinGW import library), so list the exports of the
+          # DLL itself and write the .def from them.
+          $exports = & $dumpbin.FullName /nologo /exports (Join-Path $dir 'libmpv-2.dll') |
+            ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]{8}\s+(\S+)') { $Matches[1] } }
+          if (-not ($exports | Where-Object { $_ -eq 'mpv_create' })) { throw 'mpv_create is not exported by libmpv-2.dll' }
+          @('LIBRARY libmpv-2.dll', 'EXPORTS') + $exports | Set-Content -Encoding ascii (Join-Path $dir 'mpv.def')
+          & $libexe.FullName "/def:$dir\mpv.def" /name:libmpv-2.dll "/out:$dir\mpv.lib" /MACHINE:X64
+          if ($LASTEXITCODE -ne 0) { throw 'lib.exe failed' }
+          "RUSTFLAGS=-L native=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "LIBMPV_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Build the app and xtask
+        run: |
+          cargo build --locked -p vaio-desktop --bin vaio-desktop
+          cargo build --locked -p xtask
+
+      # The real app in a debug build: it paints a magenta square in the splash and a green one in
+      # the main window, and check-frames fails if one recorded frame holds both.
+      - name: Record a fast, a slow and a failed start and check every frame (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          mkdir -p window-evidence
+          app=target/debug/vaio-desktop.exe
+          capture=(-f gdigrab -framerate 30 -draw_mouse 0 -i desktop)
+          failed=0
+          for mode in fast slow failed; do
+            base="$RUNNER_TEMP/start-$mode"
+            data="$base/app.videoallinone.dev"
+            mkdir -p "$data"
+            # A saved language: the first-run dialog would dim the main window's square.
+            echo '{"language":"en"}' > "$data/settings.json"
+            delay=0
+            if [ "$mode" = slow ]; then delay=4000; fi
+            if [ "$mode" = failed ]; then echo 'not a database' > "$data/jobs.db"; fi
+            video="window-evidence/start-$mode.mkv"
+            ffmpeg -hide_banner -loglevel warning -nostdin "${capture[@]}" -t 12 \
+              -c:v ffv1 -pix_fmt bgr0 "$video" >"window-evidence/start-$mode-capture.log" 2>&1 &
+            recorder=$!
+            sleep 1
+            env "APPDATA=$base" VAIO_WINDOW_MARKERS=1 VAIO_SPLASH_DELAY_MS="$delay" \
+              "$app" >"window-evidence/start-$mode.log" 2>&1 &
+            running=$!
+            wait "$recorder"
+            kill "$running" 2>/dev/null || true
+            # $running is env.exe; the native app is a child that kill does not reach.
+            taskkill //F //IM vaio-desktop.exe //T >/dev/null 2>&1 || true
+            wait "$running" 2>/dev/null || true
+            echo "::group::$mode start: app output"
+            cat "window-evidence/start-$mode.log" || true
+            echo "::endgroup::"
+            # A few frames as pictures (1, 1.5, 2, 3, 6, 9 s; the app starts about 1 s in) so a person can see what was recorded.
+            for at in 1 1.5 2 3 6 9; do
+              ffmpeg -hide_banner -loglevel error -nostdin -y -ss "$at" -i "$video" -frames:v 1 \
+                "window-evidence/start-$mode-at-${at}s.png" || true
+            done
+            size=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height \
+              -of csv=s=x:p=0 "$video" | tr -d '\r')
+            if ! counts=$(cargo run --locked -q -p xtask -- check-frames --video "$video" --size "$size"); then
+              echo "::error::$mode start: check-frames failed"
+              failed=1
+            fi
+            echo "$mode: $counts" | tee -a window-evidence/frame-counts.txt
+            # check-frames accepts one window alone, so also require the windows of this start.
+            if ! grep -q 'splash-only=[1-9]' <<<"$counts"; then
+              echo "::error::$mode start: the splash was never recorded"
+              failed=1
+            fi
+            if [ "$mode" = failed ]; then
+              if ! grep -q 'main-only=0 ' <<<"$counts"; then
+                echo "::error::failed start: the main window appeared"
+                failed=1
+              fi
+            elif ! grep -q 'main-only=[1-9]' <<<"$counts"; then
+              echo "::error::$mode start: the main window was never recorded"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Check that a restart restores size, position and maximized (Windows)
+        if: runner.os == 'Windows' && always() && !cancelled()
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force window-evidence | Out-Null
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'restart-data'
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Native {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool repaint);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+            [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+          }
+          '@
+          function Start-App {
+            $script:app = Start-Process target/debug/vaio-desktop.exe -PassThru
+            for ($attempt = 0; $attempt -lt 150; $attempt++) {
+              $script:window = [Native]::FindWindow([NullString]::Value, 'Video All-in-One')
+              if ($script:window -ne [IntPtr]::Zero) { Start-Sleep -Seconds 3; return }
+              Start-Sleep -Milliseconds 100
+            }
+            throw 'the main window did not open'
+          }
+          function Get-Frame {
+            $rect = New-Object Native+Rect
+            [void][Native]::GetWindowRect($script:window, [ref]$rect)
+            "$($rect.Left),$($rect.Top) $($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top)"
+          }
+          function Stop-App {
+            [void][Native]::PostMessage($script:window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+            if (-not $script:app.WaitForExit(10000)) { $script:app.Kill(); throw 'the app did not quit' }
+          }
+          function Get-Saved {
+            Get-ChildItem $env:APPDATA -Recurse -Filter window_state.json | Get-Content -Raw
+          }
+          Start-App
+          [void][Native]::MoveWindow($script:window, 20, 20, 1000, 680, $true)
+          Start-Sleep -Seconds 2
+          $before = Get-Frame
+          Stop-App
+          Start-App
+          $after = Get-Frame
+          "before=$before after=$after" | Tee-Object window-evidence/restart.log
+          if ($after -ne $before) { throw "restart moved the window from $before to $after" }
+          [void][Native]::ShowWindow($script:window, 3)
+          Start-Sleep -Seconds 2
+          Stop-App
+          $maximized = Get-Saved
+          Start-App
+          $zoomed = [Native]::IsZoomed($script:window)
+          Stop-App
+          "maximized saved=$maximized reopened-zoomed=$zoomed saved-again=$(Get-Saved)" |
+            Tee-Object -Append window-evidence/restart.log
+          if (-not ($maximized | ConvertFrom-Json).maximized) { throw 'maximized was not saved' }
+          if (-not $zoomed) { throw 'the window did not reopen maximized' }
+          if ((Get-Saved) -ne $maximized) { throw 'the restore rectangle changed across a maximized restart' }
+
+      - name: Upload recordings and probe logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: window-evidence-${{ matrix.runner }}
+          path: window-evidence/

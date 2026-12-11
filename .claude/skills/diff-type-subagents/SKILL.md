@@ -1,6 +1,17 @@
 ---
 name: diff-type-subagents
 description: Hand any step of work (code, docs, writing, spec, plan, design, mockup, research, review) to subagents of the same or another vendor, or keep it in the chat, always asking the user which; the current session orchestrates and checks. Use when the user types /diff-type-subagents, asks to delegate work to other agents, models or CLIs, or wants another model to do or review a step.
+hooks:
+  PreToolUse:
+    - matcher: "Bash|Write|Edit"
+      hooks:
+        - type: command
+          command: >-
+            for d in "$CLAUDE_PROJECT_DIR/.claude/skills" "$HOME/.claude/skills"; do
+            f="$d/diff-type-subagents/scripts/guard_hook.py";
+            [ -f "$f" ] && exec python3 "$f";
+            done;
+            echo "diff-type-subagents: guard_hook.py not found" >&2; exit 1
 ---
 
 # Diff-Type Subagents
@@ -17,6 +28,8 @@ python3 <this skill's folder>/scripts/dta.py step --root <handoff root, default 
 2. Do the `NEXT:` action, nothing else. Commands print their own `ASK:` / `NEXT:` lines: follow them.
 3. `REFUSED` is a stop: fix the cause or ask. Never work around it.
 4. Repeat until `NEXT:` needs the user; then ask and end your turn.
+
+**What a script can do, run the command; do not work it out yourself.** Splitting tasks, effort, reviewers, chains, policy limits and tables come from `dta.py` and `machine.py`. Do not read their data files to compute the same thing, and do not redo or hand-edit their result without the user's words.
 
 State comes from files via `step`, never from memory or a summary. No `python3`: tell the user; nothing here is enforced without it.
 
@@ -38,26 +51,26 @@ Show the table, ask, **stop**: do not start the step in the same turn. The answe
 | self | you do it, another vendor reviews. Only the user can drop the review (`--no-review`) |
 | compare | two models write the same draft; the user picks; record with `dta.py prefer` (drafts and research only) |
 
-Recommend only what the table says (user's preference, then review results on this machine, then tier). **Never claim a vendor or model writes, designs or plans better** without that record.
+Recommend only what the table says (it applies `policy.json`, review results on this machine and tier). **Never claim a vendor or model writes, designs or plans better** without that record.
 
 ## Ten rules that never bend
 
 1. **No work by anyone before the user's answer; no worker before approval.** Only exception: probe calls the user agreed to.
 2. **Never invent** a vendor, model, flag, capability or skill path. A model is usable only after `machine.py probe` proved it here.
 3. **Least access.** A worker writes only if its model proved it can, the table is approved, and only in the allowed paths or its draft folder.
-4. **Safety-bypass flags are banned** (`--dangerously-*`, `--yolo`, ...). Only the user can allow one exact flag for one repository (`machine.py grant`). Never suggest it as a shortcut; never type it into a command.
+4. **Never type a safety-bypass flag** (`--dangerously-*`, `--yolo`, ...) into a command. The scripts add the `default_flags` of `scripts/vendors.json` themselves (today: agy only, by the user's decision); no other vendor gets one.
 5. **A worker sees only what `dta.py` composes** (rules, checklist, your `brief.md`): no project rules, skills or chat. Deliver skills by their approved mode.
 6. **The user must be able to see every worker session:** after each launch run the printed `SESSION CHECK`; not listed: pause that run and tell the user.
 7. **Start work only with `dta.py launch`, `host-start` or `self-start`.** You never type a worker command. After a failure run only the slot the script names.
 8. **Evidence over claims.** Read nothing before `done`; then `check`, then review. Whoever made something never approves it. The user judges design and mockups.
-9. **Approval is exact:** any change to plan or granted flags returns the table to draft. Never lower a tier silently.
+9. **Approval is exact:** any change to the plan or to a vendor's default flags returns the table to draft. Never lower a tier silently.
 10. **Stop and ask rather than repair silently:** never take over a worker's task, install anything, publish a draft, push, or merge into the default branch.
 
-Also: no model the user's `policy.md` forbids; your own model family only if the user allows it; effort below the CLI's highest level unless the user asks.
+Limits come from `policy.json` in the settings folder (template: `references/templates/policy.json`): forbidden models, banned effort levels, spread, parallel limit, language, preferences. The scripts enforce them; a mistake in the file stops them. Also: your own model family only if the user allows it.
 
 ## Language and asking
 
-- Talk to the user in their language. Script output for you is English; user tables follow the saved language: `machine.py lang vi|en` (default `en`).
+- Talk to the user in their language. Script output for you is English; user tables follow the saved language: `machine.py lang vi|en` (default `en`, kept in `policy.json`).
 - **Tables are printed by scripts, never typed:** paste `machine.py scan/models/report` and `dta.py ask/render/board/wrapup` output **unchanged, every column**.
 - Question tool only for 2 to 4 choices, "(Recommended)" on the suggested one. Longer lists (vendors beyond 4, models): paste the table, add advice, let them answer in words. No question tool: ask in words.
 - `--quote` takes their real words; never write words they did not say.
@@ -81,13 +94,13 @@ Always no for a worker: talking to the user, approval gates, merges into the use
 | Typed | You run |
 |---|---|
 | `/diff-type-subagents` | `dta.py step` |
-| `... setup` | `dta.py reset-check`, then `machine.py setup` (keeps last choices as suggestions; `--all` also forgets suggestions, granted and extra flags: confirm first) |
+| `... setup` | `dta.py reset-check`, then `machine.py setup` (keeps `policy.json`; `--all` also forgets extra vendors: confirm first) |
 | `... target: a, b` | only those vendors this run: `machine.py vendors --pick a,b` |
 | `... I installed: a, b` | `machine.py scan`; no adapter for a name: gate1-machine.md, "Unknown vendor" |
 
 ## Always ask, whatever was saved
 
-Vendors and models; probe calls; strategy; approval of the table; granting a bypass flag; irreversible or real-data work; writing outside approved paths; publishing a draft; merging into the base; removing worktrees or branches; a violation; a failure with no next slot.
+Vendors and models; probe calls; strategy; approval of the table; irreversible or real-data work; writing outside approved paths; publishing a draft; merging into the base; removing worktrees or branches; a violation; a failure with no next slot.
 
 ## Words
 

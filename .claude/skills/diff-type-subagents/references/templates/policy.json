@@ -1,0 +1,11 @@
+{
+  "forbidden": [],
+  "banned_efforts": [
+    "max",
+    "ultra"
+  ],
+  "spread": "require",
+  "parallel_limit": 3,
+  "lang": "en",
+  "prefer": {}
+}

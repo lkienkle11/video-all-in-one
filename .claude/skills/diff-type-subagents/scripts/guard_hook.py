@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Optional Claude Code PreToolUse hook for the orchestrator's own Bash calls.
+"""Claude Code PreToolUse hook for the orchestrator's own Bash, Write and Edit calls.
 
-deny: flags that bypass approvals or the sandbox, unless the user granted that flag to this repository.
-ask:  granting such a flag, git actions the user must always decide, worker CLIs started around dta.py.
-Install only if the user wants it (see README.md). Other hosts ignore this file.
+deny: flags that bypass approvals or the sandbox (dta.py adds a vendor's default flags itself; nobody types them);
+      creating a spec or plan under docs/superpowers/ before the user said who writes it (dta.py decide).
+ask:  git actions the user must always decide, worker CLIs started around dta.py.
+Declared in the SKILL.md header: active once the skill is loaded. Other hosts ignore this file.
 """
 import json
 import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 DENY = r"(--dangerously[\w-]*|--yolo\b|--skip-permissions|--bypass[\w-]*|--no-sandbox|danger-full-access|bypassPermissions)"
 DIRECT = (r"(^|[;&|]\s*)(claude\s+([^;&|]*\s)?(-p|--print)\b|codex\s+([^;&|]*\s)?(exec|review)\b|"
           r"(gemini|agy)\s+([^;&|]*\s)?(-p|--print|--prompt)\b)")
 ASK = r"\bgit\b[^;&|]*\b(push|merge(?!-base)|reset\s+--hard|rebase|branch\s+-D|worktree\s+remove[^;&|]*--force|clean\s+-\w*f)"
-GRANT = r"\bmachine\.py\b[^;&|]*\sgrant(\s|$)"
 
 
 def answer(decision, reason):
@@ -27,18 +25,28 @@ def answer(decision, reason):
     sys.exit(0)
 
 
-def allowed_here(cwd):
-    """Flags the user granted to the repository of cwd. Any problem reading them means: none."""
-    try:
-        import machine
-        grants = machine.project(cwd).get("grants", {})
-        out = set()
-        for g in grants.values():
-            for flag in g.get("flags", []):
-                out |= {flag, *flag.split("=", 1)}
-        return out
-    except Exception:
-        return set()
+DOC = r"docs/superpowers/(specs|plans)/(\d{4}-\d\d-\d\d)-[^/\s'\"]*\.md"
+REDIRECT = r"(?:>>?|\btee(?:\s+-a)?)\s*['\"]?([^\s'\"<>|;&]*" + DOC + ")"
+
+
+def unasked(path, cwd):
+    """The reason to stop, when `path` is a new spec or plan and no topic of that day has the user's answer."""
+    full = Path(cwd, path)
+    found = re.search(DOC + "$", full.as_posix())
+    if not found or full.exists():
+        return None
+    kind, date = found.group(1)[:-1], found.group(2)
+    root = Path(full.as_posix()[:found.start()])
+    for record in root.glob(f".superpowers/diff-agents/{date}-*/decisions.json"):
+        try:
+            work = json.loads(record.read_text(encoding="utf-8")).get("work", {})
+        except (OSError, json.JSONDecodeError):
+            continue
+        if kind in work or "*" in work:
+            return None
+    return (f"diff-type-subagents: the user has not said who writes this {kind}. Ask first and stop: "
+            f"dta.py ask --topic .superpowers/diff-agents/{date}-<topic> --work {kind}; after their answer, "
+            f"dta.py decide --work {kind}.")
 
 
 def main():
@@ -46,17 +54,21 @@ def main():
         data = json.load(sys.stdin)
     except json.JSONDecodeError:
         sys.exit(0)
-    if data.get("tool_name") != "Bash":
+    tool, given, cwd = data.get("tool_name"), data.get("tool_input", {}), data.get("cwd") or "."
+    if tool in ("Write", "Edit"):
+        reason = unasked(given.get("file_path", ""), cwd)
+        if reason:
+            answer("deny", reason)
+    if tool != "Bash":
         sys.exit(0)
-    command = data.get("tool_input", {}).get("command", "")
-    if re.search(GRANT, command):
-        answer("ask", "diff-type-subagents: this allows a safety-bypass flag for this repository. Only you decide.")
+    command = given.get("command", "")
+    for target in re.findall(REDIRECT, command):
+        reason = unasked(target[0], cwd)
+        if reason:
+            answer("deny", reason)
     hits = [m.group(1) for m in re.finditer(DENY, command)]
     if hits:
-        allowed = allowed_here(data.get("cwd") or ".")
-        bad = [h for h in hits if h not in allowed]
-        if bad:
-            answer("deny", f"diff-type-subagents: '{bad[0]}' bypasses approvals or the sandbox.")
+        answer("deny", f"diff-type-subagents: '{hits[0]}' bypasses approvals or the sandbox.")
     if "dta.py" not in command and re.search(DIRECT, command):
         answer("ask", "diff-type-subagents: a worker CLI is being started without dta.py launch.")
     hit = re.search(ASK, command)

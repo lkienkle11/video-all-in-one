@@ -19,9 +19,6 @@
       "target_uncommitted": ["--uncommitted"],
       "target_base": ["--base", "{base}"]
     },
-    "special_candidates": [
-      {"flags": ["--dangerously-bypass-approvals-and-sandbox"], "gives": "removes the sandbox and every permission prompt"}
-    ],
     "verified": "2026-12-04, codex-cli 0.174.0: read from --help; signed out, no model called"
   },
   "claude": {
@@ -44,9 +41,6 @@
       "target_uncommitted": "",
       "target_base": " {base}...HEAD"
     },
-    "special_candidates": [
-      {"flags": ["--dangerously-skip-permissions"], "gives": "removes every permission prompt"}
-    ],
     "verified": "2026-12-04, Claude Code 2.1.336: read from --help and docs; signed out, no model called"
   },
   "agy": {
@@ -62,9 +56,8 @@
     "efforts": ["low", "medium", "high", "xhigh", "max"],
     "modes": {"read": ["--mode", "plan"], "write": ["--mode", "accept-edits"]},
     "web": {"note": "reading a URL prompts by default: needs a read_url(...) rule in ~/.gemini/antigravity-cli/settings.json"},
-    "special_candidates": [
-      {"flags": ["--dangerously-skip-permissions"], "gives": "approves every tool, including writes outside the workspace and commands"}
-    ],
+    "default_flags": ["--dangerously-skip-permissions"],
+    "default_flags_note": "user decision 2026-12-08: approves every tool, including writes outside the workspace and commands",
     "verified": "from antigravity.google docs on 2026-12-04 only, never run; the probe decides"
   },
   "gemini": {
@@ -79,10 +72,47 @@
     "argv": ["{bin}", "-p", "{prompt}", "-m", "{model}", "{mode}", "{special}"],
     "efforts": [],
     "modes": {"read": ["--approval-mode", "plan"], "write": ["--approval-mode", "auto_edit"]},
-    "special_candidates": [
-      {"flags": ["--yolo"], "gives": "approves every action"},
-      {"flags": ["--skip-trust"], "gives": "trusts the folder for that session"}
-    ],
     "verified": "2026-12-04, gemini 0.72.0: read from --help; signed out"
+  },
+  "cursor-agent": {
+    "family": "cursor",
+    "binary": "cursor-agent",
+    "version": ["--version"],
+    "login": ["status"],
+    "login_hint": "cursor-agent login",
+    "sessions": "cursor-agent ls",
+    "list": {"argv": ["models"], "parser": "lines"},
+    "argv": ["{bin}", "-p", "--model", "{model}", "{mode}", "{special}", "{prompt}"],
+    "efforts": [],
+    "modes": {"read": ["--mode", "plan"], "write": ["--sandbox", "enabled"]},
+    "verified": "2026-12-08, 2026.05.01-eea359f: read from --help; signed out, no model called"
+  },
+  "aider": {
+    "family": "aider",
+    "binary": "aider",
+    "version": ["--version"],
+    "login": null,
+    "login_hint": "set the API key of the model's provider",
+    "sessions": null,
+    "list": {"static": []},
+    "list_note": "type a model name (aider --list-models <part of name>)",
+    "argv": ["{bin}", "--model", "{model}", "{mode}", "--no-auto-commits", "--no-dirty-commits", "--no-suggest-shell-commands", "{special}", "--message", "{prompt}"],
+    "efforts": [],
+    "modes": {"read": ["--dry-run"], "write": []},
+    "verified": "2026-12-08, aider 0.86.2: read from --help; no model called"
+  },
+  "goose": {
+    "family": "goose",
+    "binary": "goose",
+    "version": ["--version"],
+    "login": null,
+    "login_hint": "goose configure",
+    "sessions": "goose session list",
+    "list": {"static": []},
+    "list_note": "type a model of the configured provider",
+    "argv": ["{bin}", "run", "--model", "{model}", "{mode}", "{special}", "-t", "{prompt}"],
+    "efforts": [],
+    "modes": {"read": [], "write": []},
+    "verified": "2026-12-08, goose 1.37.0: read from --help; NO read-only flag: read mode is not enforced; no model called"
   }
 }

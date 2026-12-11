@@ -1,11 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode};
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use gpui_kit::{AnyWindowHandle, App, AppContext, Entity, Global, QuitMode, Window};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
     sync::mpsc,
@@ -17,6 +13,7 @@ use vaio_core::{
     services::job_scheduler::{JobScheduler, Limits},
 };
 use vaio_desktop::app::AppView;
+use vaio_desktop::assets::AppAssets;
 use vaio_desktop::quit_guard::{
     closing_last_window_quits, confirm_window_close, register_quit_action, should_open_on_reopen,
     Quit,
@@ -25,13 +22,16 @@ use vaio_desktop::splash;
 use vaio_desktop::startup_error::{self, StartupFailure};
 use vaio_desktop::state::{AppState, ToolSearch};
 use vaio_desktop::update_wiring::UpdateSetup;
-use vaio_desktop::window_options::main_window_options;
+use vaio_desktop::window_options::{main_window_options, remember_window_state, restore_window};
 use vaio_media::{
     export_runner::{FfmpegExportRunner, ToolPathsCell},
     ffmpeg::FfmpegPaths,
 };
 use vaio_platform::channel::Channel;
-use vaio_platform::{binary_resolver, paths::data_dir, settings_store::SettingsStore};
+use vaio_platform::{
+    binary_resolver, paths::data_dir, settings_store::SettingsStore,
+    window_state_store::WindowStateStore,
+};
 use vaio_storage::{Database, SqliteJobStore};
 
 fn main() {
@@ -58,7 +58,7 @@ fn main() {
         }
     };
     let app = gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .with_quit_mode(QuitMode::Explicit);
     app.on_reopen(|cx| {
         if should_open_on_reopen(cx.windows().len()) {
@@ -68,6 +68,9 @@ fn main() {
     let handle = runtime.handle().clone();
     app.run(move |cx| {
         gpui_kit::init(cx);
+        // Both variables do nothing in a release build; the window checks use them.
+        splash::enable_window_markers(cx, std::env::var("VAIO_WINDOW_MARKERS").ok().as_deref());
+        let delay = splash::debug_delay(std::env::var("VAIO_SPLASH_DELAY_MS").ok().as_deref());
         // The splash opens first and the app data is opened behind it, so the customer sees the
         // start-up from the first moment this process can draw. A reopen from the Dock never
         // shows it.
@@ -75,25 +78,22 @@ fn main() {
             cx,
             channel,
             AppView::settings_store(channel).read().language,
-            move || initialize(&handle, channel),
-            move |cx, result, splash, shown| match result {
-                Ok(state) => finish_start(cx, state, channel, splash, shown),
-                Err(failure) => {
-                    eprintln!("Failed to open application data: {}", failure.message());
-                    let opened = startup_error::open_in(cx, failure, channel);
-                    if let Some(splash) = splash {
-                        let _ = splash.update(cx, |_, window, _| window.remove_window());
-                    }
-                    if opened {
-                        cx.on_window_closed(|cx, _| {
-                            if cx.windows().is_empty() {
-                                cx.quit();
-                            }
-                        })
-                        .detach();
-                    } else {
-                        cx.quit();
-                    }
+            move || {
+                std::thread::sleep(delay);
+                initialize(&handle, channel)
+            },
+            move |cx, state| finish_start(cx, state, channel),
+            move |cx, failure: StartupFailure| {
+                eprintln!("Failed to open application data: {}", failure.message());
+                if startup_error::open_in(cx, failure, channel) {
+                    cx.on_window_closed(|cx, _| {
+                        if cx.windows().is_empty() {
+                            cx.quit();
+                        }
+                    })
+                    .detach();
+                } else {
+                    cx.quit();
                 }
             },
         );
@@ -102,15 +102,9 @@ fn main() {
     drop(runtime);
 }
 
-/// The app data is open: register the global state and the quit behavior, open the main window
-/// and let the splash go once it has been visible long enough.
-fn finish_start(
-    cx: &mut App,
-    state: AppState,
-    channel: Channel,
-    splash: Option<AnyWindowHandle>,
-    shown: Instant,
-) {
+/// The app data is open: register the global state and the quit behavior and open the main
+/// window.
+fn finish_start(cx: &mut App, state: AppState, channel: Channel) -> Option<AnyWindowHandle> {
     let state = cx.new(|_| state);
     cx.set_global(MainWindow {
         channel,
@@ -140,14 +134,7 @@ fn finish_start(
         })
         .detach();
     }
-    if open_main_window(cx).is_none() {
-        if let Some(splash) = splash {
-            let _ = splash.update(cx, |_, window, _| window.remove_window());
-        }
-        cx.quit();
-    } else if let Some(splash) = splash {
-        splash::close_after_minimum(cx, splash, shown.elapsed());
-    }
+    open_main_window(cx)
 }
 
 struct MainWindow {
@@ -162,20 +149,22 @@ fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
     let (channel, state) = (*channel, state.clone());
     let store = AppView::settings_store(channel);
     let language = store.read().language.unwrap_or(Language::English);
-    let options = main_window_options(channel, tr(language, Text::AppTitle).into());
+    let window_store = window_state_store(channel);
+    let (placement, display) = restore_window(window_store.read().as_ref(), cx);
+    let mut options = main_window_options(channel, tr(language, Text::AppTitle).into(), placement);
+    options.display_id = display;
     match gpui_kit::open_window(options, cx, |window, cx| {
-        if closing_last_window_quits() {
-            let state = state.clone();
-            let store = store.clone();
-            window.on_window_should_close(cx, move |window, cx| {
-                if cx.windows().len() > 1 {
-                    return true;
-                }
-                let running_jobs = state.read(cx).running_job_count();
-                let language = store.read().language.unwrap_or(Language::English);
-                confirm_window_close(running_jobs, language, window, cx)
-            });
-        }
+        let guarded = state.clone();
+        let languages = store.clone();
+        let may_close = move |window: &mut Window, cx: &mut App| {
+            if !closing_last_window_quits() || cx.windows().len() > 1 {
+                return true;
+            }
+            let running_jobs = guarded.read(cx).running_job_count();
+            let language = languages.read().language.unwrap_or(Language::English);
+            confirm_window_close(running_jobs, language, window, cx)
+        };
+        remember_window_state(window_store, placement, may_close, window, cx);
         let updates = match vaio_desktop::app::data_base() {
             Some(base) => UpdateSetup::for_app(channel, data_dir(channel, &base)),
             None => UpdateSetup::disabled(),
@@ -200,6 +189,12 @@ fn open_main_window(cx: &mut App) -> Option<AnyWindowHandle> {
             None
         }
     }
+}
+
+fn window_state_store(channel: Channel) -> WindowStateStore {
+    vaio_desktop::app::data_base()
+        .map(|base| WindowStateStore::new(data_dir(channel, &base)))
+        .unwrap_or_else(WindowStateStore::in_memory)
 }
 
 fn initialize(runtime: &Handle, channel: Channel) -> Result<AppState, StartupFailure> {

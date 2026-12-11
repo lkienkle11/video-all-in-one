@@ -16,7 +16,7 @@
 - One task, one fresh session.
 
 ## 4. Launch
-You never type a worker command: `dta.py` builds it (registry, approved row, granted flags), checks version and login, creates the worktree, records the baseline, stores `prompt.txt` and `command.json`.
+You never type a worker command: `dta.py` builds it (registry, approved row, default flags), checks version and login, creates the worktree, records the baseline, stores `prompt.txt` and `command.json`.
 
 | Case | Command |
 |---|---|

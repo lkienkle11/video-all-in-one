@@ -5,8 +5,11 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
-use vaio_core::i18n::Language;
-use vaio_core::settings::Settings;
+use vaio_core::{
+    domain::time::TimeUnit,
+    i18n::Language,
+    settings::{Settings, ThemePreference},
+};
 
 #[derive(Clone)]
 pub struct SettingsStore {
@@ -44,7 +47,21 @@ impl SettingsStore {
             .and_then(|value| value.as_str())
             .map(PathBuf::from)
             .filter(|path| path.is_absolute());
-        Settings { language, tool_dir }
+        let time_unit = match field("time_unit").and_then(|value| value.as_str()) {
+            Some("milliseconds") => TimeUnit::Milliseconds,
+            _ => TimeUnit::Seconds,
+        };
+        let theme = match field("theme").and_then(|value| value.as_str()) {
+            Some("light") => ThemePreference::Light,
+            Some("dark") => ThemePreference::Dark,
+            _ => ThemePreference::System,
+        };
+        Settings {
+            language,
+            tool_dir,
+            time_unit,
+            theme,
+        }
     }
 
     /// Writes a complete temporary file before replacing the live settings.
@@ -58,9 +75,20 @@ impl SettingsStore {
         let mut json = serde_json::json!({
             "language": settings.language.map(|language| language.code()),
         });
-        // Omitted when unset, so a file without a chosen folder keeps its earlier shape.
+        // Omitted when unset or at default, so files without non-default choices keep their earlier shape.
         if let Some(dir) = &settings.tool_dir {
             json["tool_dir"] = dir.to_string_lossy().into_owned().into();
+        }
+        match settings.time_unit {
+            TimeUnit::Seconds => {}
+            TimeUnit::Milliseconds => {
+                json["time_unit"] = "milliseconds".into();
+            }
+        }
+        match settings.theme {
+            ThemePreference::System => {}
+            ThemePreference::Light => json["theme"] = "light".into(),
+            ThemePreference::Dark => json["theme"] = "dark".into(),
         }
         let bytes = serde_json::to_vec(&json)?;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -216,6 +244,7 @@ mod tests {
         let chosen = Settings {
             language: Some(Language::English),
             tool_dir: Some(root.join("tools")),
+            ..Settings::default()
         };
         store.save(&chosen).unwrap();
         assert_eq!(store.read(), chosen);
@@ -236,6 +265,7 @@ mod tests {
             Settings {
                 language: Some(Language::Vietnamese),
                 tool_dir: None,
+                ..Settings::default()
             }
         );
     }
@@ -252,6 +282,78 @@ mod tests {
             let loaded = SettingsStore::load(&dir);
             assert_eq!(loaded.language, Some(Language::English), "{text}");
             assert_eq!(loaded.tool_dir, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn time_unit_and_theme_round_trip() {
+        use vaio_core::{domain::time::TimeUnit, settings::ThemePreference};
+        let dir = directory();
+        let store = SettingsStore::new(&dir);
+        for (unit, theme) in [
+            (TimeUnit::Seconds, ThemePreference::System),
+            (TimeUnit::Milliseconds, ThemePreference::Light),
+            (TimeUnit::Milliseconds, ThemePreference::Dark),
+            (TimeUnit::Seconds, ThemePreference::Light),
+        ] {
+            let settings = Settings {
+                language: Some(Language::English),
+                tool_dir: None,
+                time_unit: unit,
+                theme,
+            };
+            store.save(&settings).unwrap();
+            assert_eq!(SettingsStore::load(&dir), settings);
+        }
+        for (text, unit, theme) in [
+            (
+                r#"{"language":"en","time_unit":"seconds","theme":"system"}"#,
+                TimeUnit::Seconds,
+                ThemePreference::System,
+            ),
+            (
+                r#"{"language":"en","time_unit":"milliseconds","theme":"light"}"#,
+                TimeUnit::Milliseconds,
+                ThemePreference::Light,
+            ),
+            (
+                r#"{"language":"en","time_unit":"milliseconds","theme":"dark"}"#,
+                TimeUnit::Milliseconds,
+                ThemePreference::Dark,
+            ),
+        ] {
+            std::fs::write(dir.join("settings.json"), text).unwrap();
+            let loaded = SettingsStore::load(&dir);
+            assert_eq!(loaded.time_unit, unit, "{text}");
+            assert_eq!(loaded.theme, theme, "{text}");
+        }
+    }
+
+    #[test]
+    fn legacy_file_loads_seconds_and_system() {
+        use vaio_core::{domain::time::TimeUnit, settings::ThemePreference};
+        let dir = directory();
+        std::fs::write(dir.join("settings.json"), r#"{"language":"vi"}"#).unwrap();
+        let loaded = SettingsStore::load(&dir);
+        assert_eq!(loaded.language, Some(Language::Vietnamese));
+        assert_eq!(loaded.time_unit, TimeUnit::Seconds);
+        assert_eq!(loaded.theme, ThemePreference::System);
+    }
+
+    #[test]
+    fn unknown_time_unit_and_theme_load_defaults() {
+        use vaio_core::{domain::time::TimeUnit, settings::ThemePreference};
+        let dir = directory();
+        for text in [
+            r#"{"language":"en","time_unit":"hours","theme":"sepia"}"#,
+            r#"{"language":"en","time_unit":7,"theme":true}"#,
+            r#"{"language":"en","time_unit":null,"theme":null}"#,
+        ] {
+            std::fs::write(dir.join("settings.json"), text).unwrap();
+            let loaded = SettingsStore::load(&dir);
+            assert_eq!(loaded.language, Some(Language::English), "{text}");
+            assert_eq!(loaded.time_unit, TimeUnit::Seconds, "{text}");
+            assert_eq!(loaded.theme, ThemePreference::System, "{text}");
         }
     }
 }

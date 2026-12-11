@@ -2,7 +2,7 @@
 //! the zipped bundle (the update artifact) and a disk image.
 //! FFmpeg and FFprobe are signed in `Contents/Resources/bin` and load `Contents/Frameworks`.
 
-use super::license::{bundled_tools, check_bundle_license};
+use super::license::{bundled_tools, check_bundle_license, copy_app_licenses};
 use super::macos_libs::{self, Closure};
 use super::{channel_icon, run_tool, stage_name, Release};
 use anyhow::{bail, Context, Result};
@@ -93,9 +93,11 @@ pub(super) fn build(
     for dir in [&macos, &frameworks, &resources] {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
+    let third_party = resources.join("third-party");
     if let Some(dir) = libmpv_dir {
-        copy_licenses(&dir.join("LICENSES"), &resources.join("third-party"))?;
+        copy_licenses(&dir.join("LICENSES"), &third_party)?;
     }
+    copy_app_licenses(root, &third_party)?;
     let bin = resources.join("bin");
     fs::create_dir_all(&bin)?;
     let mut installed_tools = Vec::new();

@@ -1,10 +1,11 @@
 """Work types, "who does this step" and model recommendation for diff-type-subagents (standard library only).
 
 A recommendation uses only facts on this machine: proven capabilities, the tier the user confirmed,
-review results recorded by dta.py, and preferences the user stated. No vendor is assumed to be better.
+review results recorded by dta.py, and the limits and preferences in policy.json. No vendor is assumed to be better.
 """
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 import machine
@@ -16,7 +17,7 @@ DECIDERS = ["delegate", "self", "compare"]
 # output: where a writer writes. repo = allowed paths in the project (worktrees under C/D);
 # draft = its own folder under the topic, never a worktree, published into the project only on the user's word.
 WORK = {
-    "code":     {"kind": "write", "output": "repo",  "caps": ["write", "run"], "vi": "viết code", "en": "code"},
+    "code":     {"kind": "write", "output": "repo",  "caps": ["read", "write", "run"], "vi": "viết code", "en": "code"},
     "docs":     {"kind": "write", "output": "repo",  "caps": ["write"], "vi": "cập nhật docs", "en": "docs"},
     "writing":  {"kind": "write", "output": "draft", "caps": ["write"], "vi": "viết văn, nội dung", "en": "writing"},
     "spec":     {"kind": "write", "output": "draft", "caps": ["write"], "vi": "viết spec", "en": "spec"},
@@ -86,11 +87,30 @@ def check_decisions(topic, tasks, errors):
                 errors.append(f"{t['id']}: the user chose {', '.join(d['models'])}, row 0 is {first}")
         elif d["by"] == "compare":
             compare.setdefault((t["work"], tuple(d["models"])), []).append(t)
+    for t in tasks:
+        targets = [t] if t["kind"] != "review" else \
+            [w for w in tasks if w["kind"] != "review" and t.get("reviews") in (w["id"], "branch")]
+        limit = named_limit(topic, targets)
+        for row in t.get("rows") or []:
+            key = f"{row['cli']}:{row['model']}"
+            if limit and row["cli"] != "self" and key not in limit:
+                errors.append(f"{t['id']}: the user named only {', '.join(sorted(limit))}; {key} is not one of them")
     for (work, models), group in compare.items():
         have = {f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}" for t in group if t.get("variant_of")}
         if not set(models) <= have or len({t.get("variant_of") for t in group}) != 1:
             errors.append(f"compare {work}: write one task per model ({', '.join(models)}), each with the same "
                           "\"variant_of\" and that model in row 0")
+
+
+def named_limit(topic, targets):
+    """The models the user named for these tasks, when they cover two vendors or more: then nobody else writes,
+    reviews or stands by. One vendor only limits the writer, so that another vendor can still review."""
+    named = set()
+    for t in targets:
+        d = decision_for(topic, t)
+        if d and d["by"] == "delegate":
+            named |= set(d["models"])
+    return named if len({family_of(k.split(":")[0]) for k in named}) > 1 else None
 
 
 # ---------------------------------------------------------------- recommendation
@@ -100,21 +120,25 @@ def track(entry, work):
     return s, total
 
 
+def family_of(cli):
+    if cli in ("host", "self"):
+        return machine.registry().get("host", {}).get("family", "host")
+    return machine.adapters().get(cli, {}).get("family", cli)
+
+
 def candidates(base, work, weight, caps=None, exclude_family=None):
     """Usable, confirmed models that proved what the work needs, best first, each with the reason."""
     caps = caps or WORK[work]["caps"] + (["read_outside"] if WORK[work]["output"] == "draft" else [])
-    prefer = machine.recommend().get("prefer", {}).get(work, [])
+    prefer = machine.policy()["prefer"].get(work, [])
     want = TIERS.index(weight)
     out = []
     for key in sorted(machine.registry()["models"]):
-        info = machine.model_info(key, base)
-        if info.get("status") != "usable" or not (info.get("confirmed") or info.get("with_grant")):
+        info = machine.model_info(key)
+        if info.get("status") != "usable" or not info.get("confirmed") or machine.forbidden_model(key):
             continue
         if any(info.get("caps", {}).get(c) != "yes" for c in caps):
             continue
-        cli = key.split(":")[0]
-        family = (machine.registry().get("host", {}).get("family", "host") if cli == "host"
-                  else machine.adapters().get(cli, {}).get("family", cli))
+        family = family_of(key.split(":")[0])
         if family == exclude_family:
             continue
         tier = TIERS.index(info.get("tier", "Small"))
@@ -149,6 +173,166 @@ def reviewer_for(base, weight, doer_family):
     return found[0] if found else None
 
 
+# ---------------------------------------------------------------- splitting a plan
+EFFORT_FOR = {"Small": "low", "Medium": "medium", "Heavy": "high", "Very heavy": "xhigh"}
+EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"]
+
+
+def effort_for(key, weight):
+    """The level of the task's weight, or the nearest one the model has that policy.json does not ban."""
+    banned = machine.policy()["banned_efforts"]
+    have = [e for e in machine.model_info(key).get("efforts") or [] if e in EFFORTS and e not in banned]
+    if not have:
+        return "-"
+    want = EFFORTS.index(EFFORT_FOR[weight])
+    return min(have, key=lambda e: (abs(EFFORTS.index(e) - want), EFFORTS.index(e) < want))
+
+
+def pick(found, load, spread):
+    """require: the vendor with the least work goes first. prefer: only among equally ranked. off: best rank."""
+    if spread == "off":
+        return found[0]
+    if spread == "prefer":
+        return min(found, key=lambda c: (c["rank"][:3], load[c["family"]], load[c["key"]], c["rank"]))
+    return min(found, key=lambda c: (load[c["family"]], load[c["key"]], c["rank"]))
+
+
+def row_of(candidate, weight, role=None):
+    cli, model = candidate["key"].split(":", 1)
+    row = {"role": role} if role else {}
+    return {**row, "cli": cli, "model": model, "effort": effort_for(candidate["key"], weight)}
+
+
+def set_chain(task, first, pool, weight):
+    """Primary, then another model of the same vendor, then the lowest enough tier of another vendor."""
+    rows = [row_of(first, weight)]
+    model = first["key"].split(":", 1)[1]
+    for role, found in (("sibling", [c for c in pool if c["family"] == first["family"]
+                                     and c["key"].split(":", 1)[1] != model]),
+                        ("cross", sorted((c for c in pool if c["family"] != first["family"]),
+                                         key=lambda c: (c["rank"][2], c["rank"])))):
+        task.pop(f"no_{role}_reason", None)
+        if found:
+            rows.append(row_of(found[0], weight, role))
+        else:
+            task[f"no_{role}_reason"] = "no other model on this machine fits"
+    task["rows"] = rows
+
+
+def split(topic, raw, base, again=False, ask_first=True):
+    """Give every task of a plan a writer and a reviewer, spread over vendors as policy.json says.
+    Returns (plan, {task id: why nobody could be given}). Rows already written are kept unless again=True."""
+    plan = json.loads(json.dumps(raw))
+    plan.setdefault("base", base)
+    tasks = plan.setdefault("tasks", [])
+    spread = machine.policy()["spread"]
+    for t in tasks:
+        t.setdefault("work", t.get("kind") if t.get("kind") in ("research", "review")
+                     else "docs" if t.get("writes_code") is False else "code")
+        if t["work"] not in WORK:
+            raise Refused(f"{t.get('id')}: work must be one of {list(WORK)}")
+        if again and t.get("by") != "self" and not t.get("variant_of"):
+            for key in ("rows", "independence"):
+                t.pop(key, None)
+    by_id = {t["id"]: t for t in tasks}
+    producing = [t for t in tasks if WORK[t["work"]]["kind"] != "review"]
+    writing, reviewing, problems = Counter(), Counter(), {}
+
+    def count(load, row):
+        load[family_of(row["cli"])] += 1
+        load[f"{row['cli']}:{row['model']}"] += 1
+
+    for t in tasks:
+        if t.get("rows"):
+            count(reviewing if t["work"] == "review" else writing, t["rows"][0])
+
+    for t in sorted(producing, key=lambda t: -TIERS.index(t.get("weight", "Medium"))):
+        t.setdefault("weight", "Medium")
+        decision = decision_for(topic, t)
+        if not decision and ask_first:
+            raise Refused(f"{t['id']}: the user has not said who does it: dta.py ask, then dta.py decide")
+        if decision and decision["by"] == "self":
+            t["by"] = "self"
+        if decision and decision.get("no_review"):
+            t.setdefault("no_review_reason", decision["quote"])
+        if t.get("by") == "self" or t.get("rows"):
+            continue
+        info = WORK[t["work"]]
+        caps = list(info["caps"])
+        if info["output"] == "draft" or any(by_id.get(d, {}).get("work") in WORK
+                                            and WORK[by_id[d]["work"]]["output"] == "draft"
+                                            for d in t.get("depends_on", [])):
+            caps.append("read_outside")
+        if t.get("web") or t.get("deep"):
+            caps.append("web")
+        caps += t.get("extra_needs", []) + (["run_read"] if t.get("run") and info["kind"] != "write" else [])
+        pool = candidates(base, t["work"], t["weight"], caps=caps)
+        named = decision["models"] if decision else []
+        found = [c for c in pool if not named or c["key"] in named]
+        if not found:
+            problems[t["id"]] = f"no confirmed model for {t['work']}, {t['weight']}" \
+                                + (f" among {', '.join(named)}" if named else "")
+            continue
+        first = pick(found, writing, spread)
+        set_chain(t, first, found if named_limit(topic, [t]) else pool, t["weight"])
+        count(writing, t["rows"][0])
+        t.setdefault("why", f"split by script (spread {spread}): {first['why']}")
+
+    kind = lambda t: WORK[t["work"]]["kind"]
+    writes = [t for t in producing if kind(t) == "write"]
+    covered = {t.get("reviews") for t in tasks if t["work"] == "review"}
+    wanted = [(f"R{t['id']}", t["id"]) for t in writes if not t.get("no_review_reason")]
+    if writes and not plan.get("no_final_review_reason"):
+        wanted.append(("RF", "branch"))
+    for rid, target in wanted:
+        if target not in covered:
+            if rid in by_id:
+                raise Refused(f"cannot add the review of {target}: the id {rid} is taken")
+            tasks.append({"id": rid, "work": "review", "reviews": target})
+
+    for t in [t for t in tasks if t["work"] == "review"]:
+        t.setdefault("kind", "review")
+        targets = [w for w in producing if t["reviews"] in (w["id"], "branch") and (t["reviews"] != "branch" or w in writes)]
+        if not targets:
+            continue
+        worst = max(targets, key=lambda w: TIERS.index(w["weight"]))
+        t.setdefault("weight", worst["weight"])
+        if t.get("rows") or t.get("by") == "self":
+            continue
+        if worst.get("by") == "self":
+            family = family_of("self")
+        elif worst.get("rows"):
+            family = family_of(worst["rows"][0]["cli"])
+        else:
+            problems[t["id"]] = f"{worst['id']} has no writer yet"
+            continue
+        caps = ["read"] + (["read_outside"] if any(WORK[w["work"]]["output"] == "draft" for w in targets) else [])
+        limit = named_limit(topic, targets)
+        allowed = lambda found: [c for c in found if not limit or c["key"] in limit]
+        found = allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family))
+        if not found:
+            found = allowed(candidates(base, "review", t["weight"], caps=caps))
+            if not found:
+                problems[t["id"]] = f"no confirmed model can review at {t['weight']}"
+                continue
+            t["independence"] = "low"
+        first = pick(found, reviewing, spread)
+        set_chain(t, first, found, t["weight"])
+        count(reviewing, t["rows"][0])
+        t.setdefault("why", "split by script: another vendor than the writer")
+    return plan, problems
+
+
+def policy_line():
+    p = machine.policy()
+    banned, forbidden = ", ".join(p["banned_efforts"]) or "-", ", ".join(p["forbidden"]) or "-"
+    return machine.tr(
+        f"Rules in force (policy.json): spread {p['spread']} · banned effort: {banned} · forbidden models: {forbidden} "
+        f"· at most {p['parallel_limit']} in parallel",
+        f"Luật đang áp (policy.json): chia việc {p['spread']} · effort bị cấm: {banned} · model bị cấm: {forbidden} "
+        f"· song song tối đa {p['parallel_limit']}")
+
+
 # ---------------------------------------------------------------- scores and preferences
 def record_score(key, work, outcome):
     data = machine.registry()
@@ -165,7 +349,6 @@ def add_preference(work, key):
         raise Refused(f"--work must be one of {list(WORK)}")
     if key not in machine.registry()["models"]:
         raise Refused(f"{key} is not in the machine registry")
-    rec = machine.recommend()
-    order = rec.setdefault("prefer", {}).get(work, [])
-    rec["prefer"][work] = [key] + [k for k in order if k != key]
-    machine.save_data("recommend.json", rec)
+    prefer = dict(machine.policy()["prefer"])
+    prefer[work] = [key] + [k for k in prefer.get(work, []) if k != key]
+    machine.save_policy(prefer=prefer)

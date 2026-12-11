@@ -1,10 +1,14 @@
 //! The application's common Dialog policy and actions.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::{button::Button, dialog::DialogFooter, WindowExt};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    dialog::DialogFooter,
+    WindowExt,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{div, App, IntoElement, SharedString, Window};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 type Callback = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
@@ -13,6 +17,8 @@ pub struct ModalAction {
     id: &'static str,
     label: SharedString,
     callback: Callback,
+    danger: bool,
+    focused: bool,
 }
 
 impl ModalAction {
@@ -25,7 +31,21 @@ impl ModalAction {
             id,
             label: label.into(),
             callback: Rc::new(callback),
+            danger: false,
+            focused: false,
         }
+    }
+
+    /// Draws the button in the danger style, for an action that destroys something.
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Gives the button the keyboard focus when the dialog opens.
+    pub fn focused(mut self) -> Self {
+        self.focused = true;
+        self
     }
 }
 
@@ -87,8 +107,15 @@ fn open_with_content(
     content: impl Fn(&App) -> (SharedString, Vec<ModalAction>) + 'static,
     dismissal: Option<ModalAction>,
 ) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    let focus = cx.focus_handle();
+    let focus_pending = Rc::new(Cell::new(true));
+    window.open_dialog(cx, move |dialog, window, cx| {
         let (title, actions) = content(cx);
+        if focus_pending.get() && actions.iter().any(|action| action.focused) {
+            focus_pending.set(false);
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
+        }
         let dismissal = dismissal.clone();
         let dismissible = dismissal.is_some();
         dialog
@@ -113,6 +140,8 @@ fn open_with_content(
                 let callback = action.callback.clone();
                 Button::new(action.id)
                     .label(action.label.clone())
+                    .when(action.danger, |button| button.danger())
+                    .when(action.focused, |button| button.track_focus(&focus))
                     .on_click(move |_, window, cx| {
                         if callback(window, cx) {
                             window.close_dialog(cx);

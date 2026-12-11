@@ -5,6 +5,7 @@ mod libmpv;
 mod package;
 mod release;
 mod structure_map;
+mod window_checks;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -24,6 +25,14 @@ enum Command {
         min: f64,
     },
     CheckStructure,
+    /// Fails if a screen recording of a start shows the splash and the main window together.
+    CheckFrames {
+        #[arg(long)]
+        video: PathBuf,
+        /// The size the frames are read at, `<width>x<height>`: use the size of the recording.
+        #[arg(long)]
+        size: String,
+    },
     /// Renders the app icons from the SVG sources into `assets/icons/generated`.
     Icons {
         /// Fail instead of writing when a committed icon is out of date.
@@ -134,6 +143,7 @@ enum Command {
 fn main() -> Result<()> {
     let root = std::env::current_dir()?;
     match Cli::parse().command {
+        Command::CheckFrames { video, size } => window_checks::run(&video, &size),
         Command::Icons { check } => icons::run(&root, check),
         Command::LangShare { min } => lang_share::run(&root, min),
         Command::SetVersion { version } => set_version::set_version(&root, &version),
