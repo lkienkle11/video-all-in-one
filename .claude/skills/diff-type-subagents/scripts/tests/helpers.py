@@ -108,6 +108,9 @@ class Project:
         (topic / "tasks.json").write_text(json.dumps({"tasks": list(entries)}))
         return topic
 
+    def policy(self):
+        return json.loads((self.home / "policy.json").read_text())
+
     def plan_json(self, topic):
         return json.loads((topic / "plan.json").read_text())
 

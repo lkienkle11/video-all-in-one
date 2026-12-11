@@ -87,3 +87,12 @@ class Build(unittest.TestCase):
     def test_a_writing_task_without_files_is_refused(self):
         with self.assertRaisesRegex(machine.Refused, "writes"):
             graph.build_plan({"tasks": [t("a")]}, None, "/tmp")
+
+
+class Carried(unittest.TestCase):
+    def test_skill_delivery_in_the_task_list_reaches_the_plan(self):
+        import graph
+        plan = graph.build_plan({"tasks": [{"id": "T1", "title": "t", "work": "research"}],
+                                 "skill_resolution": [{"name": "s"}], "delivery": [{"skill": "s"}],
+                                 "setup_command": "make deps"}, None, "/tmp")
+        self.assertEqual((plan["skill_resolution"], plan["setup_command"]), ([{"name": "s"}], "make deps"))

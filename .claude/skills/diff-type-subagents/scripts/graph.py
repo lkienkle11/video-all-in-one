@@ -7,9 +7,13 @@ import timing
 from machine import TIERS, Refused
 
 CARRIED = ("rows", "by", "why", "no_sibling_reason", "no_cross_reason", "no_review_reason", "independence")
-OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "reads")
+OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "reads", "variant_of")
 KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setup_command", "skill_resolution",
         "delivery", "server_route", "server_wait_s", "no_final_review_reason", "lang")
+
+
+# what the task list may say about the whole plan
+DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit")
 
 
 def weight(task, failures=0):
@@ -125,6 +129,7 @@ def build_plan(tasks_doc, old_plan, base):
     reviews = [t for t in old.values() if t.get("work", t.get("kind")) == "review"
                and (t.get("reviews") == "branch" or t.get("reviews") in same)]
     plan = {k: (old_plan or {})[k] for k in KEPT if k in (old_plan or {})}
+    plan.update({k: tasks_doc[k] for k in DECLARED if k in tasks_doc})
     return {**plan, "base": base, "tasks": tasks + reviews, "edges": found}
 
 

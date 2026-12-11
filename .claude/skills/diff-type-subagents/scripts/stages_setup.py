@@ -69,7 +69,7 @@ def task_list_block(ctx, problem=""):
     template = dta.SKILL_DIR / "references" / "templates" / "tasks.json"
     body = (problem + "\n" if problem else "") + (
         f"Write {ctx.topic / 'tasks.json'} (shape: {template}): per task what it writes, reads, produces and "
-        "consumes. The script decides order, weight and who.")
+        f"consumes. Read {dta.SKILL_DIR / 'references' / 'tasks.md'} first. The script decides order, weight and who.")
     return Block("DO", body, ctx.cmd())
 
 
@@ -146,11 +146,25 @@ def answer_confirm(ctx, q, a):
     call(machine.cmd_confirm, tier=a.model, quote=a.quote)
 
 
+def add_variants(ctx):
+    """Compare: every draft task gets a second version of itself in tasks.json."""
+    doc = dta.read_json(ctx.topic / "tasks.json")
+    taken = {t["id"] for t in doc["tasks"]}
+    for entry in list(doc["tasks"]):
+        twin = f"{entry['id']}b"
+        if not entry.get("variant_of") and twin not in taken:
+            entry["variant_of"] = entry["id"]
+            doc["tasks"].append({**entry, "id": twin})
+    dta.write_json(ctx.topic / "tasks.json", doc)
+
+
 def answer_who(ctx, q, a):
     by = "self" if a.choice.startswith("self") else a.choice
     kinds = q["data"]["kinds"]
     call(dta.cmd_decide, topic=ctx.topic, task=a.task, by=by, model=a.model, quote=a.quote,
          work=None if a.task else kinds[0] if by == "compare" else "all", no_review=a.choice == "self-no-review")
+    if by == "compare":
+        add_variants(ctx)
 
 
 def answer_no_model(ctx, q, a):

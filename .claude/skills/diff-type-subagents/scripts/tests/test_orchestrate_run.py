@@ -100,3 +100,31 @@ class Run(unittest.TestCase):
             self.assertIn(" settle --topic", out)
             p.orch("settle", "--topic", topic, "--task", "T1", "--choice", "once-more", "--why", "retry")
             self.assertTrue(store.topic_state(topic)["mode"]["decided"])
+
+    def test_background_worker_comes_with_a_session_check(self):
+        with helpers.Project() as p:
+            topic, _ = running(p)
+            briefs(topic, p.plan_json(topic))
+            self.assertIn("SESSION CHECK", p.orch())
+
+    def test_final_review_findings_are_verified_before_the_end(self):
+        with helpers.Project() as p:
+            topic, _ = running(p, entries=TWO)
+            seen = drive(p, topic)
+            self.assertTrue([o for o in seen if " final-review --topic" in o and "RF" in o])
+
+    def test_compare_writes_two_versions_and_remembers_the_winner(self):
+        with helpers.Project() as p:
+            topic = p.task_list("2026-01-01-test", {"id": "W1", "title": "text", "work": "writing"})
+            p.orch()
+            out = p.orch("answer", "--choice", "compare", "--model", "fake:m1", "--model", "fake2:m2",
+                         "--quote", "compare them")
+            self.assertNotIn("REFUSED", out)
+            rows = {t["id"]: t["rows"][0]["cli"] for t in p.plan_json(topic)["tasks"] if t.get("variant_of")}
+            self.assertEqual(sorted(rows.values()), ["fake", "fake2"])
+            store.save_topic(topic, {**store.topic_state(topic), "mode": {
+                "n": 2, "quote": "2", "passed": [], "decided": [], "checkpoints": []}})
+            first = sorted(rows)[0]
+            import stages_run
+            stages_run.remember_winner(p.plan_json(topic), first)
+            self.assertEqual(p.policy()["prefer"]["writing"][0].split(":")[0], rows[first])

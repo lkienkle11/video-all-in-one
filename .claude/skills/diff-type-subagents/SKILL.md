@@ -16,105 +16,53 @@ hooks:
 
 # Diff-Type Subagents
 
-You are the **orchestrator**: the agent talking to the user, whatever your vendor. You ask who does each step, plan, brief, check and review. **Workers** are other agent CLIs or your own subagents. Say: "I'm using the diff-type-subagents skill."
+You are the **orchestrator**: the agent talking to the user, whatever your vendor. A script conducts; you do what it says, write what it cannot write (task list, briefs, reviews) and talk to the user. **Workers** are other agent CLIs, your own subagents, or you. Say: "I'm using the diff-type-subagents skill."
 
-## Do this first, every turn
-
-```text
-python3 <this skill's folder>/scripts/dta.py step --root <handoff root, default .superpowers/diff-agents>
-```
-
-1. It prints `NEXT:` (one action) and usually `READ:` (one file). Read the `READ:` file completely first.
-2. Do the `NEXT:` action, nothing else. Commands print their own `ASK:` / `NEXT:` lines: follow them.
-3. `REFUSED` is a stop: fix the cause or ask. Never work around it.
-4. Repeat until `NEXT:` needs the user; then ask and end your turn.
-
-**What a script can do, run the command; do not work it out yourself.** Splitting tasks, effort, reviewers, chains, policy limits and tables come from `dta.py` and `machine.py`. Do not read their data files to compute the same thing, and do not redo or hand-edit their result without the user's words.
-
-State comes from files via `step`, never from memory or a summary. No `python3`: tell the user; nothing here is enforced without it.
-
-## Before every producing step: ask who does it
-
-A **step** produces or changes something (code, document, text, spec, plan, design, mockup, research result). Answering a question or looking around is not a step.
+## Do this, every turn
 
 ```text
-one step:  dta.py ask --topic <topic folder> --work <kind> --title "<step>" [--weight ...] [--lang vi|en]
-a plan:    dta.py ask --topic <topic folder>
-record:    dta.py decide --topic <t> (--work <kind>|all | --task <id>) --by delegate|self|compare [--model cli:model ...] --quote "<their words>"
+python3 <this skill's folder>/scripts/orchestrate.py [--root .superpowers/diff-agents]
 ```
 
-Show the table, ask, **stop**: do not start the step in the same turn. The answer holds for the topic (`ALREADY DECIDED`): ask again only if the user wants to change.
+A new piece of work first: `... orchestrate.py new --topic YYYY-MM-DD-<name>` (the root must be git-ignored). It prints one block. Do exactly that, then run its `THEN:` command.
 
-| Answer | Meaning |
+| Block | You |
 |---|---|
-| delegate | a worker does it, another vendor reviews; needs vendor and model pick, table, approval |
-| self | you do it, another vendor reviews. Only the user can drop the review (`--no-review`) |
-| compare | two models write the same draft; the user picks; record with `dta.py prefer` (drafts and research only) |
+| `ASK` | show it all to the user in the `SPEAK` language, tables translated, nothing dropped; end your turn; then `answer ... --quote "<their words>"` |
+| `DO` | the one piece of work it names |
+| `BACKGROUND` | start the command as a background task with the printed timeout; do the session check it prints |
+| `HOST` | start your own subagent as it says |
+| `WAIT` | end your turn |
+| `DONE` | report it |
 
-Recommend only what the table says (it applies `policy.json`, review results on this machine and tier). **Never claim a vendor or model writes, designs or plans better** without that record.
+`REFUSED` is a stop: fix the cause or ask. Never work around it. State comes from the script, never from memory or a summary. No `python3`: tell the user; nothing here is enforced without it.
 
-## Ten rules that never bend
+## What the user says without being asked
 
-1. **No work by anyone before the user's answer; no worker before approval.** Only exception: probe calls the user agreed to.
-2. **Never invent** a vendor, model, flag, capability or skill path. A model is usable only after `machine.py probe` proved it here.
-3. **Least access.** A worker writes only if its model proved it can, the table is approved, and only in the allowed paths or its draft folder.
-4. **Never type a safety-bypass flag** (`--dangerously-*`, `--yolo`, ...) into a command. The scripts add the `default_flags` of `scripts/vendors.json` themselves (today: agy only, by the user's decision); no other vendor gets one.
-5. **A worker sees only what `dta.py` composes** (rules, checklist, your `brief.md`): no project rules, skills or chat. Deliver skills by their approved mode.
-6. **The user must be able to see every worker session:** after each launch run the printed `SESSION CHECK`; not listed: pause that run and tell the user.
-7. **Start work only with `dta.py launch`, `host-start` or `self-start`.** You never type a worker command. After a failure run only the slot the script names.
-8. **Evidence over claims.** Read nothing before `done`; then `check`, then review. Whoever made something never approves it. The user judges design and mockups.
-9. **Approval is exact:** any change to the plan or to a vendor's default flags returns the table to draft. Never lower a tier silently.
-10. **Stop and ask rather than repair silently:** never take over a worker's task, install anything, publish a draft, push, or merge into the default branch.
-
-Limits come from `policy.json` in the settings folder (template: `references/templates/policy.json`): forbidden models, banned effort levels, spread, parallel limit, language, preferences. The scripts enforce them; a mistake in the file stops them. Also: your own model family only if the user allows it.
-
-## Language and asking
-
-- Talk to the user in their language. Script output for you is English; user tables follow the saved language: `machine.py lang vi|en` (default `en`, kept in `policy.json`).
-- **Tables are printed by scripts, never typed:** paste `machine.py scan/models/report` and `dta.py ask/render/board/wrapup` output **unchanged, every column**.
-- Question tool only for 2 to 4 choices, "(Recommended)" on the suggested one. Longer lists (vendors beyond 4, models): paste the table, add advice, let them answer in words. No question tool: ask in words.
-- `--quote` takes their real words; never write words they did not say.
-- After the first `render` the user picks a strategy (A to D, as offered); never pick for them.
-
-## Flow
-
-| Stage | What happens | Read |
-|---|---|---|
-| 0 Who | `ask` → user answers → `decide` | [intake](references/intake.md) |
-| 1 Machine | every new delegation: scan → user picks vendors → list models → user picks; new or changed only: probe → report → confirm | [gate1-machine](references/gate1-machine.md) |
-| 2 Plan | tasks, ripple scan, reviewers, chains → table → strategy → approve | [gate2-plan](references/gate2-plan.md), [allocation](references/allocation.md), [skill delivery](references/skill-delivery.md), [parallel groups](references/parallel-groups.md) |
-| 3 Run | brief → launch → session check → wait for `done` | [gate4-run](references/gate4-run.md) |
-| 4 Accept | compliance → reviewer → your review → integrate or publish → final review → wrap-up | [gate56-accept](references/gate56-accept.md), [workspaces](references/workspaces.md) |
-| Recover | any failure, lost context | [recover](references/recover.md) |
-
-Always no for a worker: talking to the user, approval gates, merges into the user's branch without their yes, pushes. This skill overlays the workflow in use (spec, plan, branch, merge); all its gates stay.
-
-## Commands the user may type
-
-| Typed | You run |
+`... orchestrate.py user <action> --quote "<their words>"`:
+| They want | action |
 |---|---|
-| `/diff-type-subagents` | `dta.py step` |
-| `... setup` | `dta.py reset-check`, then `machine.py setup` (keeps `policy.json`; `--all` also forgets extra vendors: confirm first) |
-| `... target: a, b` | only those vendors this run: `machine.py vendors --pick a,b` |
-| `... I installed: a, b` | `machine.py scan`; no adapter for a name: gate1-machine.md, "Unknown vendor" |
+| another run strategy | `strategy --choice A` (to D) |
+| another model for a task | `model --task T1 --choice cli:model` |
+| a backup slot | `slot --task T1 --choice 1` |
+| to stop a worker, or the topic | `stop [--task T1]` |
+| other vendors | `vendors --choice a,b` |
+| "I installed X" | `scan` (a CLI without an adapter: [tasks](references/tasks.md), "Unknown vendor") |
+| test web ability | `web --url <official page> --question "..." --expect "<answer not in url or question>"` |
+| another language | `lang --choice vi` (or `en`) |
+| set up again | `setup` (confirm first) |
 
-## Always ask, whatever was saved
+## Rules that never bend
 
-Vendors and models; probe calls; strategy; approval of the table; irreversible or real-data work; writing outside approved paths; publishing a draft; merging into the base; removing worktrees or branches; a violation; a failure with no next slot.
+1. No work by anyone before the user's answer; no worker before approval. A **step** is anything that produces or changes something; answering a question is not a step.
+2. `--quote` takes their real words. Never choose for them, never write words they did not say.
+3. Always ask before a download, an install or a dangerous command, whatever the process mode.
+4. Never invent a vendor, model, flag, capability or skill path. Never type a safety-bypass flag (`--dangerously-*`, `--yolo`); only the scripts add the `default_flags` of `scripts/vendors.json`.
+5. Evidence over claims: read the files and run the checks yourself ([review](references/review.md)). Whoever made something never approves it. The user judges design and mockups.
+6. Never claim a vendor or model is better at a kind of work without the record the script shows.
+7. Stop and ask rather than repair silently: never take over a worker's task, publish, push, or merge into the default branch.
+8. The old scripts refuse direct calls. Only when the orchestrator is broken and the user agrees: `--user-says-direct "<their words>"`.
 
-## Words
+Read when a block names them: [Task list and briefs](references/tasks.md) · [Reviewing](references/review.md) · [Skills for workers](references/skill-delivery.md) · [Checklists per kind of work](references/work-types.md) · [Worker rules](references/worker-rules.md)
 
-| Word | Meaning |
-|---|---|
-| base | the user's branch and folder; never created or removed here |
-| repo work | code, docs: writes the project; may use worktrees |
-| draft work | writing, spec, plan, design, mockup: writes `<topic>/<task>/out/`; no worktree; enters the project only by `dta.py publish` |
-| chain | s0 primary → `sibling` (same vendor, other model) → `cross` (other vendor) → ask the user |
-| strategy | A sequential · B parallel tasks · C worktree groups · D C plus parallel task worktrees |
-| topic folder | `<handoff root>/YYYY-MM-DD-<topic>/`; the root is git-ignored |
-
-Machine settings live outside every project: `~/.claude/diff-type-subagents/` (fallback `~/.diff-type-subagents/`; `DTA_HOME` overrides).
-
-## Before you end a turn
-
-Write `Next step:` in `assignments.md` if it exists (next action, open question). While workers run: at most one short status line.
+Machine settings live outside every project: `~/.claude/diff-type-subagents/` (fallback `~/.diff-type-subagents/`; `DTA_HOME` overrides). Limits are in its `policy.json` (template `references/templates/policy.json`); the scripts enforce them.

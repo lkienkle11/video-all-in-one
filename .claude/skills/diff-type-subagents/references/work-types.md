@@ -10,7 +10,7 @@
 | `design`, `mockup` | draft folder | write, read outside its folder | manual or skill | **yes**: `passed` needs your words |
 | `research` | nothing: the reply is the result | read (+web if deep) | optional | no |
 
-A built-in review reads a git diff: only for code targets without drafts. A draft enters the project only through `dta.py publish`, after review, on the user's words. `docs` edits the project's own files; new text for the user to judge first is `writing`. The chatting agent may do any producing kind (`"by": "self"`); another vendor still reviews.
+A built-in review reads a git diff: only for code targets without drafts. A draft enters the project only when the user says where, after review, on the user's words. `docs` edits the project's own files; new text for the user to judge first is `writing`. The chatting agent may do any producing kind (the user answers `self`); another vendor still reviews.
 
 ## code
 ```text

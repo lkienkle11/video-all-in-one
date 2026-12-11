@@ -128,7 +128,8 @@ def accept(ctx, plan):
         logs = ", ".join(str(ctx.topic / r["id"] / "run.log") for r in reviewers) or "none"
         extra = f" --user-accepts \"{said['quote']}\"" if taste else ""
         return Block("DO", f"Review {tid} yourself. Changed: {run.get('changed')} in {run['working_folder']}. "
-                           f"Reviewer findings: {logs}.",
+                           f"Reviewer findings: {logs}. "
+                           f"Rules: {dta.SKILL_DIR / 'references' / 'review.md'}.",
                      ctx.on("review", "--task", tid, "--result <passed|correction|failed>", "--note \"...\"") + extra)
     return None
 
@@ -205,8 +206,9 @@ def start(ctx, plan):
             blocked.append(f"{tid}: {exc}")
             continue
         limit = dta.limit_for(t, runs, slot)
+        seen = dta.session_check({"cli": cli, "working_folder": "the worker's folder"})
         return Block("BACKGROUND", f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
-                                   "script stops it at its limit.\nThen run the orchestrator again.",
+                                   f"script stops it at its limit.\n{seen}\nThen run the orchestrator again.",
                      ctx.on("run", "--task", tid), timeout_min=limit)
     if active:
         hosts = [tid for tid, run in active if run["cli"] == "host"]
@@ -243,6 +245,8 @@ def finish(ctx, plan):
     state = store.topic_state(ctx.topic)
     update(ctx, closed=True)
     lines = ["The topic is finished.", dta.board(ctx.topic)]
+    if state.get("final_review"):
+        lines.append(f"Final review: {state['final_review']['note']}")
     decided = (state.get("mode") or {}).get("decided")
     if decided:
         lines += ["Decided without asking:"] + [f"- {d}" for d in decided]
@@ -270,10 +274,32 @@ def release(ctx, plan):
                  ctx.on("released"))
 
 
+def final_review(ctx, plan):
+    """The review of the whole change: its findings reach the user only through the agent."""
+    state = store.topic_state(ctx.topic)
+    tid = next((t["id"] for t in plan["tasks"] if t.get("reviews") == "branch"), None)
+    if not tid or state.get("final_review", {}).get("tasks_sha", False) == state.get("tasks_sha"):
+        return None
+    return Block("DO", f"The final review {tid} is done. Verify every finding in {ctx.topic / tid / 'run.log'} (rules: "
+                       f"{dta.SKILL_DIR / 'references' / 'review.md'}). A Critical or Important finding becomes a new "
+                       "task in tasks.json; otherwise record what you checked and what stays open.",
+                 ctx.on("final-review", "--note \"...\""))
+
+
+def remember_winner(plan, tid):
+    """Compared versions: the one the user takes is preferred next time."""
+    task = dta.find_task(plan, tid)
+    if task.get("variant_of") and task.get("rows"):
+        steps.add_preference(task["work"], f"{task['rows'][0]['cli']}:{task['rows'][0]['model']}")
+
+
 def wrapup_stage(ctx):
     plan = dta.load_plan(ctx.topic)
     if not all(dta.task_complete(plan, ctx.topic, t) for t in plan["tasks"]):
         return None
+    found = final_review(ctx, plan)
+    if found:
+        return found
     state = store.topic_state(ctx.topic)
     for t in plan["tasks"]:
         if t.get("draft") and not last(ctx, t["id"]).get("published"):
@@ -360,6 +386,8 @@ def answer_publish(ctx, q, a):
         raise Refused("--to <path in the project> says where the user wants it")
     call(dta.cmd_publish, topic=ctx.topic, task=q["data"]["task"], to=a.to, keep=a.choice == "keep",
          overwrite=False, quote=a.quote)
+    if a.choice == "publish":
+        remember_winner(dta.load_plan(ctx.topic), q["data"]["task"])
 
 
 def answer_merge(ctx, q, a):
@@ -485,6 +513,11 @@ def cmd_propose_version(ctx, args):
     return None
 
 
+def cmd_final_review(ctx, args):
+    update(ctx, final_review={"tasks_sha": store.topic_state(ctx.topic).get("tasks_sha"), "note": args.note})
+    return None
+
+
 def cmd_released(ctx, args):
     update(ctx, released=True)
     return None
@@ -502,4 +535,5 @@ COMMANDS = {
                                                  "required": True}), ("--why", {"required": True}), ("--model", {}))),
     "propose-version": (cmd_propose_version, (("--version", {"required": True}), ("--evidence", {"required": True}))),
     "released": (cmd_released, ()),
+    "final-review": (cmd_final_review, (("--note", {"required": True}),)),
 }

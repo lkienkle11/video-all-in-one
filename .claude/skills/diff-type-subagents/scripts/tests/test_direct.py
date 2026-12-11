@@ -64,3 +64,15 @@ class Hook(unittest.TestCase):
             self.assertEqual(hook(command), "ask", command)
         for command in ("git status", "cargo test", "curl -s https://x", "npm run build"):
             self.assertIsNone(hook(command), command)
+
+
+class Machine(unittest.TestCase):
+    def test_language_rescan_and_web_test_have_a_way_through(self):
+        with helpers.Project() as p:
+            self.assertNotIn("REFUSED", p.orch("user", "lang", "--choice", "vi", "--quote", "tiếng Việt"))
+            self.assertEqual(p.policy()["lang"], "vi")
+            self.assertNotIn("REFUSED", p.orch("user", "scan", "--quote", "I installed fake3"))
+            out = p.orch("user", "web", "--url", "https://example.org/a", "--question", "which word?",
+                         "--expect", "zebra", "--quote", "test the web")
+            self.assertNotIn("REFUSED", out)
+            self.assertNotIn("invalid choice", out)

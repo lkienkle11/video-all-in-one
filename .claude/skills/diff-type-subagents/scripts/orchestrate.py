@@ -82,6 +82,18 @@ def cmd_user(root, args):
         blocks.call(dta.cmd_reset_check, root=str(ctx.root))
         blocks.call(machine.cmd_setup, all=False)
         return next_block(ctx.root)
+    if args.action == "lang":
+        machine.set_lang(args.choice)
+        return next_block(ctx.root)
+    if args.action == "scan":
+        blocks.call(machine.cmd_scan, lang=None, keep_host=False)
+        return next_block(ctx.root)
+    if args.action == "web":
+        if not (args.url and args.question and args.expect):
+            raise Refused("web needs --url, --question and --expect (from an official page you opened)")
+        blocks.call(machine.cmd_probe, **{**stages_setup.PROBE, "quote": quote, "retest": True, "web_url": args.url,
+                                          "web_question": args.question, "web_expect": args.expect})
+        return next_block(ctx.root)
     if args.action == "vendors":
         blocks.call(machine.cmd_vendors, pick=args.choice, quote=quote)
         return next_block(ctx.root)
@@ -141,7 +153,11 @@ def parser():
     p.add_argument("--family", required=True)
     p.add_argument("--model", action="append", default=[])
     p = sub.add_parser("user")
-    p.add_argument("action", choices=["strategy", "model", "stop", "setup", "vendors", "slot"])
+    p.add_argument("action", choices=["strategy", "model", "stop", "setup", "vendors", "slot", "lang", "scan",
+                                      "web"])
+    p.add_argument("--url")
+    p.add_argument("--question")
+    p.add_argument("--expect")
     p.add_argument("--topic")
     p.add_argument("--task")
     p.add_argument("--choice")

@@ -1857,7 +1857,7 @@ def next_obligation(plan, topic, task, runs):
         if not (folder / "done").exists():
             age = (dt.datetime.now().astimezone() - dt.datetime.fromisoformat(run["launched_at"])).total_seconds() / 60
             if age > run.get("limit_min", 15):
-                return "PAST ITS LIMIT, no 'done' -> references/gate4-run.md"
+                return "PAST ITS LIMIT, no 'done' -> run orchestrate.py"
             return "đang chạy" if vi else "running"
         return "run 'check'"
     if run.get("compliance") == "pending":
@@ -1874,7 +1874,7 @@ def next_obligation(plan, topic, task, runs):
         waiting = [t["id"] for t in plan["tasks"] if t.get("reviews") == task["id"] and not task_complete(plan, topic, t)]
         if waiting:
             return f"chờ review {', '.join(waiting)}" if vi else f"waits for review {', '.join(waiting)}"
-        return "review it (references/gate56-accept.md)"
+        return "review it (references/review.md)"
     if run.get("review") == "passed":
         done = "xong" if vi else "complete"
         return "integrate" if repo_writer(task) and uses_worktrees(plan) and not run.get("merged") else done
@@ -2131,7 +2131,7 @@ def cmd_check(a):
         if reason == "handoff" and slot is not None:
             print(f"the worker handed off with work left. {nxt}")
             return
-        raise Refused(f"the run failed. Tell the user, then follow references/recover.md. {nxt}")
+        raise Refused(f"the run failed. Tell the user, then run orchestrate.py. {nxt}")
 
 
 def approved_or_loaded(topic):
@@ -2476,14 +2476,14 @@ def topic_next(topic):
     if not (topic / "plan.json").exists():
         if self_only(topic):
             return True, []
-        return False, [f"write {topic}/plan.json (references/gate2-plan.md)"]
+        return False, [f"write {topic}/plan.json (references/tasks.md)"]
     state = approval_state(topic)
     try:
         plan = load_plan(topic)
     except Refused as exc:
         return False, [f"fix the plan or the machine, then render:\n{exc}"]
     if state == "missing":
-        return False, [f"dta.py render {here}  (references/gate2-plan.md step 9)"]
+        return False, [f"dta.py render {here}  "]
     if state == "draft":
         if not plan.get("strategy"):
             return False, [f"ASK the user to pick A/B/C/D under the table, then: dta.py choose {here}"]
@@ -2496,7 +2496,7 @@ def topic_next(topic):
         cmd = {"host": "host-start", "self": "self-start"}.get(t["rows"][0]["cli"], "launch")
         if not runs:
             if all(ready(plan, topic, t, d) for d in t["depends_on"]):
-                actions.append(f"dta.py {cmd} {here} --task {tid}   (references/gate4-run.md)")
+                actions.append(f"dta.py {cmd} {here} --task {tid}")
             continue
         if task_complete(plan, topic, t):
             continue
@@ -2506,7 +2506,7 @@ def topic_next(topic):
         elif is_active(topic / tid, run):
             waiting.append(f"{tid} is running: wait, do not read its result")
         elif run.get("compliance") == "pending":
-            actions.insert(0, f"dta.py check {here} --task {tid}   (references/gate56-accept.md)")
+            actions.insert(0, f"dta.py check {here} --task {tid}")
         elif run.get("compliance") == "failed":
             actions.insert(0, f"{tid} violated the rules: show the user and ask")
         elif run.get("review") == "passed" and repo_writer(t):
@@ -2536,84 +2536,6 @@ def topic_next(topic):
                            "--to <path> --quote \"...\"  (or --keep)" for d in drafts]
         return True, []
     return False, ["some tasks wait for their dependencies: dta.py board " + here]
-
-
-def cmd_step(a):
-    """The one next action, from files only."""
-    me = f"python3 {ME.parent}/"
-    data = machine.registry()
-
-    def say(action, gate):
-        print(f"NEXT: {action}\nREAD: {SKILL_DIR / 'references' / gate}")
-
-    found = topics(a.root) if Path(a.root).is_dir() else []
-    if any(self_only(t) for t in found) and all(self_only(t) or topic_next(t.resolve())[0] for t in found):
-        return say(f"no open topic: do the step you were given yourself. Before the next producing step: "
-                   f"python3 {ME} ask --topic <topic> --work <kind> --title \"...\". "
-                   f"If the user delegates: {me}machine.py scan first", "intake.md")
-    if not data["scan"]:
-        return say(f"{me}machine.py scan --lang <vi|en: the language the user writes>   (own subagents: machine.py host first)", "gate1-machine.md")
-    if not data["picked"]:
-        return say(f"ask the user to pick vendors from the scan table, then {me}machine.py vendors --pick ... --quote ...", "gate1-machine.md")
-    selected = [m for k, m in data["models"].items() if m.get("selected") and k.split(":")[0] in data["picked"]]
-    if any(p not in data["listed"] for p in data["picked"]):
-        return say(f"{me}machine.py models   (a picked vendor has no model list yet)", "gate1-machine.md")
-    root = Path(a.root)
-    if data.get("need_select") and selected:
-        return say(f"{me}machine.py models, ask the user to pick models for this delegation (⭐ = tested ok), then machine.py select", "gate1-machine.md")
-    if not selected:
-        if all(p in data["listed"] for p in data["picked"]) and not data.get("need_select"):
-            return say(f"ask the user to pick models from the tables, then {me}machine.py select --pick ... --quote ...", "gate1-machine.md")
-        return say(f"{me}machine.py models", "gate1-machine.md")
-    for cli in data["picked"]:
-        if cli != "host":
-            _, after, stale = machine.refresh(data, cli)
-            print(f"quick check: {cli} {after['version']} login={after['login']}" + (" ⚠ version changed" if stale else ""))
-            if after["login"] == "no":
-                print(f"  ⚠ {cli} not usable: {machine.adapter(cli).get('login_hint')}")
-    machine.save_data("machine.json", data)
-    todo = machine.pending(data)
-    host_todo = [k for k in todo if k.startswith("host:") and data["models"][k]["status"] in ("untested", "stale")]
-    todo = [k for k in todo if not k.startswith("host:")]
-    if host_todo:
-        return say(f"{me}machine.py host-probe --model {host_todo[0][5:]}", "gate1-machine.md")
-    if todo and not any(m["status"] == "usable" for m in selected) or any(data["models"][k]["status"] in ("untested", "stale") for k in todo):
-        return say(f"get the user's consent, then {me}machine.py probe --quote ...   (to probe: {', '.join(todo)})", "gate1-machine.md")
-    if any(m["status"] == "usable" and not m.get("confirmed") for m in selected):
-        return say(f"{me}machine.py report, ask what to change or add, then machine.py confirm", "gate1-machine.md")
-    if todo:
-        print(f"note: could not re-probe {', '.join(todo)} (temporary error or auth)")
-    open_topics = []
-    for topic in topics(root) if root.is_dir() else []:
-        settled, actions = topic_next(topic.resolve())
-        if not settled:
-            open_topics.append((topic.resolve(), actions))
-    if not open_topics:
-        if data.get("pick_used"):
-            return say(f"no open topic. Before any producing step: python3 {ME} ask --topic <new topic> "
-                       f"--work <kind> --title \"...\". If the user delegates: {me}machine.py scan, ask vendors and models again "
-                       "(⭐ = tested ok; tested models are not probed again)", "intake.md")
-        return say(f"machine ready, no open topic. Before any producing step: python3 {ME} ask "
-                   "--topic <topic> --work <kind> --title \"...\"; several tasks: write a plan.", "intake.md")
-    topic, actions = open_topics[-1]
-    full = lambda text: text.replace("dta.py ", f"python3 {ME} ")
-    if len(open_topics) > 1:
-        print(f"{len(open_topics) - 1} other open topic(s): {', '.join(t.name for t, _ in open_topics[:-1])}")
-    if (topic / "plan.json").exists() and any(topic.glob("*/ledger.json")):
-        try:
-            print(board(topic))
-        except Refused as exc:
-            print("WARNING:", exc)
-    print(f"NEXT: {full(actions[0])}")
-    for extra in actions[1:]:
-        print(f"THEN: {full(extra)}")
-    first = actions[0].split("   ")[0]
-    gate = next((g for key, g in (("dta.py launch", "gate4-run.md"), ("dta.py host-start", "gate4-run.md"),
-                                  ("dta.py self-", "gate4-run.md"), ("publish", "gate56-accept.md"),
-                                  ("dta.py check", "gate56-accept.md"), ("dta.py integrate", "workspaces.md"),
-                                  ("wrapup", "workspaces.md"), ("violated", "recover.md"), ("is running", "gate4-run.md"),
-                                  ("review ", "gate56-accept.md")) if key in first), "gate2-plan.md")
-    print(f"READ: {SKILL_DIR / 'references' / gate}")
 
 
 def cmd_status(a):
@@ -2650,7 +2572,7 @@ def cmd_reset_check(a):
     print("no blocker in this project. Other projects are not checked: ask the user.")
 
 
-GUARDED = {"step", "ask", "decide", "split", "prefer", "publish", "self-start", "self-done", "render", "choose",
+GUARDED = {"ask", "decide", "split", "prefer", "publish", "self-start", "self-done", "render", "choose",
            "approve", "launch", "host-start", "host-done", "check", "review", "integrate", "wrapup"}
 
 
@@ -2673,7 +2595,6 @@ def main():
     root = (["--root"], {"default": ".superpowers/diff-agents"})
     quote = (["--quote"], {"required": True})
     says = [(["--after-violation"], {}), (["--user-says"], {})]
-    add("step", cmd_step, root)
     add("hash", cmd_hash, (["skill_dir"], {}))
     add("ask", cmd_ask, topic, (["--work"], {}), (["--task"], {}), (["--title"], {}),
         (["--weight"], {"choices": TIERS, "default": "Medium"}), (["--again"], {"action": "store_true"}), (["--lang"], {"choices": ["vi", "en"]}))

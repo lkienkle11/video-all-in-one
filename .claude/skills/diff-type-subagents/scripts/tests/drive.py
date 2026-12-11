@@ -33,7 +33,9 @@ def drive(p, topic, mode="2", stop_at=None, steps=60):
             task = re.search(r" run --topic \S+ --task (\S+)", out).group(1)
             p.orch("run", "--topic", topic, "--task", task)
         elif kind == "DO":
-            if "brief.md" in out and " review --topic" not in out:
+            if " final-review --topic" in out:
+                p.orch("final-review", "--topic", topic, "--note", "findings checked")
+            elif "brief.md" in out and " review --topic" not in out:
                 briefs(topic, p.plan_json(topic))
             elif " review --topic" in out:
                 task = re.search(r" review --topic \S+ --task (\S+)", out).group(1)

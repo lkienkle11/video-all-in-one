@@ -1,0 +1,20 @@
+{
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "short name of the work",
+      "work": "code",
+      "writes": ["src/feature.ts", "tests/feature/"],
+      "reads": ["src/types.ts"],
+      "produces": [{"name": "Feature.load()", "fixed": true}],
+      "consumes": ["findings of S1"],
+      "estimate_min": 20,
+      "ripple_classes": ["compiler-flagged propagation: src/types.ts"],
+      "no_skill_reason": "none needed"
+    },
+    {"id": "S1", "title": "read the official docs", "work": "research", "deep": true,
+     "produces": [{"name": "findings of S1"}]},
+    {"id": "SP", "title": "short spec", "work": "spec",
+     "after": [{"task": "S1", "reason": "the spec states what the docs allow"}]}
+  ]
+}
