@@ -20,15 +20,13 @@ from pathlib import Path
 
 import machine
 import steps
+import timing
 from machine import Refused, now, TIERS
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 ME = Path(__file__).resolve()
 STATIC_START = "<!-- plan:rest -->"
 PLAN_START, PLAN_END = "<!-- plan:start -->", "<!-- plan:end -->"
-# [Proposed] minutes (estimate, hard maximum) by weight. plan.json "time_budget" or a task's
-# "estimate_min"/"time_limit_min" override them.
-TIME_BUDGET = {"Small": [5, 15], "Medium": [10, 20], "Heavy": [20, 40], "Very heavy": [35, 60]}
 STRATEGIES = ["sequential", "parallel", "worktree", "worktree-parallel"]
 RESUME_MAX = 2         # resumes of the same row after a timeout, then ask
 SERVER_WAIT_S = 120    # wait before retrying the same row after a server error
@@ -186,9 +184,8 @@ def uses_worktrees(plan):
 
 
 def budget(plan, task):
-    est, top = {**TIME_BUDGET, **plan.get("time_budget", {})}[task["weight"]]
-    top = task.get("time_limit_min", top)
-    return task.get("estimate_min", min(est, top)), top
+    """Minutes of a task: its estimate, which is also the limit."""
+    return timing.estimate(task)
 
 
 def needs(task):
@@ -353,8 +350,13 @@ def load_plan(topic, strict=None):
         for key in ("id", "title", "weight", "rows", "why"):
             if t.get(key) in (None, "", []):
                 errors.append(f"{tid}: missing '{key}'")
-        if t.get("weight") not in TIME_BUDGET:
-            errors.append(f"{tid}: weight must be one of {list(TIME_BUDGET)}")
+        if t.get("weight") not in timing.DEFAULTS:
+            errors.append(f"{tid}: weight must be one of {list(timing.DEFAULTS)}")
+        else:
+            try:
+                timing.estimate(t)
+            except Refused as exc:
+                errors.append(str(exc))
         if t["draft"]:
             if t.get("allowed_paths"):
                 errors.append(f"{tid}: a draft step writes only in its own folder: remove allowed_paths "
@@ -536,8 +538,7 @@ def waves(plan, strategy):
 
 
 def totals(plan, rounds):
-    return (sum(max(budget(plan, t)[0] for t in r) for r in rounds),
-            sum(max(budget(plan, t)[1] for t in r) for r in rounds))
+    return sum(max(budget(plan, t) for t in r) for r in rounds)
 
 
 def derive(plan, topic):
@@ -570,9 +571,8 @@ def derive(plan, topic):
                     else:
                         folder = str(root / w)
                 # a group that writes nothing needs no worktree: it reads the base
-            est, top = budget(plan, t)
             info[tid] = {"workspace": w, "round": n, "with": [m["id"] for m in members if m is not t],
-                         "folder": folder, "est": est, "max": top,
+                         "folder": folder, "est": budget(plan, t),
                          "group": f"{w}.G{n}" if strategy else "-"}
     return info
 
@@ -618,11 +618,11 @@ def method_text(row, vi=True):
 TEXT = {
     "vi": {
         "main": "## Bảng phân công: ai làm, chạy thế nào",
-        "head": ["Task", "Việc", "Ai làm", "Đợt", "Sync / Async", "Song song với", "Worktree nhóm", "Nơi chạy", "Est / Max (phút)", "Ai review"],
+        "head": ["Task", "Việc", "Ai làm", "Đợt", "Sync / Async", "Song song với", "Worktree nhóm", "Nơi chạy", "Phút", "Ai review"],
         "chain": "## Chuỗi dự phòng khi lỗi",
         "rules": ["- 429 · lỗi ngay khi spawn · model không hỗ trợ: s1 (cùng hãng) → khác hãng → hỏi bạn",
                   "- Server 5xx: đợi {w}′, chạy lại đúng model 1 lần → khác hãng → hỏi bạn{route}",
-                  "- Quá Max: dừng, đúng model đó chạy lại làm tiếp (≤{n} lần) → hỏi bạn",
+                  "- Hết giờ: dừng, đúng model đó làm tiếp (≤{n} lần) → hỏi bạn",
                   "- Hết quota · lỗi login · bị bác khi review: khác hãng → hỏi bạn",
                   "- Lỗi không rõ loại: chạy lại cùng slot 1 lần → khác hãng → hỏi bạn"],
         "route": " (riêng {f}: thử s1 cùng hãng trước)",
@@ -636,7 +636,7 @@ TEXT = {
         "nodraft": "không (nháp)", "nobase": "không (thư mục gốc)", "final_ws": "gộp các nhóm",
         "at_base": "thư mục gốc", "at_draft": "nháp {t}/out", "at_ws": "worktree {n}", "at_task": "task worktree {n}",
         "at_ro": "bản chỉ đọc {n}", "at_final": "bản gộp final",
-        "limits": "Song song tối đa {p} run, tối đa {m} run cùng một model. Est/Max là [Proposed], bạn sửa được.",
+        "limits": "Song song tối đa {p} run, tối đa {m} run cùng một model. Số phút là ước tính (tối đa 65), cũng là giới hạn; bạn sửa được.",
         "lanes": "## Sơ đồ theo đợt (cùng cột = chạy song song)", "lanes_if": "## Sơ đồ theo đợt nếu chọn {x}",
         "lane": "Nơi chạy", "round": "Đợt {n}",
         "lane_ws": "worktree nhóm {n}", "lane_task": "↳ task worktree {n} (song song trong nhóm)", "lane_ro": "↳ bản chỉ đọc {n}",
@@ -656,7 +656,7 @@ TEXT = {
                  "ro": "sạch, bạn đồng ý", "final": "sạch, bạn đồng ý"},
         "notrees": "Không tạo worktree hay branch nào.",
         "drafts": "Bản nháp nằm trong thư mục topic, chỉ vào dự án khi bạn đồng ý (`dta.py publish`).",
-        "prop": "## Đề xuất cách chạy", "phead": ["Chọn", "Cách chạy", "Các đợt (cùng đợt = song song)", "Tổng Est / Max (phút)", "Tạo gì trong git"],
+        "prop": "## Đề xuất cách chạy", "phead": ["Chọn", "Cách chạy", "Các đợt (cùng đợt = song song)", "Tổng phút", "Tạo gì trong git"],
         "names": ["Tuần tự", "Task song song, không worktree (task ghi vào repo chạy một mình)",
                   "Gom nhóm theo worktree (worktree song song, trong nhóm tuần tự)", "Worktree nhóm và task worktree song song trong nhóm"],
         "git": ["không tạo gì", "không tạo gì", "worktree + branch mỗi nhóm; script commit và merge sau review",
@@ -669,11 +669,11 @@ TEXT = {
     },
     "en": {
         "main": "## Assignment table: who does what, how it runs",
-        "head": ["Task", "Work", "Done by", "Round", "Sync / Async", "In parallel with", "Workspace worktree", "Runs in", "Est / Max (min)", "Reviewed by"],
+        "head": ["Task", "Work", "Done by", "Round", "Sync / Async", "In parallel with", "Workspace worktree", "Runs in", "Min", "Reviewed by"],
         "chain": "## Fallback chain on errors",
         "rules": ["- 429 · dies at spawn · unsupported model: s1 (same vendor) → other vendor → ask you",
                   "- Server 5xx: wait {w}′, same model once → other vendor → ask you{route}",
-                  "- Past Max: stop, the same model continues (≤{n}) → ask you",
+                  "- At the limit: stop, the same model continues (≤{n}) → ask you",
                   "- Quota · login · rejected in review: other vendor → ask you",
                   "- Unknown error: same slot once → other vendor → ask you"],
         "route": " ({f}: s1 same vendor first)",
@@ -687,7 +687,7 @@ TEXT = {
         "nodraft": "none (draft)", "nobase": "none (base folder)", "final_ws": "all groups merged",
         "at_base": "base folder", "at_draft": "draft {t}/out", "at_ws": "worktree {n}", "at_task": "task worktree {n}",
         "at_ro": "read-only copy {n}", "at_final": "merged final copy",
-        "limits": "At most {p} runs at once, {m} of one model. Est/Max are [Proposed]; you can change them.",
+        "limits": "At most {p} runs at once, {m} of one model. Minutes are estimates (at most 65) and also the limits; you can change them.",
         "lanes": "## Rounds (same column = parallel)", "lanes_if": "## Rounds if you pick {x}",
         "lane": "Runs in", "round": "Round {n}",
         "lane_ws": "workspace worktree {n}", "lane_task": "↳ task worktree {n} (parallel inside the group)", "lane_ro": "↳ read-only copy {n}",
@@ -706,7 +706,7 @@ TEXT = {
                  "ro": "clean, you agree", "final": "clean, you agree"},
         "notrees": "No worktree or branch is created.",
         "drafts": "Drafts stay in the topic folder; they enter the project only on your word (`dta.py publish`).",
-        "prop": "## Run strategy proposal", "phead": ["Pick", "Strategy", "Rounds (same round = parallel)", "Total Est / Max (min)", "Git changes"],
+        "prop": "## Run strategy proposal", "phead": ["Pick", "Strategy", "Rounds (same round = parallel)", "Total min", "Git changes"],
         "names": ["Sequential", "Parallel tasks, no worktree (a task writing into the repo runs alone)",
                   "Worktree groups (parallel worktrees, sequential inside)", "Worktree groups with parallel task worktrees inside"],
         "git": ["none", "none", "worktree + branch per group; the script commits and merges after review",
@@ -731,7 +731,7 @@ def offered(plan):
 
 def best_strategy(plan):
     times = [totals(plan, waves(plan, s)) for s in offered(plan)]
-    return min(range(len(times)), key=lambda i: (times[i][0], i))
+    return min(range(len(times)), key=lambda i: (times[i], i))
 
 
 def proposal(plan, L):
@@ -743,12 +743,12 @@ def proposal(plan, L):
     for i, (_, rounds) in enumerate(results):
         note = L["best"] if i == best else ""
         if not note:
-            faster = [j for j in range(i) if times[j][0] <= times[i][0]]
+            faster = [j for j in range(i) if times[j] <= times[i]]
             if faster:
                 note = L["same"].format(x="ABCD"[faster[-1]])
         rows.append(["ABCD"[i], L["names"][i] + note,
                      " → ".join(" + ".join(t["id"] for t in r) for r in rounds),
-                     f"{times[i][0]} / {times[i][1]}", L["git"][i]])
+                     times[i], L["git"][i]])
     out = [L["prop"], ""] + table(L["phead"], rows)
     if len(choices) == 2:
         out += ["", L["norepo"]]
@@ -969,7 +969,7 @@ def main_rows(plan, topic, L, vi):
                      else entry_of(topic, x["folder"])[2] if kind != "base" else L["nobase"])
             run = [x["round"], L["async"] if x["with"] else L["sync"], ", ".join(x["with"]) or "—", group,
                    L["at_" + ("ws" if kind == "workspace" else kind)].format(n=name, t=name)]
-        out.append([t["id"], what, short_row(t, 0, False), *run, f"{x['est']} / {x['max']}", reviewer])
+        out.append([t["id"], what, short_row(t, 0, False), *run, x["est"], reviewer])
     head = L["head"] if strategy else L["head"][:3] + L["head"][8:]
     return table(head, out)
 
@@ -1043,6 +1043,9 @@ def approval_state(topic):
     if not re.search(r"^Status: approved\b", text, re.M):
         return "draft" if text else "missing"
     m = re.search(r"^Approval: \S+ plan=([0-9a-f]+) ", text, re.M)
+    raw = read_json(topic / "plan.json")
+    if "time_budget" in raw or any("time_limit_min" in t for t in raw.get("tasks", [])):
+        return "changed"  # the older time model: the table has to be shown and approved again
     return "approved" if m and m.group(1) == plan_hash(topic) else "changed"
 
 
@@ -1440,7 +1443,7 @@ def route(plan, topic, task, runs):
     if reason in ("timeout", "stuck"):
         if trailing(runs, slot, ("timeout", "stuck")) <= RESUME_MAX:
             return slot, "timeout -> same vendor, same model: continue the remaining work"
-        return None, f"timed out {RESUME_MAX + 1} times on one row: ask the user (split the task or raise Max)"
+        return None, f"timed out {RESUME_MAX + 1} times on one row: ask the user (split the task or change its estimate)"
     if reason in ("rate-limit", "launch", "model"):
         return pick("sibling", "cross") if rows[slot].get("role", "primary") != "cross" else pick("cross")
     if reason == "server":
@@ -1691,7 +1694,7 @@ def register(topic, plan, args, host_task_id=None, caller=None):
             "writes": task["writes"], "writes_repo": repo_writer(task), "status": "running", "compliance": "pending",
             "review": "pending", "reason": None, "after_violation": getattr(args, "after_violation", None),
             "user_says": getattr(args, "user_says", None), "launched_at": now(), "process_id": None,
-            "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": info["max"],
+            "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": info["est"],
             "working_folder": os.path.realpath(cwd), "brief_sha": brief_sha,
             "reviews_run": last_run(topic, target).get("run_id") if target else None,
             "baseline": snapshot(plan["base"] if task.get("draft") else cwd),
@@ -1730,7 +1733,7 @@ def stop_signal(signum, frame):
 
 
 def execute(folder, cwd, argv, limit_s):
-    """Run the worker. Past limit_s (the approved Max) it is stopped and the run is a timeout."""
+    """Run the worker. Past limit_s (the approved estimate) it is stopped and the run is a timeout."""
     code = 127
     try:
         with open(folder / "run.log", "wb") as log:
@@ -1844,7 +1847,7 @@ def cmd_next(a):
         return
     info = derive(plan, a.topic)[a.task]
     print(f"{a.task}: slot {slot} = {row_text(task['rows'][slot])}\n  why: {why}\n  folder: {info['folder']}"
-          f"\n  estimate/max: {info['est']}/{info['max']} min")
+          f"\n  limit: {info['est']} min")
 
 
 def next_obligation(plan, topic, task, runs):
@@ -1854,7 +1857,7 @@ def next_obligation(plan, topic, task, runs):
         if not (folder / "done").exists():
             age = (dt.datetime.now().astimezone() - dt.datetime.fromisoformat(run["launched_at"])).total_seconds() / 60
             if age > run.get("limit_min", 15):
-                return "PAST MAX, no 'done' -> references/gate4-run.md, Past Max"
+                return "PAST ITS LIMIT, no 'done' -> references/gate4-run.md"
             return "đang chạy" if vi else "running"
         return "run 'check'"
     if run.get("compliance") == "pending":
@@ -1884,8 +1887,8 @@ def board(topic):
     info = derive(plan, topic)
     vi = plan["lang"] == "vi"
     L = TEXT[plan["lang"]]
-    head = (["Task", "Chạy", "Trạng thái", "Worker hiện tại", "Phút: đã chạy / Est / Max", "Việc kế tiếp"] if vi else
-            ["Task", "Run", "State", "Current worker", "Min: spent / Est / Max", "Next"])
+    head = (["Task", "Chạy", "Trạng thái", "Worker hiện tại", "Phút: đã chạy / giới hạn", "Việc kế tiếp"] if vi else
+            ["Task", "Run", "State", "Current worker", "Min: spent / limit", "Next"])
     rows = []
     for t in plan["tasks"]:
         x, runs = info[t["id"]], ledger(topic, t["id"])["runs"]
@@ -1896,7 +1899,7 @@ def board(topic):
             blocked = [d for d in t.get("depends_on", []) if not ready(plan, topic, t, d)]
             wait_for = (("chờ " if vi else "waits for ") + ", ".join(blocked)) if blocked else ("sẵn sàng" if vi else "ready")
             rows.append([t["id"], run, "chưa chạy" if vi else "not started", short_row(t, 0),
-                         f"0 / {x['est']} / {x['max']}", wait_for])
+                         f"0 / {x['est']}", wait_for])
             continue
         r, folder = runs[-1], topic / t["id"]
         start = dt.datetime.fromisoformat(r["launched_at"]).timestamp()
@@ -1905,7 +1908,7 @@ def board(topic):
         if r["status"] == "done" and t["kind"] != "review":
             state += f", review {r['review']}"
         rows.append([t["id"], run, f"{r['run_id']}: {state}", short_row(t, r["slot"]),
-                     f"{(end - start) / 60:.0f} / {x['est']} / {x['max']}", next_obligation(plan, topic, t, runs)])
+                     f"{(end - start) / 60:.0f} / {r.get('limit_min', x['est'])}", next_obligation(plan, topic, t, runs)])
     return "\n".join(table(head, rows))
 
 
@@ -1929,7 +1932,7 @@ def cmd_prompt(a):
 def cmd_launch(a):
     plan = approved_plan(a.topic)
     folder, entry, argv = register(a.topic, plan, a)
-    limit_s = entry["limit_min"] * 60
+    limit_s = entry["limit_min"] * timing.minute_s()
     where = entry["working_folder"]
     if a.detach:
         helper = [sys.executable, str(ME), "_exec", str(folder), where, str(limit_s), "--", *argv]
