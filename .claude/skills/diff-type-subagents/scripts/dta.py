@@ -1440,10 +1440,11 @@ def route(plan, topic, task, runs):
                     return i, f"{reason} -> {'same-vendor other model' if role == 'sibling' else 'other vendor'}"
         return None, f"{reason}: no approved row left: ask the user"
 
-    if reason in ("timeout", "stuck"):
-        if trailing(runs, slot, ("timeout", "stuck")) <= RESUME_MAX:
-            return slot, "timeout -> same vendor, same model: continue the remaining work"
-        return None, f"timed out {RESUME_MAX + 1} times on one row: ask the user (split the task or change its estimate)"
+    if reason in timing.STOPPED:
+        if trailing(runs, slot, timing.STOPPED) <= RESUME_MAX:
+            return slot, f"{reason} -> same vendor, same model: continue the remaining work"
+        return None, (f"stopped {RESUME_MAX + 1} times on one row: ask the user (continue once more, change the "
+                      "estimate, split the task or use another model)")
     if reason in ("rate-limit", "launch", "model"):
         return pick("sibling", "cross") if rows[slot].get("role", "primary") != "cross" else pick("cross")
     if reason == "server":
@@ -1518,8 +1519,16 @@ def context(plan, topic, task):
     return "\n\n".join(out)
 
 
-def compose(plan, topic, task, previous):
-    """The worker prompt: rules, checklist, brief, and what the previous run left. Nobody copies rules by hand."""
+def limit_for(task, previous, slot=None):
+    """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row."""
+    last = previous[-1] if previous else {}
+    if last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")):
+        return timing.next_limit(last["limit_min"])
+    return timing.estimate(task)
+
+
+def compose(plan, topic, task, previous, limit=None):
+    """The worker prompt: rules, checklist, brief, what the previous run left, and its time."""
     brief = topic / task["id"] / "brief.md"
     if not brief.exists():
         raise Refused(f"no brief.md in {brief.parent}")
@@ -1538,6 +1547,7 @@ def compose(plan, topic, task, previous):
     if last.get("review") == "correction":
         if last.get("brief_sha") == sha(text.encode()):
             raise Refused("correction: first write what to fix into brief.md")
+    parts.append(timing.deadline_block(limit or limit_for(task, previous), now()))
     return "\n\n".join(p for p in parts if p) + "\n", sha(text.encode())
 
 
@@ -1660,7 +1670,8 @@ def rotate(folder, runs):
     if not runs:
         return
     dest = folder / runs[-1]["run_id"]
-    for name in ("done", "exit.code", "launch.pid", "run.log", "result.md", "timeout", "prompt.txt", "command.json"):
+    for name in ("done", "exit.code", "launch.pid", "run.log", "result.md", "timeout", "prompt.txt", "command.json",
+                 "handoff.md"):
         if (folder / name).exists():
             dest.mkdir(exist_ok=True)
             os.replace(folder / name, dest / name)
@@ -1670,7 +1681,8 @@ def register(topic, plan, args, host_task_id=None, caller=None):
     """caller: None for a CLI worker, 'host' for a host subagent, 'self' when the chatting agent does the step."""
     with Lock(topic.parent):
         task, row, slot, info, cwd, previous = preflight(topic, plan, args, caller)
-        prompt, brief_sha = compose(plan, topic, task, previous)
+        limit = limit_for(task, previous, slot)
+        prompt, brief_sha = compose(plan, topic, task, previous, limit)
         extra = {}
         if task.get("draft"):
             if not git_ok(plan["base"], "check-ignore", "-q", str(topic.parent)):
@@ -1694,7 +1706,7 @@ def register(topic, plan, args, host_task_id=None, caller=None):
             "writes": task["writes"], "writes_repo": repo_writer(task), "status": "running", "compliance": "pending",
             "review": "pending", "reason": None, "after_violation": getattr(args, "after_violation", None),
             "user_says": getattr(args, "user_says", None), "launched_at": now(), "process_id": None,
-            "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": info["est"],
+            "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": limit,
             "working_folder": os.path.realpath(cwd), "brief_sha": brief_sha,
             "reviews_run": last_run(topic, target).get("run_id") if target else None,
             "baseline": snapshot(plan["base"] if task.get("draft") else cwd),
@@ -2002,13 +2014,28 @@ def cmd_self_done(a):
     print(f"{a.task} marked done. NEXT: dta.py check --topic {a.topic} --task {a.task}")
 
 
+def write_handoff(folder, said, changed):
+    """handoff.md: what the stopped worker reported, or what the script can see when it reported nothing."""
+    if said:
+        lines = ["# Handoff (from the worker)", *(f"{label}: {said[k] or 'none'}" for k, label in timing.FIELDS.items())]
+    else:
+        log = folder / "run.log"
+        tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:] if log.exists() else []
+        lines = ["# Handoff (built by the script: the worker was stopped without writing one)",
+                 f"Files changed: {', '.join(changed) or 'none'}", "Not done: unknown, check the brief against the files",
+                 "Last log lines:", "~~~", *tail, "~~~"]
+    write_text(folder / "handoff.md", "\n".join(lines) + "\n")
+
+
 def write_resume(folder, run, reason, changed):
     log = folder / "run.log"
     tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:] if log.exists() else []
+    handoff = folder / "handoff.md"
+    said = [handoff.read_text(encoding="utf-8").strip()] if handoff.exists() else []
     batches = sorted(p.name for p in (folder / "results").glob("*")) if (folder / "results").is_dir() else []
     write_text(folder / "resume.md", "\n".join([
         f"# Resume after {run['run_id']} ({reason})",
-        "Continue the remaining work. Do not redo what is already done. Inspect partial changes first.",
+        "Continue the remaining work. Do not redo what is already done. Inspect partial changes first.", *said,
         f"Worker before: {run['worker']}", f"Folder: {run['working_folder']}",
         f"Files changed by that run: {changed or 'none'}",
         f"Result batches present: {batches or 'none'}", "Last log lines:", "~~~", *tail, "~~~", ""]))
@@ -2086,6 +2113,12 @@ def cmd_check(a):
     if a.reason and auto not in (None, "error", "launch", a.reason) and not a.evidence:
         raise Refused(f"the log says '{auto}', not '{a.reason}'. Add --evidence \"<what you saw>\" to override.")
     status = "done" if code == 0 and not a.reason and not hidden else "failed"
+    log = folder / "run.log"
+    said = timing.parse_handoff(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+    if status == "done" and timing.work_left(said):
+        status, reason = "failed", "handoff"
+    if reason in timing.STOPPED:
+        write_handoff(folder, said, changed)
     if hidden and not a.reason:
         print(f"exit 0, but the short log is an error message ({hidden}): not counted as done.")
     if status == "done" and task["writes"] and not changed and not a.allow_empty:
@@ -2107,6 +2140,9 @@ def cmd_check(a):
         except Refused as exc:
             slot, why = None, str(exc)
         nxt = f"NEXT: {why}" + ("" if slot is None else f" -> slot {slot} = {row_text(task['rows'][slot])}")
+        if reason == "handoff" and slot is not None:
+            print(f"the worker handed off with work left. {nxt}")
+            return
         raise Refused(f"the run failed. Tell the user, then follow references/recover.md. {nxt}")
 
 
