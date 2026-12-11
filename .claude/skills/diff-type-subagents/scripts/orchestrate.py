@@ -5,6 +5,8 @@ It reads state from files, runs every mechanical step itself and stops at the fi
 Standard library only. Exit 0 = a block was printed, exit 1 = refused.
 """
 import argparse
+import os
+import signal
 import sys
 from pathlib import Path
 
@@ -68,6 +70,60 @@ def cmd_new(root, args):
     return stages_setup.task_list_block(ctx)
 
 
+def cmd_user(root, args):
+    """What the user says without being asked. Each action goes through the same gate as before."""
+    ctx = blocks.Ctx(root)
+    ctx.topic = Path(args.topic).resolve() if args.topic else stages_setup.current_topic(ctx.root)
+    clear_pending(ctx)
+    quote = args.quote.strip()
+    if not quote:
+        raise Refused("--quote must be the user's own words")
+    if args.action == "setup":
+        blocks.call(dta.cmd_reset_check, root=str(ctx.root))
+        blocks.call(machine.cmd_setup, all=False)
+        return next_block(ctx.root)
+    if args.action == "vendors":
+        blocks.call(machine.cmd_vendors, pick=args.choice, quote=quote)
+        return next_block(ctx.root)
+    if not ctx.topic:
+        raise Refused("no open topic")
+    if args.action == "stop" and not args.task:
+        stages_run.update(ctx, closed=True)
+        return blocks.Block("DONE", f"{ctx.topic.name} is stopped. Worktrees, if any, are kept.")
+    if args.action == "strategy":
+        letter = (args.choice or "").upper()
+        if letter not in tuple("ABCD") or not stages_plan.names_choice(quote, letter):
+            raise Refused("--choice is A to D and the user's words must name it")
+        stages_plan.choose(ctx, dta.STRATEGIES["ABCD".index(letter)], quote)
+        return next_block(ctx.root)
+    if not args.task:
+        raise Refused("--task says which task")
+    if args.action == "model":
+        blocks.call(dta.cmd_decide, topic=ctx.topic, task=args.task, work=None, by="delegate", model=[args.choice],
+                    quote=quote, no_review=False)
+        plan = dta.read_json(ctx.topic / "plan.json")
+        for t in plan["tasks"]:
+            if t["id"] == args.task or t.get("reviews") in (args.task, "branch"):   # reviewers follow the writer
+                t.pop("rows", None)
+                t.pop("independence", None)
+        dta.write_json(ctx.topic / "plan.json", plan)
+    elif args.action == "slot":
+        run_ = dta.last_run(ctx.topic, args.task)
+        if not run_ or not (args.choice or "").isdigit():
+            raise Refused("--choice is the number of an approved fallback slot of a task that has run")
+        stages_run.note_in(ctx, "override", args.task, {"run": run_["run_id"], "slot": int(args.choice), "quote": quote})
+    elif args.action == "stop":
+        pid = ctx.topic / args.task / "launch.pid"
+        if not pid.exists() or (ctx.topic / args.task / "done").exists():
+            raise Refused(f"{args.task} has no running worker process (stop a subagent in your own tool)")
+        if os.name == "nt":
+            os.kill(int(pid.read_text()), signal.SIGTERM)
+        else:
+            os.killpg(int(pid.read_text()), signal.SIGTERM)
+        return blocks.Block("WAIT", f"Stopping {args.task}. Run the orchestrator again when it has ended.")
+    return next_block(ctx.root)
+
+
 def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=".superpowers/diff-agents")
@@ -84,6 +140,12 @@ def parser():
     p.add_argument("--name", required=True)
     p.add_argument("--family", required=True)
     p.add_argument("--model", action="append", default=[])
+    p = sub.add_parser("user")
+    p.add_argument("action", choices=["strategy", "model", "stop", "setup", "vendors", "slot"])
+    p.add_argument("--topic")
+    p.add_argument("--task")
+    p.add_argument("--choice")
+    p.add_argument("--quote", required=True)
     p = sub.add_parser("host-probe")
     p.add_argument("--model", required=True)
     p.add_argument("--reply-file")
@@ -105,6 +167,8 @@ def run(args):
         return next_block(root)
     if args.cmd == "answer":
         return answer(root, args)
+    if args.cmd == "user":
+        return cmd_user(root, args)
     if args.cmd == "new":
         return cmd_new(root, args)
     if args.cmd == "host":

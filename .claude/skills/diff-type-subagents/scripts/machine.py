@@ -890,8 +890,26 @@ def cmd_setup(a):
     print("NEXT: machine.py scan  (kept: policy.json" + ("" if a.all else ", extra vendors") + ")")
 
 
+GUARDED = {"scan", "lang", "host", "vendors", "models", "select", "probe", "host-probe", "confirm", "setup"}
+DIRECT_HELP = "only when orchestrate.py is broken: the user's words allowing this direct call (recorded)"
+
+
+def guard(script, args, guarded):
+    """State changes go through orchestrate.py; a direct call needs the user's word and is written down."""
+    if args.cmd not in guarded:
+        return
+    said = (args.user_says_direct or "").strip()
+    if not said:
+        raise Refused(f"'{args.cmd}' is run by the orchestrator: python3 {SKILL_DIR / 'scripts' / 'orchestrate.py'}  "
+                      "(a direct call needs --user-says-direct with the user's words)")
+    home().mkdir(parents=True, exist_ok=True)
+    with (home() / "direct-calls.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": now(), "script": script, "cmd": args.cmd, "quote": said}, ensure_ascii=False) + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--user-says-direct", help=DIRECT_HELP)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, *specs):
@@ -921,6 +939,7 @@ def main(argv=None):
     add("setup", cmd_setup, ("--all", {"action": "store_true"}))
     args = ap.parse_args(argv)
     try:
+        guard("machine.py", args, GUARDED)
         args.fn(args)
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)

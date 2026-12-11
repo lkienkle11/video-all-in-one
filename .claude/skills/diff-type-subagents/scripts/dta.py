@@ -2650,8 +2650,13 @@ def cmd_reset_check(a):
     print("no blocker in this project. Other projects are not checked: ask the user.")
 
 
+GUARDED = {"step", "ask", "decide", "split", "prefer", "publish", "self-start", "self-done", "render", "choose",
+           "approve", "launch", "host-start", "host-done", "check", "review", "integrate", "wrapup"}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--user-says-direct", help=machine.DIRECT_HELP)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, *specs):
@@ -2702,6 +2707,7 @@ def main():
     add("reset-check", cmd_reset_check, root)
     args = ap.parse_args()
     try:
+        machine.guard("dta.py", args, GUARDED)
         args.fn(args)
     except Refused as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)

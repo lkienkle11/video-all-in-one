@@ -79,7 +79,9 @@ class Project:
     def save(self, name, data):
         (self.home / name).write_text(json.dumps(data), encoding="utf-8")
 
-    def run(self, script, *args, env=None):
+    def run(self, script, *args, env=None, direct=True):
+        if direct and script in ("dta.py", "machine.py"):          # the tests stand in for the user's word
+            args = ("--user-says-direct", "test", *args)
         return subprocess.run([sys.executable, "-B", str(SCRIPTS / script), *map(str, args)], cwd=self.base,
                               capture_output=True, text=True, env={**os.environ, **(env or {})}, timeout=120)
 

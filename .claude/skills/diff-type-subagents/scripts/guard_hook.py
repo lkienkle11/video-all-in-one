@@ -3,7 +3,7 @@
 
 deny: flags that bypass approvals or the sandbox (dta.py adds a vendor's default flags itself; nobody types them);
       creating a spec or plan under docs/superpowers/ before the user said who writes it (dta.py decide).
-ask:  git actions the user must always decide, worker CLIs started around dta.py.
+ask:  git actions the user must always decide, downloads and installs, worker CLIs started around the scripts.
 Declared in the SKILL.md header: active once the skill is loaded. Other hosts ignore this file.
 """
 import json
@@ -14,6 +14,8 @@ from pathlib import Path
 DENY = r"(--dangerously[\w-]*|--yolo\b|--skip-permissions|--bypass[\w-]*|--no-sandbox|danger-full-access|bypassPermissions)"
 DIRECT = (r"(^|[;&|]\s*)(claude\s+([^;&|]*\s)?(-p|--print)\b|codex\s+([^;&|]*\s)?(exec|review)\b|"
           r"(gemini|agy)\s+([^;&|]*\s)?(-p|--print|--prompt)\b)")
+FETCH = (r"(^|[;&|]\s*)(?:sudo\s+)?((?:brew|apt|apt-get|pip|pip3|npm|pnpm|yarn|cargo|gem|go)\s+install\b|npm\s+i\b|"
+         r"wget\b|curl\b[^;&|]*\s(?:-[a-zA-Z]*[oO]\b|--output\b|--remote-name\b))")
 ASK = r"\bgit\b[^;&|]*\b(push|merge(?!-base)|reset\s+--hard|rebase|branch\s+-D|worktree\s+remove[^;&|]*--force|clean\s+-\w*f)"
 
 
@@ -45,8 +47,7 @@ def unasked(path, cwd):
         if kind in work or "*" in work:
             return None
     return (f"diff-type-subagents: the user has not said who writes this {kind}. Ask first and stop: "
-            f"dta.py ask --topic .superpowers/diff-agents/{date}-<topic> --work {kind}; after their answer, "
-            f"dta.py decide --work {kind}.")
+            f"orchestrate.py new --topic {date}-<topic>, a tasks.json with a '{kind}' task, then orchestrate.py.")
 
 
 def main():
@@ -69,8 +70,11 @@ def main():
     hits = [m.group(1) for m in re.finditer(DENY, command)]
     if hits:
         answer("deny", f"diff-type-subagents: '{hits[0]}' bypasses approvals or the sandbox.")
-    if "dta.py" not in command and re.search(DIRECT, command):
-        answer("ask", "diff-type-subagents: a worker CLI is being started without dta.py launch.")
+    if "orchestrate.py" not in command and "dta.py" not in command and re.search(DIRECT, command):
+        answer("ask", "diff-type-subagents: a worker CLI is being started without the orchestrator.")
+    fetch = re.search(FETCH, command)
+    if fetch:
+        answer("ask", f"diff-type-subagents: '{fetch.group(2).strip()}' downloads or installs: needs your decision.")
     hit = re.search(ASK, command)
     if hit:
         answer("ask", f"diff-type-subagents: 'git {hit.group(1)}' needs your decision.")
