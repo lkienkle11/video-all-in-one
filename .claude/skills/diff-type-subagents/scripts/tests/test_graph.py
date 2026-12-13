@@ -26,6 +26,20 @@ class Weight(unittest.TestCase):
         self.assertEqual(graph.weight(t("a", writes=["x"]), failures=2), "Very heavy")
 
 
+class Effort(unittest.TestCase):
+    def test_task_effort_is_carried_and_checked(self):
+        self.assertEqual(graph.planned(t("a", work="research", effort="high"))["effort"], "high")
+        self.assertNotIn("effort", graph.planned(t("a", work="research")))
+        with self.assertRaises(graph.Refused):
+            graph.planned(t("a", work="research", effort="turbo"))
+
+    def test_final_review_effort_is_declared_and_checked(self):
+        doc = {"tasks": [t("a", work="research")], "final_review_effort": "high"}
+        self.assertEqual(graph.build_plan(doc, None, "base")["final_review_effort"], "high")
+        with self.assertRaises(graph.Refused):
+            graph.build_plan({**doc, "final_review_effort": "turbo"}, None, "base")
+
+
 class Edges(unittest.TestCase):
     def test_independent_files_have_no_edge(self):
         self.assertEqual(pairs([t("a", writes=["x"]), t("b", writes=["y"])]), [])

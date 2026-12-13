@@ -10,12 +10,13 @@ Shape: [templates/tasks.json](templates/tasks.json). You describe; the script de
 | `reads`, `produces`, `consumes`, `shared` | what makes order. `produces` with `"fixed": true`: name and shape already fixed, nobody has to wait for it. `shared`: an irreversible resource or a check that cannot run twice |
 | `after` | any other order, as `[{"task", "reason"}]` |
 | `estimate_min` | 5 to 65; default by weight |
+| `effort` | optional: `low`, `medium`, `high`, `xhigh`; overrides the effort from the weight for this task, for every model that has that level (others keep their own); `max` and `ultra` stay banned by policy |
 | `sensitive`, `needs_design`, `exact_steps: false` | raise the weight |
 | `web`, `deep`, `run` | research needs the web or running commands |
 | `skills`, `no_skill_reason`, `ripple_classes` | shown in the table |
 | `irreversible` | what cannot be undone (data, a shipped contract, deleting, production); the user approves it by name |
 
-Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`.
+Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`, `final_review_effort` (effort of the final review, this run only).
 
 To change tasks later, edit this file and run the orchestrator. A task that already ran keeps its work and files: add a new task instead.
 

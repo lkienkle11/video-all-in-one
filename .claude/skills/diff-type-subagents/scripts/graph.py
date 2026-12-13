@@ -7,13 +7,13 @@ import timing
 from machine import TIERS, Refused
 
 CARRIED = ("rows", "by", "why", "no_sibling_reason", "no_cross_reason", "no_review_reason", "independence")
-OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of")
+OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of", "effort", "review_model", "review_effort")
 KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setup_command", "skill_resolution",
         "delivery", "server_route", "server_wait_s", "no_final_review_reason", "lang")
 
 
 # what the task list may say about the whole plan
-DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit")
+DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit", "final_review_effort")
 
 
 def weight(task, failures=0):
@@ -107,6 +107,9 @@ def planned(task):
         if not task.get("writes"):
             raise Refused(f"{tid}: '{work}' needs 'writes', the files it changes")
         out["allowed_paths"] = list(task["writes"])
+    for key in ("effort", "review_effort"):
+        if task.get(key) is not None and task[key] not in steps.EFFORTS:
+            raise Refused(f"{tid}: '{key}' must be one of {steps.EFFORTS}")
     out.update({k: task[k] for k in OPTIONAL if task.get(k)})
     return out
 
@@ -115,6 +118,9 @@ def shapes(tasks_doc):
     """Refuse a task list of the wrong shape before anything reads it."""
     if not isinstance(tasks_doc, dict) or not isinstance(tasks_doc.get("tasks"), list) or not tasks_doc["tasks"]:
         raise Refused('tasks.json is {"tasks": [ ... ]} with at least one task')
+    effort = tasks_doc.get("final_review_effort")
+    if effort is not None and effort not in steps.EFFORTS:
+        raise Refused(f"'final_review_effort' must be one of {steps.EFFORTS}")
     for t in tasks_doc["tasks"]:
         if not isinstance(t, dict) or not isinstance(t.get("id"), str):
             raise Refused(f"every task is an object with a text 'id': {t!r}")
