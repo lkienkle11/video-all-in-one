@@ -47,3 +47,28 @@
 
 ## STEP 3:
 - using-git-worktrees
+
+## STEP 4:
+- subagent-driven-development
+- test-driven-development
+- diff-type-subagents
+- systematic-debugging
+- rust
+- media-pipeline-engineering
+- durable-local-jobs
+- gpui-kit
+- vaio-ui-design
+- verification-before-completion
+- using-superpowers
+- select-skills-usp
+- gpui-video-timeline
+- gpui-kit-design-guides
+- rust-async-patterns
+- ffmpeg
+- sqlite
+- observability-and-instrumentation
+- requesting-code-review
+- receiving-code-review
+- run
+- anthropic-skills:computer-use
+- finishing-a-development-branch
