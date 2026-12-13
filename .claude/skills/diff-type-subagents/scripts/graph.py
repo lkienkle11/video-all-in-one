@@ -7,13 +7,15 @@ import timing
 from machine import TIERS, Refused
 
 CARRIED = ("rows", "by", "why", "no_sibling_reason", "no_cross_reason", "no_review_reason", "independence")
-OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of", "effort", "review_model", "review_effort")
+OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of", "effort", "review_model", "review_effort", "review_min")
 KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setup_command", "skill_resolution",
         "delivery", "server_route", "server_wait_s", "no_final_review_reason", "lang")
 
 
 # what the task list may say about the whole plan
-DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit", "final_review_effort")
+DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit", "final_review_effort",
+            "final_review_min", "final_review_model", "code_review_min",
+            "code_review_model", "code_review_effort")
 
 
 def weight(task, failures=0):
@@ -110,17 +112,28 @@ def planned(task):
     for key in ("effort", "review_effort"):
         if task.get(key) is not None and task[key] not in steps.EFFORTS:
             raise Refused(f"{tid}: '{key}' must be one of {steps.EFFORTS}")
+    minutes(tid, "review_min", task.get("review_min"))
     out.update({k: task[k] for k in OPTIONAL if task.get(k)})
     return out
+
+
+def minutes(where, key, value):
+    if value is not None and (type(value) is not int or not timing.LOW <= value <= timing.HIGH):
+        raise Refused(f"{where}: '{key}' must be {timing.LOW} to {timing.HIGH} minutes, not {value!r}")
 
 
 def shapes(tasks_doc):
     """Refuse a task list of the wrong shape before anything reads it."""
     if not isinstance(tasks_doc, dict) or not isinstance(tasks_doc.get("tasks"), list) or not tasks_doc["tasks"]:
         raise Refused('tasks.json is {"tasks": [ ... ]} with at least one task')
-    effort = tasks_doc.get("final_review_effort")
-    if effort is not None and effort not in steps.EFFORTS:
-        raise Refused(f"'final_review_effort' must be one of {steps.EFFORTS}")
+    for key in ("final_review_effort", "code_review_effort"):
+        if tasks_doc.get(key) is not None and tasks_doc[key] not in steps.EFFORTS:
+            raise Refused(f"'{key}' must be one of {steps.EFFORTS}")
+    for key in ("final_review_min", "code_review_min"):
+        minutes("tasks.json", key, tasks_doc.get(key))
+    for key in ("final_review_model", "code_review_model"):
+        if not isinstance(tasks_doc.get(key, ""), str):
+            raise Refused(f"'{key}' is a text, cli:model")
     for t in tasks_doc["tasks"]:
         if not isinstance(t, dict) or not isinstance(t.get("id"), str):
             raise Refused(f"every task is an object with a text 'id': {t!r}")
@@ -144,14 +157,25 @@ def build_plan(tasks_doc, old_plan, base):
     same = set()
     for t in tasks:
         was = old.get(t["id"])
-        if was and all(was.get(k) == t.get(k) for k in ("title", "work", "allowed_paths", "weight")):
+        if was and all(was.get(k) == t.get(k) for k in ("title", "work", "allowed_paths", "weight", "effort")):
             same.add(t["id"])
             t.update({k: was[k] for k in CARRIED if k in was})
     reviews = [t for t in old.values() if t.get("work", t.get("kind")) == "review"
                and (t.get("reviews") == "branch" or t.get("reviews") in same)]
     plan = {k: (old_plan or {})[k] for k in KEPT if k in (old_plan or {})}
     plan.update({k: tasks_doc[k] for k in DECLARED if k in tasks_doc})
-    return {**plan, "base": base, "tasks": tasks + reviews, "edges": found}
+    if (old_plan or {}).get("start"):
+        plan["start"] = old_plan["start"]
+    by_id = {t["id"]: t for t in tasks}
+
+    def current(review):
+        rid, target = review["id"], review.get("reviews")
+        if rid == "CR" and not plan.get("code_review_min"):
+            return False
+        want = steps.review_settings(plan, rid, target, by_id.get(target, {}))
+        return all(review.get(k) == want.get(k) for k in steps.REVIEW_KEYS)
+
+    return {**plan, "base": base, "tasks": tasks + [r for r in reviews if current(r)], "edges": found}
 
 
 def apply(topic):
@@ -159,10 +183,16 @@ def apply(topic):
     old = dta.read_json(topic / "plan.json", default={})
     base = old.get("base") or dta.git_text(topic, "rev-parse", "--show-toplevel")
     plan = build_plan(dta.read_json(topic / "tasks.json"), old, base)
+    if "start" not in plan and dta.git_ok(base, "rev-parse", "HEAD"):
+        plan["start"] = dta.git_text(base, "rev-parse", "HEAD")     # where the run began, for the code review
     was = {t["id"]: t for t in old.get("tasks", [])}
     now = {t["id"]: i for i, t in enumerate(plan["tasks"])}
     for tid, before in was.items():
-        if not dta.ledger(topic, tid)["runs"] or before.get("work", before.get("kind")) == "review":
+        if not dta.ledger(topic, tid)["runs"]:
+            continue
+        if before.get("work", before.get("kind")) == "review":
+            if tid not in now:          # a review that ran stays
+                plan["tasks"].append(before)
             continue
         after = plan["tasks"][now[tid]] if tid in now else None
         paths = before.get("allowed_paths", [])

@@ -351,7 +351,8 @@ def release(ctx, plan):
 def final_review(ctx, plan):
     """The review of the whole change: its findings reach the user only through the agent."""
     state = store.topic_state(ctx.topic)
-    tid = next((t["id"] for t in plan["tasks"] if t.get("reviews") == "branch"), None)
+    whole = [t["id"] for t in plan["tasks"] if t.get("reviews") == "branch"]
+    tid = "RF" if "RF" in whole else next(iter(whole), None)
     if not tid or state.get("final_review", {}).get("tasks_sha", False) == state.get("tasks_sha"):
         return None
     return Block("DO", f"The final review {tid} is done. Verify every finding in {ctx.topic / tid / 'run.log'} (rules: "

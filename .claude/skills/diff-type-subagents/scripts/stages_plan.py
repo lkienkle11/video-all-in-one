@@ -38,19 +38,22 @@ def short_table(ctx, rendered, *headings):
     """What a person needs to decide: who does what, how long, what may change. The rest stays in the file."""
     plan = dta.load_plan(ctx.topic)
     who = lambda t: "you (this chat)" if t.get("by") == "self" else dta.row_text(t["rows"][0])
-    out = ["| Task | What | Done by | Backup | Reviewed by | Min | May change |", "|---|---|---|---|---|---|---|"]
+    out = ["| Task | What | Done by | Backup | Reviewed by | Min (work / review) | May change |", "|---|---|---|---|---|---|---|"]
     for t in producing(plan):
-        check = next((who(r) for r in plan["tasks"] if r.get("reviews") == t["id"]), "-")
+        review = next((r for r in plan["tasks"] if r.get("reviews") == t["id"]), None)
+        check = who(review) if review else "-"
+        minutes = f"{dta.budget(plan, t)} / {dta.budget(plan, review)}" if review else dta.budget(plan, t)
         files = ", ".join(t.get("allowed_paths", [])) or "drafts only"
         backup = ", ".join(dta.row_text(r) for r in t.get("rows", [])[1:]) or "-"
-        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {backup} | {check} | {dta.budget(plan, t)} | {files} |")
+        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {backup} | {check} | {minutes} | {files} |")
     for t in producing(plan):
         if t.get("ripple_classes"):
             out.append(f"{t['id']} may also edit without asking: {'; '.join(t['ripple_classes'])}")
         if t.get("skills"):
             out.append(f"{t['id']} gives the worker these skills: {', '.join(map(str, t['skills']))}")
     out += warnings(plan)
-    out += [f"Final review of the whole change: {who(t)}" for t in plan["tasks"] if t.get("reviews") == "branch"]
+    out += [f"{'Code review' if t['id'] == 'CR' else 'Final review'} of the whole change ({dta.budget(plan, t)} min): "
+            f"{who(t)}" for t in plan["tasks"] if t.get("reviews") == "branch"]
     for heading in headings:
         out += section(rendered, heading)
     out += [x for x in rendered.split("\n") if x.startswith("Default flags:") and "none" not in x]

@@ -1473,6 +1473,9 @@ def compose(plan, topic, task, previous, limit=None):
     if task["kind"] == "review":
         head.append(blocks[2])
     parts = [b for b in head if b not in text] + [context(plan, topic, task), text]
+    if task["id"] == "RF" and any(t["id"] == "CR" for t in plan["tasks"]):
+        parts.append(f"A code review of the whole change ran before you: {topic / 'CR' / 'run.log'}. "
+                     "Read it and confirm or reject each of its findings, with your evidence.")
     last = previous[-1] if previous else {}
     resume = topic / task["id"] / "resume.md"
     if last and (last.get("status") == "failed" or last.get("review") == "failed") and resume.exists():
@@ -1484,6 +1487,15 @@ def compose(plan, topic, task, previous, limit=None):
     return "\n\n".join(p for p in parts if p) + "\n", sha(text.encode())
 
 
+def review_target(plan, cli):
+    """(can the vendor's own review see the whole change, the base to give it) without worktrees.
+    codex reads either the uncommitted files or the commits since a base: with both, it reads the brief instead."""
+    start = plan.get("start")
+    if cli != "codex" or not start or git_text(plan["base"], "rev-parse", "HEAD") == start:
+        return True, None
+    return (False, None) if dirty(plan["base"]) else (True, start)
+
+
 def worker_command(plan, topic, task, slot, prompt, info):
     row = task["rows"][slot]
     if row["cli"] in ("host", "self"):
@@ -1491,10 +1503,14 @@ def worker_command(plan, topic, task, slot, prompt, info):
     if task["kind"] == "review":
         method = method_of(row)
         if method == "builtin":
-            base = None
-            if task["reviews"] == "branch" and uses_worktrees(plan):
-                base = ws_load(topic)["base_branch"]
-            return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
+            base, usable = None, True
+            if task["reviews"] == "branch":
+                if uses_worktrees(plan):
+                    base = ws_load(topic)["base_branch"]
+                else:
+                    usable, base = review_target(plan, row["cli"])
+            if usable:
+                return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
         if method.startswith("skill:"):
             prompt = f"Use your skill '{method[6:]}' to perform this review.\n\n{prompt}"
     run = "run" in needs(task) or "run_read" in needs(task) or task["kind"] == "review"
@@ -2243,7 +2259,7 @@ def cmd_ask(a):
 def print_split(plan, problems):
     """One line per producing task (writer and reviewer) and the final review."""
     tasks = plan["tasks"]
-    reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review"}
+    reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review" and t.get("id") != "CR"}
 
     def who(t):
         if t is None:
@@ -2255,6 +2271,7 @@ def print_split(plan, problems):
         return f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
 
     rows = [[t["id"], t.get("title", ""), who(t), who(reviews.get(t["id"]))] for t in tasks if t.get("work") != "review"]
+    rows += [["CR", "code review of everything", "-", who(t)] for t in tasks if t.get("id") == "CR"]
     if "branch" in reviews:
         rows.append(["RF", "final check of everything", "-", who(reviews["branch"])])
     print("\n".join(table(["Task", "What", "Done by", "Checked by"], rows)))

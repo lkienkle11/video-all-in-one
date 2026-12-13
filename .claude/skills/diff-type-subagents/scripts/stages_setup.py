@@ -131,7 +131,8 @@ def who_stage(ctx):
         plan["tasks"] = producing(plan)
         dta.write_json(ctx.topic / "plan.json", plan)
     if any(not t.get("rows") and t.get("by") != "self" for t in producing(plan)) \
-            or any(not t.get("rows") for t in plan["tasks"] if t.get("work") == "review"):
+            or any(not t.get("rows") for t in plan["tasks"] if t.get("work") == "review") \
+            or steps.missing_reviews(plan):
         table = call(dta.cmd_split, topic=ctx.topic, again=False)
         missing = [t["id"] for t in dta.read_json(ctx.topic / "plan.json")["tasks"]
                    if not t.get("rows") and t.get("by") != "self"]

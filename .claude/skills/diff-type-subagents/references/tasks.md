@@ -11,12 +11,13 @@ Shape: [templates/tasks.json](templates/tasks.json). You describe; the script de
 | `after` | any other order, as `[{"task", "reason"}]` |
 | `estimate_min` | 5 to 65; default by weight |
 | `effort` | optional: `low`, `medium`, `high`, `xhigh`; overrides the effort from the weight for this task, for every model that has that level (others keep their own); `max` and `ultra` stay banned by policy |
+| `review_min`, `review_effort`, `review_model` | optional: minutes (5 to 65), effort and `cli:model` of this task's review |
 | `sensitive`, `needs_design`, `exact_steps: false` | raise the weight |
 | `web`, `deep`, `run` | research needs the web or running commands |
 | `skills`, `no_skill_reason`, `ripple_classes` | shown in the table |
 | `irreversible` | what cannot be undone (data, a shipped contract, deleting, production); the user approves it by name |
 
-Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`, `final_review_effort` (effort of the final review, this run only).
+Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`, `final_review_effort`, `final_review_min`, `final_review_model` (the final review, this run only), `code_review_min` (adds step `CR`, the vendor's own code review of the whole change, before the final review `RF`, which then judges its findings), `code_review_model`, `code_review_effort` (of `CR` only; else the final review's). `CR` goes only to a vendor with its own review command; none is reported, never replaced by a plain read.
 
 To change tasks later, edit this file and run the orchestrator. A task that already ran keeps its work and files: add a new task instead.
 
