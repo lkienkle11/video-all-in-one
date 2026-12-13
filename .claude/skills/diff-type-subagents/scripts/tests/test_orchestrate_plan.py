@@ -9,7 +9,10 @@ TWO = ({"id": "T1", "title": "one", "work": "code", "writes": ["src/a.txt"]},
 def to_strategy(p, *entries):
     topic = p.task_list("2026-01-01-test", *entries)
     p.orch()
-    return topic, p.orch("answer", "--choice", "delegate", "--quote", "delegate")
+    out = p.orch("answer", "--choice", "delegate", "--quote", "delegate")
+    if p.pending().get("id") == "splitter":
+        out = p.orch("answer", "--choice", "script", "--quote", "script")
+    return topic, out
 
 
 class Strategy(unittest.TestCase):

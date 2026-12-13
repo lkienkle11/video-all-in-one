@@ -104,6 +104,12 @@ class ReviewSettings(unittest.TestCase):
         self.assertEqual([r["id"] for r in steps.missing_reviews(plan)], ["CR", "RF"])
 
 
+    def test_a_task_assigned_again_drops_the_reviews_of_the_whole_change(self):
+        doc = self.doc()
+        doc["tasks"][0]["writes"] = ["b"]
+        self.assertEqual(self.reviews(graph.build_plan(doc, self.old(), "base")), [])
+
+
 class Edges(unittest.TestCase):
     def test_independent_files_have_no_edge(self):
         self.assertEqual(pairs([t("a", writes=["x"]), t("b", writes=["y"])]), [])

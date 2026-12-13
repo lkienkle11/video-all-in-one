@@ -451,8 +451,9 @@ def load_plan(topic, strict=None):
         for b in writers[i + 1:]:
             if a["id"] in anc.get(b["id"], set()) or b["id"] in anc.get(a["id"], set()):
                 continue
-            pa, pb = a.get("allowed_paths", []), b.get("allowed_paths", [])
-            clash = [x for x in pa if path_allowed(x, pb)] + [y for y in pb if path_allowed(y, pa)]
+            if a["id"] in b.get("soft_after", []) or b["id"] in a.get("soft_after", []):
+                continue        # accepted: they add lines to shared files; a merge conflict stops and asks
+            clash = shared_paths(a, b)
             if clash:
                 errors.append(f"{a['id']} and {b['id']} both write {sorted(set(clash))} "
                               "but neither depends on the other")
@@ -502,14 +503,100 @@ def components(plan):
     return out
 
 
+GROUP_WRITERS = 2       # strategy 'worktree': writing tasks of one group at a time, each in its own worktree
+
+
+def shared_paths(a, b):
+    pa, pb = a.get("allowed_paths", []), b.get("allowed_paths", [])
+    return sorted(set([x for x in pa if path_allowed(x, pb)] + [y for y in pb if path_allowed(y, pa)]))
+
+
+def chain_minutes(plan):
+    """Minutes from each task to the end of the longest chain that waits for it."""
+    waiting, out = {}, {}
+    for t in plan["tasks"]:
+        for d in t.get("depends_on", []):
+            waiting.setdefault(d, []).append(t["id"])
+    by_id = {t["id"]: t for t in plan["tasks"]}
+
+    def length(tid):
+        if tid not in out:
+            out[tid] = 0        # a cycle is refused by the plan check
+            out[tid] = budget(plan, by_id[tid]) + max((length(x) for x in waiting.get(tid, [])), default=0)
+        return out[tid]
+
+    return {tid: length(tid) for tid in by_id}
+
+
+def given_rounds(plan, rounds):
+    """The rounds the chatting agent wrote (writing and research tasks), with the reviews put in."""
+    by_id = {t["id"]: t for t in plan["tasks"]}
+    reviews = {t["reviews"]: t for t in plan["tasks"] if t["kind"] == "review" and t["reviews"] != "branch"}
+    out = []
+    for ids in rounds:
+        out.append([by_id[i] for i in ids])
+        checks = [reviews[i] for i in ids if i in reviews]
+        if checks:
+            out.append(checks)
+    return out + [[t] for t in plan["tasks"] if t["kind"] == "review" and t["reviews"] == "branch"]
+
+
+def check_schedule(plan, schedule):
+    """Refuse a split by the chatting agent that the run could not follow."""
+    work = {t["id"]: t for t in plan["tasks"] if t["kind"] != "review"}
+    ceiling = machine.policy()["parallel_limit"]
+    limit = min(int(plan.get("parallel_limit", ceiling)), ceiling)
+    per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
+    comp = components(plan)
+    for letter, strategy in list(zip("ABCD", STRATEGIES))[:len(offered(plan))]:
+        rounds = schedule.get(letter)
+        if not (isinstance(rounds, list) and all(isinstance(r, list) and r for r in rounds)):
+            raise Refused(f"{letter}: give a list of rounds, each a list of task ids")
+        ids = [i for r in rounds for i in r]
+        if sorted(map(str, ids)) != sorted(work):
+            raise Refused(f"{letter}: every task exactly once, no review ids: {', '.join(work)}")
+        done = set()
+        for r in rounds:
+            members = [work[i] for i in r]
+            for t in members:
+                free = t.get("file_after", []) if strategy.startswith("worktree") else []
+                early = [x for x in t.get("depends_on", []) if x in work and x not in done and x not in free]
+                if early:
+                    raise Refused(f"{letter}: {t['id']} waits for {', '.join(early)}")
+            writers = [t for t in members if repo_writer(t)]
+            if len(members) > (1 if strategy == "sequential" else limit):
+                raise Refused(f"{letter}: too many tasks in one round: {', '.join(r)}")
+            models = [(t["rows"][0]["cli"], t["rows"][0]["model"]) for t in members]
+            if any(models.count(m) > per_model for m in models):
+                raise Refused(f"{letter}: more than {per_model} tasks of one model in a round: {', '.join(r)}")
+            if strategy == "parallel":
+                if writers and len(writers) < len(members):
+                    raise Refused(f"{letter}: a writing task and a reading task share a folder: {', '.join(r)}")
+                for i, a in enumerate(writers):
+                    for b in writers[i + 1:]:
+                        if shared_paths(a, b):
+                            raise Refused(f"{letter}: {a['id']} and {b['id']} write the same files without worktrees")
+            if strategy == "worktree":
+                groups = [comp[t["id"]] for t in writers]
+                if any(groups.count(g) > GROUP_WRITERS for g in groups):
+                    raise Refused(f"{letter}: more than {GROUP_WRITERS} writing tasks of one group: {', '.join(r)}")
+            done |= set(r)
+
+
 def waves(plan, strategy):
-    """Planned rounds under a strategy, mechanical."""
+    """Planned rounds under a strategy: the chatting agent's when it gave them, else mechanical."""
+    given = (plan.get("schedule") or {}).get("ABCD"[STRATEGIES.index(strategy)])
+    if given:
+        return given_rounds(plan, given)
     comp = components(plan)
     ceiling = machine.policy()["parallel_limit"]
     limit = min(int(plan.get("parallel_limit", ceiling)), ceiling)
     per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
     model = lambda t: (t["rows"][0]["cli"], t["rows"][0]["model"])
     left, done, out = list(plan["tasks"]), set(), []
+    if strategy != "sequential":        # the longest chain first, so it is not left to the end
+        length = chain_minutes(plan)
+        left.sort(key=lambda t: -length[t["id"]])
     while left:
         members = []
         for t in left:
@@ -517,10 +604,12 @@ def waves(plan, strategy):
                 continue
             if len(members) >= (1 if strategy == "sequential" else limit):
                 break
-            if strategy == "parallel" and members and (repo_writer(t) or any(repo_writer(m) for m in members)):
+            if strategy == "parallel" and members and any(
+                    (repo_writer(t) != repo_writer(m)) or (repo_writer(t) and shared_paths(t, m)) for m in members
+                    if repo_writer(t) or repo_writer(m)):
                 continue
             if strategy == "worktree" and comp[t["id"]] not in ("draft", "base") \
-                    and any(comp[m["id"]] == comp[t["id"]] for m in members):
+                    and sum(comp[m["id"]] == comp[t["id"]] for m in members) >= GROUP_WRITERS:
                 continue
             if sum(model(m) == model(t) for m in members) >= per_model:
                 continue
@@ -652,7 +741,7 @@ TEXT = {
         "notrees": "No worktree or branch is created.",
         "drafts": "Drafts stay in the topic folder; they enter the project only on your word (`dta.py publish`).",
         "prop": "## Run strategy proposal", "phead": ["Pick", "Strategy", "Rounds (same round = parallel)", "Total min", "Git changes"],
-        "names": ["Sequential", "Parallel tasks, no worktree (a task writing into the repo runs alone)",
+        "names": ["Sequential", "Parallel tasks, no worktree (writing tasks run together only when they share no file)",
                   "Worktree groups (parallel worktrees, sequential inside)", "Worktree groups with parallel task worktrees inside"],
         "git": ["none", "none", "worktree + branch per group; the script commits and merges after review",
                 "worktree per group + task worktree per parallel writer; the script commits and merges after review"],
@@ -1587,14 +1676,18 @@ def preflight(topic, plan, args, host=None):
     strategy = plan.get("strategy")
     if strategy == "sequential" and mine:
         raise Refused(f"strategy is sequential: wait for {mine[0][0].name}")
-    if strategy == "parallel" and mine and (repo_writer(task) or any(r.get("writes_repo") for _, r in mine)):
-        raise Refused("strategy 'parallel' without worktrees: a writing task runs alone")
+    if strategy == "parallel":
+        for f, r in mine:
+            other = find_task(plan, f.name)
+            if (repo_writer(task) or r.get("writes_repo")) and not (
+                    repo_writer(task) and repo_writer(other) and not shared_paths(task, other)):
+                raise Refused(f"strategy 'parallel' without worktrees: {f.name} touches the same files or folder")
     if strategy == "worktree":
         comp = components(plan)
         busy = [f.name for f, _ in mine
                 if comp.get(f.name) == comp.get(task_id) and comp.get(task_id) not in ("draft", "base")]
-        if busy:
-            raise Refused(f"strategy 'worktree': tasks of one group run one at a time; wait for {busy[0]}")
+        if len(busy) >= GROUP_WRITERS:
+            raise Refused(f"strategy 'worktree': {GROUP_WRITERS} tasks of one group at a time; wait for {busy[0]}")
     if len(active) >= int(plan.get("parallel_limit", 3)):
         raise Refused(f"parallel limit reached ({len(active)} active)")
     per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
@@ -1612,10 +1705,13 @@ def preflight(topic, plan, args, host=None):
     for other in plan["tasks"]:
         done = last_run(topic, other["id"]) if other["id"] != task_id else {}
         if repo_writer(task) and repo_writer(other) and done.get("working_folder") == real and done.get("changed") \
-                and not task_complete(plan, topic, other):
+                and not task_complete(plan, topic, other) \
+                and (strategy != "parallel" or shared_paths(task, other)):
             raise Refused(f"the work of {other['id']} in this folder is not reviewed and settled yet: wait")
     for f, r in active:
-        if r.get("working_folder") == real and (task["writes"] or r.get("writes")):
+        apart = strategy == "parallel" and repo_writer(task) and r.get("writes_repo") \
+            and not shared_paths(task, find_task(plan, f.name))
+        if r.get("working_folder") == real and (task["writes"] or r.get("writes")) and not apart:
             raise Refused(f"folder {real} is shared with active run {f.name} and one of them writes")
     return task, row, slot, info[task_id], cwd, previous
 
@@ -1663,6 +1759,9 @@ def register(topic, plan, args, host_task_id=None, caller=None):
             "user_says": getattr(args, "user_says", None), "launched_at": now(), "process_id": None,
             "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": limit,
             "working_folder": os.path.realpath(cwd), "brief_sha": brief_sha,
+            "beside": [f.name for f, r in all_runs(topic.parent) if f.parent == topic and f.name != task["id"]
+                       and is_active(f, r) and r.get("writes_repo")
+                       and r.get("working_folder") == os.path.realpath(cwd)] if repo_writer(task) else [],
             "reviews_run": last_run(topic, target).get("run_id") if target else None,
             "baseline": snapshot(plan["base"] if task.get("draft") else cwd),
             "log": str(folder / "run.log"), "done_marker": str(folder / "done"), **extra,
@@ -1792,6 +1891,21 @@ def cmd_choose(a):
     if a.strategy not in offered(load_plan(a.topic, strict=False)):
         raise Refused("no task writes into the repository: there is nothing to put in a worktree; offer A or B")
     seen = static_part(path.read_text(encoding="utf-8"))
+    for t in raw["tasks"]:          # undo what an earlier choice dropped
+        back = raw.get("waived", {}).get(t["id"], [])
+        t["depends_on"] = t.get("depends_on", []) + [x for x in back if x not in t.get("depends_on", [])]
+        if back:
+            t["soft_after"] = [x for x in t.get("soft_after", []) if x not in back]
+    raw.pop("waived", None)
+    rounds = (raw.get("schedule") or {}).get("ABCD"[STRATEGIES.index(a.strategy)])
+    if rounds and a.strategy.startswith("worktree"):
+        at = {i: n for n, r in enumerate(rounds) for i in r}
+        for t in raw["tasks"]:
+            drop = [x for x in t.get("file_after", []) if at.get(x, -1) >= at.get(t["id"], -1)]
+            if drop:
+                t["depends_on"] = [x for x in t["depends_on"] if x not in drop]
+                t["soft_after"] = sorted(set(t.get("soft_after", [])) | set(drop))
+                raw.setdefault("waived", {})[t["id"]] = drop
     raw.update(strategy=a.strategy, strategy_quote=quote)
     write_json(a.topic / "plan.json", raw)
     plan = load_plan(a.topic, strict=True)
@@ -2051,7 +2165,12 @@ def cmd_check(a):
     elif not task["writes"] and changed:
         problems.append(f"read-only run changed files: {changed}")
     elif task["writes"]:
-        outside = [n for n in changed if not path_allowed(n, task["allowed_paths"])]
+        beside = []
+        for other in plan["tasks"]:     # writers that ran in this folder at the same time: their files are theirs
+            last = last_run(a.topic, other["id"]) if other["id"] != a.task else {}
+            if other["id"] in run.get("beside", []) or a.task in last.get("beside", []):
+                beside += other["allowed_paths"]
+        outside = [n for n in changed if not path_allowed(n, task["allowed_paths"]) and not path_allowed(n, beside)]
         if outside:
             problems.append(f"changes outside allowed paths: {outside}")
     verdict = "failed" if problems else "passed"

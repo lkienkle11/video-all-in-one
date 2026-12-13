@@ -17,7 +17,9 @@ Shape: [templates/tasks.json](templates/tasks.json). You describe; the script de
 | `skills`, `no_skill_reason`, `ripple_classes` | shown in the table |
 | `irreversible` | what cannot be undone (data, a shipped contract, deleting, production); the user approves it by name |
 
-Top level, only when needed: `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`, `final_review_effort`, `final_review_min`, `final_review_model` (the final review, this run only), `code_review_min` (adds step `CR`, the vendor's own code review of the whole change, before the final review `RF`, which then judges its findings), `code_review_model`, `code_review_effort` (of `CR` only; else the final review's). `CR` goes only to a vendor with its own review command; none is reported, never replaced by a plain read.
+Top level, only when needed: `append_only` (paths where tasks only add lines, such as translation or test files: sharing one does not order the tasks in worktrees; a merge conflict stops and asks), `setup_command` (for new worktrees), `skill_resolution`, `delivery` ([skill-delivery.md](skill-delivery.md)), `parallel_limit`, `per_model_limit`, `final_review_effort`, `final_review_min`, `final_review_model` (the final review, this run only), `code_review_min` (adds step `CR`, the vendor's own code review of the whole change, before the final review `RF`, which then judges its findings), `code_review_model`, `code_review_effort` (of `CR` only; else the final review's). `CR` goes only to a vendor with its own review command; none is reported, never replaced by a plain read.
+
+When the user asks the chatting agent to split the tasks, it writes `<topic>/schedule.json`: rounds of task ids for each letter; the script checks them and shows the minutes.
 
 To change tasks later, edit this file and run the orchestrator. A task that already ran keeps its work and files: add a new task instead.
 

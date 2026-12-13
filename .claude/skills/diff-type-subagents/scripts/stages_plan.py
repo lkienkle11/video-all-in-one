@@ -23,6 +23,10 @@ def may_ask(mode, question_id):
 
 
 NO_ADVICE = "(To the agent: Give no advice on which to pick. The user chooses.)"
+SPLITTER = """Who splits the tasks into the ways to run (A, B, C, D)?
+- script: the script works out the rounds from the files and dependencies of each task and shows every option.
+- agent: the chatting agent analyzes the tasks and writes the rounds of every option; the script checks them and shows the minutes.
+(To the agent: ask this with AskUserQuestion, or your host's own question tool; without one, ask in text.)"""
 
 
 def section(text, heading):
@@ -95,6 +99,41 @@ def approve(ctx, quote):
     store.save_topic(ctx.topic, state)
 
 
+def take_schedule(ctx):
+    """Read the chatting agent's split into the plan; a DO block when there is none or it cannot run."""
+    path = ctx.topic / "schedule.json"
+    raw = dta.read_json(ctx.topic / "plan.json")
+    raw.pop("schedule", None)
+    why = "There is no split yet."
+    try:
+        if path.exists():
+            given = dta.read_json(path)
+            dta.check_schedule(dta.load_plan(ctx.topic), given)
+            raw["schedule"] = given
+    except Refused as exc:
+        why = str(exc)
+    dta.write_json(ctx.topic / "plan.json", raw)
+    if raw.get("schedule"):
+        return None
+    return Block("DO", f"{why}\nThe user asked you to split the tasks. Read what each task writes and uses in "
+                       f"{ctx.topic / 'tasks.json'} and {ctx.topic / 'plan.json'}, then write {path}: "
+                       '{"A": [["T1"], ["T2"]], "B": [...], "C": [...], "D": [...]}, rounds of task ids without '
+                       "reviews (same round = parallel). A: one at a time. B: no worktree, so tasks of a round share "
+                       "no file. C: at most two writing tasks of a group per round. D: as many as the limits allow. "
+                       "C and D may put tasks that only share a file in one round; the merge can then conflict.",
+                 ctx.cmd())
+
+
+def answer_splitter(ctx, q, a):
+    state = store.topic_state(ctx.topic)
+    state["splitter"] = a.choice
+    store.save_topic(ctx.topic, state)
+    raw = dta.read_json(ctx.topic / "plan.json")        # the letters are asked again for this split
+    for key in ("strategy", "strategy_quote", "schedule"):
+        raw.pop(key, None)
+    dta.write_json(ctx.topic / "plan.json", raw)
+
+
 def choose(ctx, strategy, quote):
     call(dta.cmd_choose, topic=ctx.topic, next=None, strategy=strategy, quote=quote)
 
@@ -116,6 +155,14 @@ def plan_stage(ctx):
                 choose(ctx, "sequential", said)
             approve(ctx, said)
             return None
+        single = len(plan["tasks"]) == 1 and not dta.repo_writer(plan["tasks"][0])
+        splitter = store.topic_state(ctx.topic).get("splitter")
+        if not splitter and not single:
+            return ask(ctx, "splitter", SPLITTER, ["script", "agent"])
+        if splitter == "agent" and not plan.get("strategy"):
+            wrong = take_schedule(ctx)
+            if wrong:
+                return wrong
         table = render(ctx)
         if not plan.get("strategy"):
             if len(plan["tasks"]) == 1 and not dta.repo_writer(plan["tasks"][0]):
@@ -209,5 +256,5 @@ def answer_checkpoints(ctx, q, a):
     store.save_topic(ctx.topic, state)
 
 
-HANDLERS = {"strategy": answer_strategy, "approve": answer_approve, "mode": answer_mode,
+HANDLERS = {"splitter": answer_splitter, "strategy": answer_strategy, "approve": answer_approve, "mode": answer_mode,
             "checkpoints": answer_checkpoints}

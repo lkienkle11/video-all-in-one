@@ -55,7 +55,7 @@ class OneFolderOneUnreviewedWriter(unittest.TestCase):
                 p.orch("answer", "--choice", "approve", "--quote", "approved")
                 seen = drive.drive(p, topic, mode="2", stop_at="next")
                 starts = [x for out in seen for x in out.split() if x in ("T2", "RT1")]
-                if letter != "D":
+                if letter == "A":       # C and D give T1 and T2 their own worktrees and run them together
                     self.assertLess(starts.index("RT1"), starts.index("T2"), letter)
 
     def test_a_refused_merge_is_said(self):

@@ -15,7 +15,8 @@ KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setu
 # what the task list may say about the whole plan
 DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit", "final_review_effort",
             "final_review_min", "final_review_model", "code_review_min",
-            "code_review_model", "code_review_effort")
+            "code_review_model", "code_review_effort",
+            "append_only")
 
 
 def weight(task, failures=0):
@@ -47,20 +48,20 @@ def reaches(after, start, goal):
     return False
 
 
-def edges(tasks):
+def edges(tasks, append_only=()):
     """[{task, after, why}], at most one per pair. Files and shared things go earlier-listed first."""
     ids = [t["id"] for t in tasks]
     if len(ids) != len(set(ids)):
         raise Refused("task ids are not unique")
     after, out = {i: [] for i in ids}, []
 
-    def add(task, other, why):
+    def add(task, other, why, kind="order"):
         if other in after[task]:
             return
         if task == other or reaches(after, other, task):
             raise Refused(f"dependency cycle between {task} and {other}: {why}")
         after[task].append(other)
-        out.append({"task": task, "after": other, "why": why})
+        out.append({"task": task, "after": other, "why": why, "kind": kind})
 
     for t in tasks:
         for item in t.get("after") or []:
@@ -82,6 +83,8 @@ def edges(tasks):
             if reaches(after, x, y) or reaches(after, y, x):
                 continue
             both = overlap(a.get("writes") or [], b.get("writes") or [])
+            added = [p for p in both if not dta.path_allowed(p, list(append_only))]
+            soft, both = bool(both) and not added, added      # lines only added: no order from that alone
             read = overlap(a.get("writes") or [], b.get("reads") or [])
             written = overlap(a.get("reads") or [], b.get("writes") or [])
             shared = sorted(set(a.get("shared") or []) & set(b.get("shared") or []))
@@ -90,7 +93,9 @@ def edges(tasks):
                    f"{y} writes {', '.join(written)}, which {x} reads" if written else
                    f"they share {', '.join(shared)}" if shared else None)
             if why:
-                add(y, x, why)
+                add(y, x, why, "files" if both and not (read or written or shared) else "order")
+            elif soft:
+                out.append({"task": y, "after": x, "why": f"both add lines to shared files", "kind": "soft"})
     return out
 
 
@@ -129,6 +134,9 @@ def shapes(tasks_doc):
     for key in ("final_review_effort", "code_review_effort"):
         if tasks_doc.get(key) is not None and tasks_doc[key] not in steps.EFFORTS:
             raise Refused(f"'{key}' must be one of {steps.EFFORTS}")
+    shared = tasks_doc.get("append_only", [])
+    if not (isinstance(shared, list) and all(isinstance(x, str) for x in shared)):
+        raise Refused("'append_only' is a list of paths")
     for key in ("final_review_min", "code_review_min"):
         minutes("tasks.json", key, tasks_doc.get(key))
     for key in ("final_review_model", "code_review_model"):
@@ -150,9 +158,13 @@ def build_plan(tasks_doc, old_plan, base):
     shapes(tasks_doc)
     given = tasks_doc["tasks"]
     tasks = [planned(t) for t in given]
-    found = edges(given)
+    found = edges(given, tasks_doc.get("append_only") or ())
     for t in tasks:
-        t["depends_on"] = [e["after"] for e in found if e["task"] == t["id"]]
+        t["depends_on"] = [e["after"] for e in found if e["task"] == t["id"] and e["kind"] != "soft"]
+        for key, kind in (("file_after", "files"), ("soft_after", "soft")):
+            linked = [e["after"] for e in found if e["task"] == t["id"] and e["kind"] == kind]
+            if linked:
+                t[key] = linked
     old = {t["id"]: t for t in (old_plan or {}).get("tasks", [])}
     same = set()
     for t in tasks:
@@ -172,6 +184,8 @@ def build_plan(tasks_doc, old_plan, base):
         rid, target = review["id"], review.get("reviews")
         if rid == "CR" and not plan.get("code_review_min"):
             return False
+        if target == "branch" and any(t["id"] not in same for t in tasks):
+            return False        # a writer may change, and the reviewer must be another vendor
         want = steps.review_settings(plan, rid, target, by_id.get(target, {}))
         return all(review.get(k) == want.get(k) for k in steps.REVIEW_KEYS)
 
