@@ -84,6 +84,29 @@ class AgentSplit(unittest.TestCase):
                 dta.check_schedule(self.plan, bad)
 
 
+class FollowRounds(unittest.TestCase):
+    """A dropped file link must not drop the order two other tasks only had through it."""
+
+    def raw(self):
+        stored = [task("A", ["i"]), task("B", ["i", "b"], after=["A"], file_after=["A"]),
+                  task("C", ["i", "b"], after=["B"])]
+        return {"tasks": [{k: v for k, v in t.items() if k not in ("writes", "kind")} for t in stored]}
+
+    def links(self, raw):
+        return {t["id"]: (sorted(t["depends_on"]), sorted(t.get("soft_after", []))) for t in raw["tasks"]}
+
+    def test_the_order_of_the_rounds_replaces_the_broken_chain(self):
+        raw = self.raw()
+        dta.follow_rounds(raw, [["A", "B"], ["C"]])
+        self.assertEqual(self.links(raw), {"A": ([], []), "B": ([], ["A"]), "C": (["A", "B"], [])})
+
+    def test_another_choice_starts_from_the_declared_links_again(self):
+        raw = self.raw()
+        dta.follow_rounds(raw, [["A", "B"], ["C"]])
+        dta.follow_rounds(raw, None)
+        self.assertEqual(self.links(raw), {"A": ([], []), "B": (["A"], []), "C": (["B"], [])})
+
+
 class Asked(unittest.TestCase):
     def start(self, p):
         topic = p.task_list("2026-01-01-test", {"id": "T1", "title": "one", "work": "code", "writes": ["src/a.txt"]},

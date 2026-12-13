@@ -1879,6 +1879,47 @@ def cmd_render(a):
     show(a, block, plan_hash(a.topic))
 
 
+def follow_rounds(raw, rounds):
+    """With worktrees the chatting agent's rounds decide the order of tasks that only share files: a link inside
+    one round is dropped (soft_after), and tasks in different rounds wait for the earlier one. rounds=None only
+    undoes what an earlier choice changed."""
+    by_id = {t["id"]: t for t in raw["tasks"]}
+    for tid, was in raw.pop("relinked", {}).items():
+        by_id[tid]["depends_on"], by_id[tid]["soft_after"] = list(was[0]), list(was[1])
+    if not rounds:
+        return
+    at = {i: n for n, r in enumerate(rounds) for i in r}
+    was = {tid: [list(by_id[tid].get("depends_on", [])), list(by_id[tid].get("soft_after", []))] for tid in at}
+    for tid in at:
+        t = by_id[tid]
+        t["depends_on"] = [x for x in t.get("depends_on", [])
+                           if x not in t.get("file_after", []) or at.get(x, -1) < at[tid]]
+
+    def waits(start, goal):
+        todo, seen = [start], set()
+        while todo:
+            for d in by_id.get(todo.pop(), {}).get("depends_on", []):
+                if d == goal:
+                    return True
+                if d not in seen:
+                    seen.add(d)
+                    todo.append(d)
+        return False
+
+    listed = [t["id"] for t in raw["tasks"]]
+    order = sorted(at, key=lambda i: (at[i], listed.index(i)))
+    for n, late in enumerate(order):
+        for early in order[:n]:
+            a, b = by_id[early], by_id[late]
+            if a.get("draft") or b.get("draft") \
+                    or not shared_paths(a, b) or waits(late, early) or waits(early, late):
+                continue
+            key = "depends_on" if at[early] < at[late] else "soft_after"
+            if early not in b.get(key, []) and late not in a.get(key, []):
+                b[key] = b.get(key, []) + [early]
+    raw["relinked"] = was
+
+
 def cmd_choose(a):
     asked_for(a.topic)
     path = a.topic / "assignments.md"
@@ -1891,21 +1932,8 @@ def cmd_choose(a):
     if a.strategy not in offered(load_plan(a.topic, strict=False)):
         raise Refused("no task writes into the repository: there is nothing to put in a worktree; offer A or B")
     seen = static_part(path.read_text(encoding="utf-8"))
-    for t in raw["tasks"]:          # undo what an earlier choice dropped
-        back = raw.get("waived", {}).get(t["id"], [])
-        t["depends_on"] = t.get("depends_on", []) + [x for x in back if x not in t.get("depends_on", [])]
-        if back:
-            t["soft_after"] = [x for x in t.get("soft_after", []) if x not in back]
-    raw.pop("waived", None)
     rounds = (raw.get("schedule") or {}).get("ABCD"[STRATEGIES.index(a.strategy)])
-    if rounds and a.strategy.startswith("worktree"):
-        at = {i: n for n, r in enumerate(rounds) for i in r}
-        for t in raw["tasks"]:
-            drop = [x for x in t.get("file_after", []) if at.get(x, -1) >= at.get(t["id"], -1)]
-            if drop:
-                t["depends_on"] = [x for x in t["depends_on"] if x not in drop]
-                t["soft_after"] = sorted(set(t.get("soft_after", [])) | set(drop))
-                raw.setdefault("waived", {})[t["id"]] = drop
+    follow_rounds(raw, rounds if a.strategy.startswith("worktree") else None)
     raw.update(strategy=a.strategy, strategy_quote=quote)
     write_json(a.topic / "plan.json", raw)
     plan = load_plan(a.topic, strict=True)
