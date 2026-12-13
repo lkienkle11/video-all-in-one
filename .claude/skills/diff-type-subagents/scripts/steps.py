@@ -219,6 +219,14 @@ def set_chain(task, first, pool, weight):
             rows.append(row_of(found[0], weight, role))
         else:
             task[f"no_{role}_reason"] = "no other model on this machine fits"
+    # the task's own 'effort' wins over the one from its weight; a model that lacks that level keeps its own
+    want = task.get("effort")
+    if want:
+        banned = machine.policy()["banned_efforts"]
+        for r in rows:
+            have = machine.model_info(f"{r['cli']}:{r['model']}").get("efforts") or []
+            if want in have and want not in banned:
+                r["effort"] = want
     task["rows"] = rows
 
 
@@ -291,7 +299,13 @@ def split(topic, raw, base, again=False, ask_first=True):
         if target not in covered:
             if rid in by_id:
                 raise Refused(f"cannot add the review of {target}: the id {rid} is taken")
-            tasks.append({"id": rid, "work": "review", "reviews": target})
+            review = {"id": rid, "work": "review", "reviews": target}
+            mine = by_id.get(target, {})   # the task may name the model and effort of its own review
+            if mine.get("review_model"):
+                review["review_model"] = mine["review_model"]
+            if mine.get("review_effort"):
+                review["effort"] = mine["review_effort"]
+            tasks.append(review)
 
     for t in [t for t in tasks if t["work"] == "review"]:
         t.setdefault("kind", "review")
@@ -300,6 +314,12 @@ def split(topic, raw, base, again=False, ask_first=True):
             continue
         worst = max(targets, key=lambda w: TIERS.index(w["weight"]))
         t.setdefault("weight", worst["weight"])
+        # the plan may set the final review's effort for this run only; a changed value picks its rows again
+        if t["reviews"] == "branch" and t.get("effort") != plan.get("final_review_effort"):
+            t.pop("rows", None)
+            t.pop("effort", None)
+            if plan.get("final_review_effort"):
+                t["effort"] = plan["final_review_effort"]
         if t.get("rows") or t.get("by") == "self":
             continue
         if worst.get("by") == "self":
@@ -313,6 +333,11 @@ def split(topic, raw, base, again=False, ask_first=True):
         limit = named_limit(topic, targets)
         allowed = lambda found: [c for c in found if not limit or c["key"] in limit]
         found = allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family))
+        if t.get("review_model"):
+            found = [c for c in found if c["key"] == t["review_model"]]
+            if not found:
+                problems[t["id"]] = f"{t['review_model']} cannot review {t['reviews']} (another vendor than the writer, confirmed)"
+                continue
         if not found:
             found = allowed(candidates(base, "review", t["weight"], caps=caps))
             if not found:
