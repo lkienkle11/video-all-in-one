@@ -233,6 +233,8 @@ pub enum Text {
     ExportFailureReadMedia,
     ExportFailureContainerMismatch,
     ExportFailureStreamMismatch,
+    PreviewAudioFailed,
+    PreviewAudioRetry,
     InputSelectAll,
 }
 
