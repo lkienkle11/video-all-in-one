@@ -590,7 +590,7 @@ fn scroll_inspector(cx: &mut TestAppContext, ui: &Window, delta: f32) {
 
 /// Whether the whole element is inside the scrolling part of the inspector.
 fn shown_in_inspector(cx: &mut TestAppContext, ui: &Window, id: &str) -> bool {
-    let top = find(cx, ui, "inspector-title").unwrap().bounds().bottom();
+    let top = find(cx, ui, "inspector-content").unwrap().bounds().top();
     let bottom = find(cx, ui, "workspace-inspector")
         .unwrap()
         .bounds()
@@ -600,9 +600,18 @@ fn shown_in_inspector(cx: &mut TestAppContext, ui: &Window, id: &str) -> bool {
 }
 
 /// Gives `path` enough segments to make the inspector much taller than the window.
-fn four_segments(cx: &mut TestAppContext, ui: &Window, path: &Path) {
-    let draft = rows(&[("0", "1"), ("1", "2"), ("2", "3"), ("3", "4")]);
-    assert_eq!(draft.times.list().segments().len(), 4);
+fn eight_segments(cx: &mut TestAppContext, ui: &Window, path: &Path) {
+    let draft = rows(&[
+        ("0", "1"),
+        ("1", "2"),
+        ("2", "3"),
+        ("3", "4"),
+        ("4", "5"),
+        ("5", "6"),
+        ("6", "7"),
+        ("7", "8"),
+    ]);
+    assert_eq!(draft.times.list().segments().len(), 8);
     cx.update(|cx| {
         ui.state.update(cx, |state, cx| {
             state.edit_draft(path, cx, |current| *current = draft)
@@ -615,9 +624,9 @@ fn four_segments(cx: &mut TestAppContext, ui: &Window, path: &Path) {
 async fn process_all_scrolls_to_the_invalid_field_at_the_minimum_size(cx: &mut TestAppContext) {
     let ui = open_at_size(cx, "ui-scroll", 960., 600.);
     let first = add_source(cx, &ui, "first.mp4").await;
-    four_segments(cx, &ui, &first);
+    eight_segments(cx, &ui, &first);
     let second = add_source(cx, &ui, "second.mp4").await;
-    four_segments(cx, &ui, &second);
+    eight_segments(cx, &ui, &second);
     type_into(cx, &ui, "segment-1-end", "nope");
     select(cx, &ui, &first);
     // The button is below the segments: reaching it moves the inputs out of sight.

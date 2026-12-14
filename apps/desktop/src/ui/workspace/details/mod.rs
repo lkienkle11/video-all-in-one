@@ -1,62 +1,18 @@
-//! The selected video's summary and details dialog.
-
-mod dialog;
-
-pub use dialog::full_text;
+//! The right panel: segments, export settings and export actions.
 
 use super::{export_panel::ExportPanel, layout::Layout, segments::DetailsTab, WorkspaceView};
-use crate::{state::Source, ui::settings::label};
+use crate::ui::settings::label;
 use gpui_kit::{
     component::{
-        button::Button,
         tab::{Tab, TabBar},
         ActiveTheme, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    Context, FocusHandle, IntoElement, TestSupportExt, Window,
+    Context, IntoElement, TestSupportExt, Window,
 };
 use std::path::Path;
-use vaio_core::{
-    domain::{
-        media::{MediaInfo, VideoStream},
-        time::TimeUnit,
-    },
-    i18n::{tr, tr_fmt, Language, Text},
-};
-
-/// The facts used to choose and edit a video, using the default time unit.
-pub fn summary(info: &MediaInfo, language: Language) -> Vec<String> {
-    summary_in(info, language, TimeUnit::Seconds, true)
-}
-
-fn summary_in(
-    info: &MediaInfo,
-    language: Language,
-    unit: TimeUnit,
-    include_secondary: bool,
-) -> Vec<String> {
-    let mut lines = vec![info.duration.format(unit)];
-    if let Some(video) = &info.video {
-        lines.extend(resolution(video));
-        if include_secondary {
-            lines.extend(frame_rate(video, language));
-        }
-    }
-    if include_secondary {
-        lines.extend(file_size(info));
-    }
-    match info.audio.len() {
-        0 => lines.push(tr(language, Text::DetailsNoAudio).into()),
-        1 => {}
-        count => lines.push(tr_fmt(
-            language,
-            Text::DetailsAudioCount,
-            &[&count.to_string()],
-        )),
-    }
-    lines
-}
+use vaio_core::i18n::{tr, Text};
 
 /// Picks one readable name for the detected container, using a matching extension for aliases.
 pub fn container_name(format_name: &str, path: &Path) -> String {
@@ -74,39 +30,6 @@ pub fn container_name(format_name: &str, path: &Path) -> String {
         "asf" => "ASF".into(),
         _ => format.to_ascii_uppercase(),
     }
-}
-
-fn resolution(video: &VideoStream) -> Option<String> {
-    (video.width > 0 && video.height > 0).then(|| format!("{} × {}", video.width, video.height))
-}
-
-fn frame_rate(video: &VideoStream, language: Language) -> Option<String> {
-    let (numerator, denominator) = video.frame_rate?;
-    if numerator == 0 || denominator == 0 {
-        return None;
-    }
-    let rate = f64::from(numerator) / f64::from(denominator);
-    let decimal = format!("{rate:.2}");
-    let value = if rate < 0.01 {
-        format!("{rate:.2e}")
-    } else {
-        decimal
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    };
-    Some(tr_fmt(language, Text::DetailsFps, &[&value]))
-}
-
-fn file_size(info: &MediaInfo) -> Option<String> {
-    let bytes = info.file_size.filter(|bytes| *bytes > 0)?;
-    let (divisor, unit) = match bytes {
-        0..1_000 => return Some(format!("{bytes}\u{a0}B")),
-        1_000..1_000_000 => (1_000., "kB"),
-        1_000_000..1_000_000_000 => (1_000_000., "MB"),
-        _ => (1_000_000_000., "GB"),
-    };
-    Some(format!("{:.1}\u{a0}{unit}", bytes as f64 / divisor))
 }
 
 /// Moves focus to the nearest mounted focusable ancestor when a focused element unmounts.
@@ -128,13 +51,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> impl IntoElement {
-    let focus = window
-        .use_keyed_state("details-open-focus", cx, |_, cx| cx.focus_handle())
-        .read(cx)
-        .clone();
-    let settings = view.settings.read(cx);
-    let language = settings.language();
-    let unit = settings.time_unit();
+    let language = view.settings.read(cx).language();
     let tabbed = layout.details_tabs;
     let was_tabbed = window.use_keyed_state("details-was-tabbed", cx, |_, _| tabbed);
     let inspector_focus = window
@@ -178,16 +95,14 @@ pub(super) fn render(
         .v_flex()
         .size_full()
         .min_w_0()
-        .child(match source {
-            Some(source) => {
-                render_summary(source, language, unit, !tabbed, focus).into_any_element()
-            }
-            None => label("inspector-title", tr(language, Text::InspectorTitle))
-                .min_w_0()
-                .px_3()
-                .py_1()
-                .font_semibold()
-                .into_any_element(),
+        .when(source.is_none(), |this| {
+            this.child(
+                label("inspector-title", tr(language, Text::InspectorTitle))
+                    .min_w_0()
+                    .px_3()
+                    .py_1()
+                    .font_semibold(),
+            )
         })
         .when(tabbed, |this| {
             this.child(
@@ -259,50 +174,5 @@ pub(super) fn render(
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .child(ExportPanel::actions(view.export.clone())),
-        )
-}
-
-fn render_summary(
-    source: &Source,
-    language: Language,
-    unit: TimeUnit,
-    include_secondary: bool,
-    focus: FocusHandle,
-) -> impl IntoElement {
-    let path = source.path().to_owned();
-    let info = source.info().clone();
-    let lines = summary_in(&info, language, unit, include_secondary);
-    div()
-        .id("inspector-title")
-        .test_support()
-        .v_flex()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .gap_1()
-        .px_3()
-        .py_1()
-        .child(
-            div()
-                .id("inspector-streams")
-                .test_support()
-                .aria_label(lines.join("\n"))
-                .w_full()
-                .min_w_0()
-                .text_sm()
-                .child(lines.join(" · ")),
-        )
-        .child(
-            Button::new("details-open")
-                .label(tr(language, Text::DetailsOpen))
-                .w_full()
-                .min_w_0()
-                .track_focus(&focus)
-                .on_click(move |_, window, cx| {
-                    // GPUI Kit buttons leave focus unchanged on mouse clicks. Give the
-                    // modal a restoration target for both mouse and keyboard activation.
-                    focus.focus(window, cx);
-                    dialog::open(&path, &info, language, unit, window, cx);
-                }),
         )
 }
