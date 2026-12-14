@@ -206,6 +206,8 @@ pub fn text(text: Text) -> &'static str {
         Text::InputCut => "Cut",
         Text::InputCopy => "Copy",
         Text::InputPaste => "Paste",
+        Text::PreviewAudioFailed => "Couldn’t play the preview sound.",
+        Text::PreviewAudioRetry => "Try again",
         Text::InputSelectAll => "Select All",
         Text::ExportFailureDurationMismatch => "The exported file’s duration doesn’t match.",
         Text::ExportFailureKeyframeUnavailable => {

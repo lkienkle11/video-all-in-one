@@ -362,3 +362,18 @@ fn seeking_to_the_end_while_paused_reports_at_end() {
     );
     assert!(!at_end_at_zero, "seeking to 0 must clear at_end()");
 }
+
+#[test]
+fn with_log_file_creates_the_mpv_log_at_the_given_path() {
+    let dir = std::env::temp_dir().join(format!("vaio-mpv-log-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("mpv.log");
+    let _ = std::fs::remove_file(&path);
+    let player = MpvPlayer::new(64, 48)
+        .unwrap()
+        .with_log_file(&path)
+        .unwrap();
+    drop(player);
+    assert!(path.exists(), "mpv should create the log file at {path:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
