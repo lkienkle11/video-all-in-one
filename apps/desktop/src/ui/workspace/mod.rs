@@ -34,6 +34,7 @@ use vaio_platform::file_dialog::pick_video_files;
 
 pub mod details;
 mod export_panel;
+pub use export_panel::RevealFolder;
 mod job_queue_panel;
 pub mod layout;
 mod preview;

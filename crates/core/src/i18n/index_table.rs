@@ -206,7 +206,12 @@ pub(super) fn index(t: Text) -> usize {
         Text::PreviewAudioFailed => 199,
         Text::PreviewAudioRetry => 200,
         Text::InputSelectAll => 201,
-        Text::SettingsReleaseHistory => 202,
-        Text::ReleaseHistoryTitle => 203,
+        Text::ExportBusy => 202,
+        Text::ExportThisVideo => 203,
+        Text::ExportAgainTitle => 204,
+        Text::ExportAgainOpen => 205,
+        Text::ExportAgainNew => 206,
+        Text::SettingsReleaseHistory => 207,
+        Text::ReleaseHistoryTitle => 208,
     }
 }

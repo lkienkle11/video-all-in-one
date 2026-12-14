@@ -7,11 +7,14 @@ use crate::ports::{
     JobStore, StoreError,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::{runtime::Handle, sync::Semaphore, task::spawn_blocking};
 use tokio_util::sync::CancellationToken;
+
+#[path = "job_scheduler_retry.rs"]
+mod retry;
 
 /// Opaque work saved durably before it becomes eligible to run.
 #[derive(Clone)]
@@ -56,6 +59,8 @@ struct Queue {
     encodes: Arc<Semaphore>,
     // Serializes state decisions, token registration, and events with durable writes.
     active: Mutex<HashMap<JobId, CancellationToken>>,
+    // Retries accepted but not finished. Never held across other work, so a UI may read it.
+    retrying: Mutex<HashSet<JobId>>,
 }
 
 impl JobScheduler {
@@ -79,6 +84,7 @@ impl JobScheduler {
                 downloads: Arc::new(Semaphore::new(limits.downloads)),
                 encodes: Arc::new(Semaphore::new(limits.encodes)),
                 active: Mutex::default(),
+                retrying: Mutex::default(),
             }),
         }
     }
@@ -189,33 +195,6 @@ impl JobScheduler {
             }
         });
     }
-
-    /// Cleans only runner-owned temporary files, then requeues the same failed logical work.
-    /// Cleanup errors leave the original Failed state and payload untouched.
-    pub fn retry(&self, id: JobId) {
-        self.inner.command(id, move |queue| {
-            let mut active = queue.lock()?;
-            let mut job = queue.store.get(id)?.job;
-            if job.state() != JobState::Failed {
-                return Err(StoreError::InvalidTransition(InvalidTransition {
-                    from: job.state(),
-                    to: JobState::Queued,
-                }));
-            }
-            queue
-                .runner
-                .cleanup_temp(&job)
-                .map_err(|error| StoreError::Backend(error.to_string()))?;
-            queue.store.transition(id, JobState::Queued, None)?;
-            job.transition(JobState::Queued, None)
-                .map_err(StoreError::InvalidTransition)?;
-            queue
-                .events
-                .send(JobEvent::StateChanged(id, JobState::Queued));
-            queue.schedule(job, &mut active);
-            Ok(())
-        });
-    }
 }
 
 impl Queue {
@@ -223,6 +202,13 @@ impl Queue {
         self.active
             .lock()
             .map_err(|_| StoreError::Backend("scheduler state lock poisoned".into()))
+    }
+
+    fn retrying(&self) -> MutexGuard<'_, HashSet<JobId>> {
+        // Each use is a single set operation, so a poisoned set is still consistent.
+        self.retrying
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     fn command(

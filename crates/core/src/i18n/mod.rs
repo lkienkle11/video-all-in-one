@@ -237,6 +237,11 @@ pub enum Text {
     PreviewAudioFailed,
     PreviewAudioRetry,
     InputSelectAll,
+    ExportBusy,
+    ExportThisVideo,
+    ExportAgainTitle,
+    ExportAgainOpen,
+    ExportAgainNew,
     SettingsReleaseHistory,
     ReleaseHistoryTitle,
 }

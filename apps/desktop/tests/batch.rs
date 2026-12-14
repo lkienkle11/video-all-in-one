@@ -13,7 +13,7 @@ use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
-        job::{JobKind, JobState},
+        job::{JobId, JobKind, JobState},
         media::MediaInfo,
         time::{TimeMs, TimeUnit},
     },
@@ -24,6 +24,7 @@ use vaio_core::{
     settings::Settings,
     update::UpdateState,
 };
+use vaio_desktop::commands::export::{repeat_action, RepeatAction};
 use vaio_desktop::{
     commands::{
         batch::{first_invalid, outcome_message, process_all, BatchInput, InvalidField},
@@ -157,7 +158,7 @@ fn process_all_creates_one_job_per_configured_source() {
         input(&f, "d.mp4", Some(rows(&[("1", "2"), ("nope", "3")]))),
     ];
 
-    let outcome = process_all(f.scheduler(), &inputs).unwrap();
+    let outcome = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap();
 
     // c.mp4 has a segment beyond duration and d.mp4 has an unparseable segment:
     // export_segments rejects both sources instead of silently dropping bad rows.
@@ -191,7 +192,7 @@ fn sources_without_segments_are_skipped_with_a_message() {
         input(&f, "c.mp4", Some(rows(&[]))),
     ];
 
-    let outcome = process_all(f.scheduler(), &inputs).unwrap();
+    let outcome = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap();
 
     assert_eq!(outcome.jobs.len(), 1);
     assert_eq!(outcome.skipped, 2);
@@ -207,7 +208,7 @@ fn sources_without_segments_are_skipped_with_a_message() {
     )));
     assert_ne!(english, vietnamese);
 
-    let nothing = process_all(f.scheduler(), &inputs[1..]).unwrap();
+    let nothing = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs[1..]).unwrap();
     assert!(nothing.jobs.is_empty());
     assert_eq!(nothing.skipped, 2);
     assert_eq!(f.store.list().unwrap().len(), 1);
@@ -223,7 +224,7 @@ fn a_source_that_fails_planning_submits_nothing_and_is_named() {
         input(&f, "b.mp4", Some(bad)),
     ];
 
-    let error = process_all(f.scheduler(), &inputs).unwrap_err();
+    let error = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap_err();
 
     assert_eq!(error.source, Some(f.dir.join("b.mp4")));
     assert!(matches!(error.error, ExportCommandError::Plan(_)));
@@ -239,7 +240,7 @@ fn sources_sharing_a_default_folder_get_different_folders() {
         input(&f, "a.mov", Some(rows(&[("0", "3")]))),
     ];
 
-    process_all(f.scheduler(), &inputs).unwrap();
+    process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap();
 
     let (_, _, first) = payload(&f, 0);
     let (_, _, second) = payload(&f, 1);
@@ -259,7 +260,7 @@ fn batch_skips_a_missing_source_and_reports_it() {
         },
     ];
 
-    let outcome = process_all(f.scheduler(), &inputs).unwrap();
+    let outcome = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap();
 
     assert_eq!(outcome.jobs.len(), 1);
     // A video that is gone is not "without segments": it is named on its own.
@@ -290,7 +291,7 @@ fn a_source_with_an_unwritable_folder_queues_nothing_for_the_whole_batch() {
         input(&f, "b.mp4", Some(draft)),
     ];
 
-    let error = process_all(f.scheduler(), &inputs).unwrap_err();
+    let error = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap_err();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     assert_eq!(error.source, Some(f.dir.join("b.mp4")));
@@ -523,9 +524,14 @@ async fn process_all_stops_on_the_invalid_field_of_another_source_and_shows_it(
 #[gpui_kit::test]
 async fn process_all_is_clickable_when_the_only_segment_has_a_field_error(cx: &mut TestAppContext) {
     let ui = open(cx, "ui-only-invalid");
+    add_source(cx, &ui, "other.mp4").await;
+    click(cx, &ui, "segment-add".into());
     add_source(cx, &ui, "only.mp4").await;
     let button = |cx: &mut TestAppContext| find(cx, &ui, "process-all-button").unwrap().disabled();
-    assert_eq!(button(cx), Some(true), "nothing to process yet");
+    assert!(
+        find(cx, &ui, "process-all-button").is_none(),
+        "one video with cuts"
+    );
     click(cx, &ui, "segment-add".into());
     type_into(cx, &ui, "segment-1-start", "nope");
     assert_ne!(button(cx), Some(true));
@@ -643,4 +649,70 @@ async fn process_all_scrolls_to_the_invalid_field_at_the_minimum_size(cx: &mut T
     // It scrolls once: the user can still move away from the field.
     scroll_inspector(cx, &ui, -10_000.);
     assert!(!shown_in_inspector(cx, &ui, "segment-1-end"));
+}
+
+#[test]
+fn identical_export_is_not_queued_twice() {
+    let stored = ExportJobPayload {
+        source: PathBuf::from("/v/clip.mp4"),
+        segments: vec![(0, 1_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Separate,
+        out_dir: PathBuf::from("/v/clip-export"),
+        stem: "clip".into(),
+    };
+    let id = JobId(7);
+    for (state, expected) in [
+        (JobState::Queued, RepeatAction::Busy),
+        (JobState::Running, RepeatAction::Busy),
+        (JobState::Failed, RepeatAction::Retry(id)),
+        (JobState::Succeeded, RepeatAction::AskAgain(id)),
+        (JobState::Cancelled, RepeatAction::NewJob),
+    ] {
+        let jobs = [(id, state, stored.clone())];
+        assert_eq!(repeat_action(&stored, &jobs), expected, "{state:?}");
+        let mut numbered = stored.clone();
+        numbered.out_dir = PathBuf::from("/v/clip-export (2)");
+        assert_eq!(repeat_action(&numbered, &jobs), expected, "{state:?}");
+    }
+    let jobs = [(id, JobState::Queued, stored.clone())];
+    let changes: [fn(&mut ExportJobPayload); 4] = [
+        |p| p.segments = vec![(0, 2_000)],
+        |p| p.stem = "other".into(),
+        |p| p.out_dir = PathBuf::from("/elsewhere/clip-export"),
+        |p| p.cut = CutMode::Precise,
+    ];
+    for change in changes {
+        let mut new = stored.clone();
+        change(&mut new);
+        assert_eq!(repeat_action(&new, &jobs), RepeatAction::NewJob);
+    }
+    // The latest identical job wins.
+    let jobs = [
+        (JobId(9), JobState::Succeeded, stored.clone()),
+        (JobId(3), JobState::Queued, stored.clone()),
+    ];
+    assert_eq!(
+        repeat_action(&stored, &jobs),
+        RepeatAction::AskAgain(JobId(9))
+    );
+}
+
+#[test]
+fn repeat_batch_with_default_folder() {
+    let f = fixture("repeat");
+    let draft = || Some(rows(&[("0", "1")]));
+    let inputs = [input(&f, "a.mp4", draft()), input(&f, "b.mp4", draft())];
+    let first = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs[..1]).unwrap();
+    assert_eq!(first.jobs.len(), 1);
+    // One source already queued: only the other is submitted.
+    let second = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap();
+    assert_eq!(second.jobs.len(), 1);
+    assert!(f.dir.join("a-export").is_dir());
+    let third = process_all(f.scheduler(), Some(f.store.as_ref()), &inputs).unwrap();
+    assert_eq!(third.jobs, Vec::<JobId>::new());
+    assert_eq!(third.busy, 2);
+    assert_eq!(f.store.list().unwrap().len(), 2);
+    assert!(!f.dir.join("a-export (2)").exists());
+    assert!(!f.dir.join("b-export (2)").exists());
 }

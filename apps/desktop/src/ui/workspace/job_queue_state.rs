@@ -1,4 +1,5 @@
 use super::AppState;
+use crate::commands::repeat::effective_state;
 use gpui_kit::Context;
 use vaio_core::{
     domain::job::{FailureKind, JobId, JobState},
@@ -17,6 +18,7 @@ pub struct JobRow {
     error: Option<String>,
     failure_kind: Option<FailureKind>,
     failure: Option<FailureReport>,
+    export: Option<ExportJobPayload>,
 }
 impl JobRow {
     pub fn id(&self) -> JobId {
@@ -59,6 +61,7 @@ impl AppState {
                 error: None,
                 failure_kind: None,
                 failure: None,
+                export: None,
             });
             self.jobs.sort_by_key(|row| row.id.0);
         }
@@ -68,21 +71,36 @@ impl AppState {
             .expect("job row inserted above")
     }
 
+    /// The export jobs on screen, as the repeat check reads them.
+    pub(crate) fn export_jobs(&self) -> Vec<(JobId, JobState, ExportJobPayload)> {
+        let retrying = self.scheduler().map(|scheduler| scheduler.retrying());
+        let retrying = retrying.unwrap_or_default();
+        self.jobs
+            .iter()
+            .filter_map(|row| {
+                let state = effective_state(row.id, row.state?, &retrying);
+                Some((row.id, state, row.export.clone()?))
+            })
+            .collect()
+    }
+
     /// Populates a queue row from a persisted job and its export payload.
     pub fn apply_stored_job(&mut self, stored: &StoredJob) {
-        let video_name = ExportJobPayload::from_json(&stored.payload)
-            .ok()
-            .and_then(|payload| {
-                payload
-                    .source
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            });
+        let export = ExportJobPayload::from_json(&stored.payload).ok();
+        let video_name = export.as_ref().and_then(|payload| {
+            payload
+                .source
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
         let job = &stored.job;
         let state = job.state();
         let row = self.ensure_job_row(job.id());
         if video_name.is_some() {
             row.video_name = video_name;
+        }
+        if export.is_some() {
+            row.export = export;
         }
         row.state = Some(state);
         match state {

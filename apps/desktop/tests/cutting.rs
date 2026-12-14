@@ -698,6 +698,8 @@ async fn invalid_time_replacement_keeps_the_last_committed_end(cx: &mut TestAppC
 async fn switching_to_milliseconds_revalidates_a_pending_fraction(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "second.mp4").await;
+    click(cx, &harness, "segment-add");
     let source = add_source(cx, &harness, "clip.mp4").await;
     click(cx, &harness, "segment-add");
     type_into(cx, &harness, "segment-1-start".into(), "1.5");
