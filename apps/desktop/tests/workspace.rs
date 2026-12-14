@@ -12,7 +12,7 @@ use vaio_core::{
         export::{CutMode, ExportMode},
         job::{FailureKind, FailureStage, Job, JobId, JobKind, JobState},
     },
-    i18n::{failure_text, tr, Language, Text},
+    i18n::{failure_text, tr, tr_fmt, Language, Text},
     ports::{
         events::{FailureReport, JobEvent},
         storage::StoredJob,
@@ -1105,6 +1105,7 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
         })
         .await
         .unwrap();
+    add_video_with_cuts(cx, handle, &view, &path).await;
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |view, cx| view.add_source_path(path, window, cx))
     })
@@ -1143,13 +1144,14 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
 
         for (id, label) in [
             ("workspace-add", Text::WorkspaceAddFile),
-            ("export-button", Text::ExportButton),
+            ("export-button", Text::ExportThisVideo),
             ("process-all-button", Text::ProcessAllButton),
             ("segment-1-remove", Text::SegmentRemove),
         ] {
             let button = window.find(id);
             assert!(button.visible(), "{id}");
-            assert_eq!(button.label(), Some(tr(Language::English, label)), "{id}");
+            let expected = tr_fmt(Language::English, label, &["2"]);
+            assert_eq!(button.label(), Some(expected.as_str()), "{id}");
         }
 
         let mut failures = Vec::new();
@@ -1237,6 +1239,7 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
             })
             .await
             .unwrap();
+        add_video_with_cuts(cx, handle, &view, &path).await;
         let info = cx
             .update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| {
@@ -1285,8 +1288,11 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
 
             let check_actions = |window: &gpui_kit::Window, phase: &str| {
                 for (id, expected_label) in [
-                    ("export-button", tr(language, Text::ExportButton)),
-                    ("process-all-button", tr(language, Text::ProcessAllButton)),
+                    ("export-button", tr(language, Text::ExportThisVideo).to_owned()),
+                    (
+                        "process-all-button",
+                        tr_fmt(language, Text::ProcessAllButton, &["2"]),
+                    ),
                 ] {
                     let elem = window.find(id);
                     assert!(
@@ -1295,7 +1301,7 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
                     );
                     assert_eq!(
                         elem.label(),
-                        Some(expected_label),
+                        Some(expected_label.as_str()),
                         "{language:?} ({phase}): {id}"
                     );
                     let bounds = elem.bounds();
@@ -2454,6 +2460,30 @@ fn open_with_zoom(
     open_with_zoom_and_scheduler(cx, language, font_size, width, height)
 }
 
+/// Adds a copy of `clip` as another video with one segment, so both export buttons exist.
+async fn add_video_with_cuts(
+    cx: &mut TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    view: &Entity<WorkspaceView>,
+    clip: &std::path::Path,
+) {
+    let second = clip.with_file_name("second.mp4");
+    std::fs::copy(clip, &second).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(second, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("segment-add", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
 async fn make_named_clip(dir_name: &str, file_name: &str, secs: u32) -> PathBuf {
     let _phase = watchdog::phase("fixture");
     let path = directory(dir_name).join(file_name);
@@ -2523,6 +2553,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
         for font_size in [16., 20., 24.] {
             let tag = format!("{width}x{height}@{font_size}");
             let (handle, view) = open_with_zoom(cx, Language::Vietnamese, font_size, width, height);
+            add_video_with_cuts(cx, handle, &view, &clip).await;
             let source_path = clip.clone();
             cx.update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| view.add_source_path(source_path, window, cx))
@@ -2637,7 +2668,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
                 }
                 assert_eq!(
                     window.find("export-button").label(),
-                    Some(tr(Language::Vietnamese, Text::ExportButton)),
+                    Some(tr(Language::Vietnamese, Text::ExportThisVideo)),
                     "{tag}: export-button must keep its text"
                 );
                 if layout.details_tabs {
@@ -2731,6 +2762,7 @@ async fn process_all_with_invalid_field_switches_from_export_tab_to_segments_and
     cx.executor().allow_parking();
     let (handle, view) = open_with_zoom(cx, Language::Vietnamese, 16., 960., 600.);
     let clip = make_named_clip("tab-reveal", "clip.mp4", 10).await;
+    add_video_with_cuts(cx, handle, &view, &clip).await;
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
     })

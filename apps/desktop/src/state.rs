@@ -208,11 +208,21 @@ impl AppState {
     /// Whether Process All has anything to act on: a source with a segment to queue, or with a
     /// field in error to show. Errors only exist on segments.
     pub fn batch_ready(&self) -> bool {
-        self.sources.iter().any(|source| {
-            self.drafts
-                .get(&source.path)
-                .is_some_and(|draft| !draft.times.list().segments().is_empty())
-        })
+        self.videos_with_cuts() > 0
+    }
+    /// Sources with at least one segment row, valid or in error.
+    pub fn videos_with_cuts(&self) -> usize {
+        self.sources
+            .iter()
+            .filter(|source| {
+                self.drafts
+                    .get(&source.path)
+                    .is_some_and(|draft| !draft.times.list().segments().is_empty())
+            })
+            .count()
+    }
+    pub(crate) fn job_store(&self) -> Option<&Arc<dyn JobStore>> {
+        self.job_store.as_ref()
     }
     pub fn scheduler(&self) -> Option<&Arc<JobScheduler>> {
         self.scheduler.as_ref()

@@ -237,6 +237,11 @@ pub enum Text {
     PreviewAudioFailed,
     PreviewAudioRetry,
     InputSelectAll,
+    ExportBusy,
+    ExportThisVideo,
+    ExportAgainTitle,
+    ExportAgainOpen,
+    ExportAgainNew,
 }
 
 /// Returns the plain-language reason to show for a failed export.

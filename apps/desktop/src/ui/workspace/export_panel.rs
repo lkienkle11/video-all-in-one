@@ -13,7 +13,7 @@ use crate::{
         batch::{
             first_invalid, outcome_message, process_all, BatchError, BatchOutcome, InvalidField,
         },
-        export::{default_stem, error_key, submit_export, ExportCommandError, ExportOptions},
+        export::{default_stem, error_key, ExportCommandError, ExportOptions},
     },
     state::AppState,
     ui::{
@@ -23,6 +23,7 @@ use crate::{
         workspace::file_name,
     },
 };
+pub use actions::RevealFolder;
 use gpui_kit::TestSupportExt;
 use gpui_kit::{
     component::{
@@ -217,9 +218,11 @@ impl ExportPanel {
             return;
         }
         let runtime = state.runtime().clone();
+        let store = state.job_store().cloned();
         self.status = Status::Submitting;
         cx.notify();
-        let job = runtime.spawn_blocking(move || process_all(&scheduler, &inputs));
+        let job =
+            runtime.spawn_blocking(move || process_all(&scheduler, store.as_deref(), &inputs));
         cx.spawn_in(window, async move |this, cx| {
             let result = job
                 .await
@@ -303,60 +306,6 @@ impl ExportPanel {
         );
         self.status = Status::Idle;
         cx.notify();
-    }
-
-    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !ensure_tools(&self.state, &self.settings, window, cx) {
-            return;
-        }
-        let Some(rows) = self.editor.read(cx).segments(cx) else {
-            return;
-        };
-        let state = self.state.read(cx);
-        let Some(source) = state.selected() else {
-            self.report_failure(None, &ExportCommandError::NoSource, window, cx);
-            return;
-        };
-        let Some(scheduler) = state.scheduler().cloned() else {
-            self.report_failure(None, &ExportCommandError::SchedulerUnavailable, window, cx);
-            return;
-        };
-        let (path, info) = (source.path().to_owned(), source.info().clone());
-        let path_for_toast = path.clone();
-        let runtime = state.runtime().clone();
-        let options = ExportOptions::new(
-            self.cut,
-            self.mode,
-            PathBuf::from(self.folder.read(cx).value().trim()),
-            self.stem.read(cx).value().trim().to_owned(),
-        );
-        let out_dir = options.out_dir().to_owned();
-        self.status = Status::Submitting;
-        cx.notify();
-        let job = runtime
-            .spawn_blocking(move || submit_export(&scheduler, &path, &info, &rows, &options));
-        let name = file_name(&path_for_toast);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = job
-                .await
-                .map_err(|error| ExportCommandError::Submit(error.to_string()))
-                .and_then(|result| result);
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.status = match result {
-                    Ok(id) => {
-                        this.verified_folder = Some(out_dir);
-                        this.folder_note = None;
-                        Status::Queued(id)
-                    }
-                    Err(error) => {
-                        this.report_failure(Some(Path::new(&name)), &error, window, cx);
-                        Status::Idle
-                    }
-                };
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }
 

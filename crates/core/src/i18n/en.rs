@@ -107,7 +107,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportErrorOverwrite => "The new file would replace your original video. Change the file name or the save folder.",
         Text::ExportErrorUnsafePath => "The video location or the save folder has a character that can’t be used, such as a line break.",
         Text::ExportErrorSubmit => "Couldn’t start the export. Try again.",
-        Text::ProcessAllButton => "Process all",
+        Text::ProcessAllButton => "Export all {0} videos",
         Text::ProcessAllQueued => "{0} exports started.",
         Text::ProcessAllSkipped => "{0} without segments skipped.",
         Text::ProcessAllFailed => "Nothing was started. “{0}” can’t be exported: {1}",
@@ -209,6 +209,11 @@ pub fn text(text: Text) -> &'static str {
         Text::PreviewAudioFailed => "Couldn’t play the preview sound.",
         Text::PreviewAudioRetry => "Try again",
         Text::InputSelectAll => "Select All",
+        Text::ExportBusy => "Exporting…",
+        Text::ExportThisVideo => "Export this video",
+        Text::ExportAgainTitle => "Already exported",
+        Text::ExportAgainOpen => "Open folder",
+        Text::ExportAgainNew => "Export another copy",
         Text::ExportFailureDurationMismatch => "The exported file’s duration doesn’t match.",
         Text::ExportFailureKeyframeUnavailable => {
             "Could not read the frames needed to start the cut."
