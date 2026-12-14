@@ -67,6 +67,8 @@ pub trait VideoPlayer {
     fn seek(&mut self, to: TimeMs) -> Result<(), PlayerError>;
     /// The current media time.
     fn position(&self) -> TimeMs;
+    /// Whether playback has reached the end of the loaded file.
+    fn at_end(&self) -> bool;
     /// The latest decoded picture, or `None` before a file is loaded or before the first frame.
     fn current_frame(&self) -> Option<Frame>;
     /// What the player knows about the sound of the loaded file, or `None` when it cannot tell.
