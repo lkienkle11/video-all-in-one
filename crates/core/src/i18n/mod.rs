@@ -237,6 +237,8 @@ pub enum Text {
     PreviewAudioFailed,
     PreviewAudioRetry,
     InputSelectAll,
+    SettingsReleaseHistory,
+    ReleaseHistoryTitle,
 }
 
 /// Returns the plain-language reason to show for a failed export.

@@ -209,6 +209,8 @@ pub fn text(text: Text) -> &'static str {
         Text::PreviewAudioFailed => "Couldn’t play the preview sound.",
         Text::PreviewAudioRetry => "Try again",
         Text::InputSelectAll => "Select All",
+        Text::SettingsReleaseHistory => "Release history",
+        Text::ReleaseHistoryTitle => "Release history",
         Text::ExportFailureDurationMismatch => "The exported file’s duration doesn’t match.",
         Text::ExportFailureKeyframeUnavailable => {
             "Could not read the frames needed to start the cut."

@@ -329,6 +329,25 @@ impl Render for SettingsView {
             window,
             cx,
         ));
+        let history_focus = window
+            .use_keyed_state("settings-release-history-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let focus_on_open = history_focus.clone();
+        rows.push(focus_row(
+            "settings-release-history-row",
+            Button::new("settings-release-history")
+                .label(tr(language, Text::SettingsReleaseHistory))
+                .track_focus(&history_focus)
+                .on_click(move |_, window, cx| {
+                    focus_on_open.focus(window, cx);
+                    super::release_history::open(language, window, cx);
+                }),
+            window,
+            cx,
+        ));
         apply_error_scroll(
             &rows,
             &self.scroll,

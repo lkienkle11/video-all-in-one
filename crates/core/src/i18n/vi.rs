@@ -203,6 +203,8 @@ pub fn text(text: Text) -> &'static str {
         Text::PreviewAudioFailed => "Không phát được âm thanh xem trước.",
         Text::PreviewAudioRetry => "Thử lại",
         Text::InputSelectAll => "Chọn tất cả",
+        Text::SettingsReleaseHistory => "Lịch sử phiên bản",
+        Text::ReleaseHistoryTitle => "Lịch sử phiên bản",
         Text::ExportFailureDurationMismatch => "Thời lượng tệp xuất không khớp.",
         Text::ExportFailureKeyframeUnavailable => {
             "Không đọc được khung hình cần thiết để bắt đầu đoạn cắt."
