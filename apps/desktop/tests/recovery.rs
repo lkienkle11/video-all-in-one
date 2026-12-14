@@ -228,6 +228,7 @@ fn killed_app_leaves_failed_job_and_clean_temp_files() {
             segments: vec![(0, 1_000)],
             cut: CutMode::Precise,
             export: ExportMode::Separate,
+            format: None,
             out_dir: out_dir.clone(),
             stem: "fresh".into(),
         }

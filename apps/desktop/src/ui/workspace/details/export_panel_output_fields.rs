@@ -177,7 +177,7 @@ impl ExportPanel {
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
         let stem_text = self.stem.read(cx).value();
-        let extension = output_extension(self.source.as_deref(), self.cut, reencoded);
+        let extension = output_extension(self.source.as_deref(), self.cut, self.format, reencoded);
         let full_name = match &extension {
             Some(ext) => SharedString::from(format!("{stem_text}{ext}")),
             None => stem_text.clone(),

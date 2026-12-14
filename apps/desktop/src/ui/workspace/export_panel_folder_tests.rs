@@ -39,22 +39,78 @@ fn middle_ellipsis_treats_backslash_as_part_of_unix_folder_name() {
 
 #[test]
 fn output_extension_matches_cut_mode_and_source() {
-    assert_eq!(output_extension(None, CutMode::Fast, false), None);
+    use vaio_core::domain::export::OutputFormat;
+
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Fast, false),
+        output_extension(None, CutMode::Fast, OutputFormat::Source, false),
+        None
+    );
+    assert_eq!(
+        output_extension(None, CutMode::Fast, OutputFormat::Wav, false),
+        None
+    );
+    assert_eq!(
+        output_extension(
+            Some(Path::new("/tmp/clip.MKV")),
+            CutMode::Fast,
+            OutputFormat::Source,
+            false
+        ),
         Some(".mkv".to_owned())
     );
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Fast, true),
+        output_extension(
+            Some(Path::new("/tmp/clip.MKV")),
+            CutMode::Fast,
+            OutputFormat::Source,
+            true
+        ),
         Some(".mp4".to_owned())
     );
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Precise, false),
+        output_extension(
+            Some(Path::new("/tmp/clip.MKV")),
+            CutMode::Precise,
+            OutputFormat::Mp4,
+            false
+        ),
         Some(".mp4".to_owned())
     );
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/noext")), CutMode::Fast, false),
+        output_extension(
+            Some(Path::new("/tmp/clip.MKV")),
+            CutMode::Fast,
+            OutputFormat::Mp4,
+            false
+        ),
+        Some(".mp4".to_owned())
+    );
+    assert_eq!(
+        output_extension(
+            Some(Path::new("/tmp/noext")),
+            CutMode::Fast,
+            OutputFormat::Source,
+            false
+        ),
         Some(".mkv".to_owned())
+    );
+    assert_eq!(
+        output_extension(
+            Some(Path::new("/tmp/clip.MKV")),
+            CutMode::Fast,
+            OutputFormat::Wav,
+            false
+        ),
+        Some(".wav".to_owned())
+    );
+    assert_eq!(
+        output_extension(
+            Some(Path::new("/tmp/clip.MKV")),
+            CutMode::Precise,
+            OutputFormat::Wav,
+            true
+        ),
+        Some(".wav".to_owned())
     );
 }
 

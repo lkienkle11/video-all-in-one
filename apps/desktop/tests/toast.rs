@@ -819,6 +819,7 @@ fn a_failed_job_toast_names_the_video_and_gives_the_kind_specific_reason(cx: &mu
             segments: vec![(0, 1000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: None,
             out_dir: "/tmp".into(),
             stem: "clip".into(),
         }
@@ -863,6 +864,7 @@ fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_sch
         segments: vec![(0, 1000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: "/tmp".into(),
         stem: "clip".into(),
     }
@@ -960,6 +962,7 @@ fn one_new_failure_is_named_even_when_an_old_failed_job_is_in_the_history(cx: &m
             segments: vec![(0, 1000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: None,
             out_dir: "/tmp".into(),
             stem: "Family".into(),
         }

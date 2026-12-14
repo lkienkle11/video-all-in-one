@@ -6,7 +6,7 @@ use std::{
 };
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode, H264Encoder, PlanError},
+        export::{CutMode, ExportMode, H264Encoder, OutputFormat, PlanError},
         job::{JobId, JobKind},
         media::MediaInfo,
         segment::{normalize, Segment, SegmentError},
@@ -33,6 +33,7 @@ use crate::commands::repeat::{stored_exports, submission_lock};
 pub struct ExportOptions {
     cut: CutMode,
     mode: ExportMode,
+    format: OutputFormat,
     out_dir: PathBuf,
     stem: String,
 }
@@ -41,10 +42,17 @@ impl ExportOptions {
     pub fn out_dir(&self) -> &Path {
         &self.out_dir
     }
-    pub fn new(cut: CutMode, mode: ExportMode, out_dir: PathBuf, stem: String) -> Self {
+    pub fn new(
+        cut: CutMode,
+        mode: ExportMode,
+        format: OutputFormat,
+        out_dir: PathBuf,
+        stem: String,
+    ) -> Self {
         Self {
             cut,
             mode,
+            format,
             out_dir,
             stem,
         }
@@ -131,6 +139,7 @@ pub(crate) fn request_payload(
             .collect(),
         cut: options.cut,
         export: options.mode,
+        format: Some(options.format),
         out_dir: options.out_dir.clone(),
         stem: options.stem.clone(),
     }
@@ -153,6 +162,7 @@ pub fn plan_export_job(
                 segments: &segments,
                 cut: options.cut,
                 export: options.mode,
+                format: options.format,
                 out_dir: &options.out_dir,
                 stem: &options.stem,
                 // This request only validates the options; the runner picks the real encoder.
@@ -166,7 +176,7 @@ pub fn plan_export_job(
     match plan_with(&[]) {
         Ok(_) => {}
         Err(PlanError::OutputEqualsSource)
-            if options.cut == CutMode::Fast && info.video.is_some() =>
+            if options.format == OutputFormat::Source && info.video.is_some() =>
         {
             let reencoded = vec![true; segments.len()];
             plan_with(&reencoded).map_err(ExportCommandError::Plan)?;

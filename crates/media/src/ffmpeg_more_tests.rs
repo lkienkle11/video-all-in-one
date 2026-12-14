@@ -12,7 +12,7 @@ use std::{ffi::OsString, fs, path::Path, process::Command, time::Duration};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode, H264Encoder},
+        export::{CutMode, ExportMode, H264Encoder, OutputFormat},
         segment::Segment,
         time::TimeMs,
     },
@@ -32,6 +32,35 @@ async fn verify_rejects_a_file_whose_duration_is_wrong() {
     .await
     .unwrap_err();
     assert!(matches!(error, VerifyFailure::Duration { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn wav_verifier_accepts_rf64() {
+    let f = Fixture::new();
+    let output = f.dir.join("rf64.wav");
+    let result = Command::new(&f.tools.ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(&f.source)
+        .args(["-t", "1", "-map", "0:a:0", "-c:a", "pcm_s16le"])
+        .args(["-rf64", "always"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(&fs::read(&output).unwrap()[..4], b"RF64");
+    crate::verification::verify_wav(
+        &output,
+        Duration::from_secs(1),
+        Duration::ZERO,
+        &f.tools,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
 }
 
 #[test]
@@ -152,6 +181,7 @@ impl LongGopFixture {
                 segments: &segments,
                 cut: CutMode::Fast,
                 export,
+                format: OutputFormat::Source,
                 out_dir: &self.dir,
                 stem: "out",
                 precise_encoder: H264Encoder::X264,

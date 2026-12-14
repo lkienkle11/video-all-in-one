@@ -12,6 +12,7 @@ use std::{
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
+    domain::export::OutputFormat,
     ports::{
         events::EventSender,
         export_runner::{ExportRunner, RunFailure, RunFuture},
@@ -201,33 +202,102 @@ fn newly_failed_sources_and_failure_action_rules() {
     assert!(only_old.is_empty());
 
     assert_eq!(
-        failure_action(FailureKind::DiskFull, CutMode::Fast),
+        failure_action(FailureKind::DiskFull, CutMode::Fast, OutputFormat::Source),
         FailureAction::ChooseFolder
     );
     assert_eq!(
-        failure_action(FailureKind::NoPermission, CutMode::Fast),
+        failure_action(
+            FailureKind::NoPermission,
+            CutMode::Fast,
+            OutputFormat::Source
+        ),
         FailureAction::ChooseFolder
     );
     assert_eq!(
-        failure_action(FailureKind::NoPermission, CutMode::Precise),
+        failure_action(
+            FailureKind::NoPermission,
+            CutMode::Precise,
+            OutputFormat::Mp4
+        ),
         FailureAction::ChooseFolder
     );
     assert_eq!(
-        failure_action(FailureKind::FolderMissing, CutMode::Fast),
+        failure_action(
+            FailureKind::FolderMissing,
+            CutMode::Fast,
+            OutputFormat::Source
+        ),
         FailureAction::ChooseFolder
     );
     assert_eq!(
-        failure_action(FailureKind::FolderMissing, CutMode::Precise),
+        failure_action(
+            FailureKind::FolderMissing,
+            CutMode::Precise,
+            OutputFormat::Mp4
+        ),
         FailureAction::ChooseFolder
     );
     assert_eq!(
-        failure_action(FailureKind::DurationMismatch, CutMode::Fast),
+        failure_action(
+            FailureKind::DurationMismatch,
+            CutMode::Fast,
+            OutputFormat::Source
+        ),
         FailureAction::RetryPrecise
     );
     assert_eq!(
-        failure_action(FailureKind::Unknown, CutMode::Precise),
+        failure_action(FailureKind::Unknown, CutMode::Precise, OutputFormat::Mp4),
         FailureAction::Retry
     );
+}
+
+#[test]
+fn wav_failure_never_offers_precise() {
+    use vaio_core::domain::export::{ExportMode, OutputFormat};
+    use vaio_desktop::commands::export::{reexport_payload, Reexport};
+    use vaio_media::export_runner::ExportJobPayload;
+
+    assert_eq!(
+        failure_action(
+            FailureKind::DurationMismatch,
+            CutMode::Fast,
+            OutputFormat::Wav
+        ),
+        FailureAction::Retry
+    );
+    assert_eq!(
+        failure_action(
+            FailureKind::DurationMismatch,
+            CutMode::Precise,
+            OutputFormat::Wav
+        ),
+        FailureAction::Retry
+    );
+    assert_eq!(
+        failure_action(FailureKind::DiskFull, CutMode::Fast, OutputFormat::Wav),
+        FailureAction::ChooseFolder
+    );
+    assert_eq!(
+        failure_action(
+            FailureKind::DurationMismatch,
+            CutMode::Fast,
+            OutputFormat::Source
+        ),
+        FailureAction::RetryPrecise
+    );
+
+    let wav_job = ExportJobPayload {
+        source: PathBuf::from("/a/video.mkv"),
+        segments: vec![(0, 5_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Separate,
+        format: Some(OutputFormat::Wav),
+        out_dir: PathBuf::from("/a"),
+        stem: "clip".into(),
+    };
+    let moved = reexport_payload(&wav_job, Reexport::Folder(PathBuf::from("/b")));
+    assert_eq!(moved.output_format(), OutputFormat::Wav);
+    assert_eq!(moved.out_dir, PathBuf::from("/b"));
 }
 
 #[test]
@@ -427,6 +497,7 @@ async fn failure_toast_offers_precise_folder_and_retry_actions(cx: &mut TestAppC
             segments: vec![(0, 1_000)],
             cut,
             export: ExportMode::Separate,
+            format: None,
             out_dir: out_a.clone(),
             stem: "clip".into(),
         }
@@ -652,6 +723,7 @@ async fn failure_toast_counts_distinct_sources_renotifies_and_skips_pending_retr
             segments: vec![(0, 1_000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: None,
             out_dir: dir.clone(),
             stem: "clip".into(),
         }
@@ -769,6 +841,7 @@ async fn batched_retry_refailure_notifies_again(cx: &mut TestAppContext) {
         segments: vec![(0, 1_000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: dir,
         stem: "clip".into(),
     }
@@ -844,6 +917,7 @@ async fn reexport_toast_button_dedups_retries_and_asks_again(cx: &mut TestAppCon
             segments: vec![(0, 1_000)],
             cut,
             export: ExportMode::Separate,
+            format: None,
             out_dir: out_a.clone(),
             stem: "clip".into(),
         }
@@ -1045,6 +1119,7 @@ async fn failed_report_without_state_change_notifies_and_updates_already_failed_
         segments: vec![(0, 1_000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: dir,
         stem: "clip".into(),
     }
@@ -1210,7 +1285,13 @@ async fn failed_retry_from_row_toast_and_repeat_export_notify_and_stay_retryable
     let source = dir.join("clip.mp4");
     std::fs::write(&source, b"fake").unwrap();
 
-    let options = ExportOptions::new(CutMode::Fast, ExportMode::Separate, out_dir, "clip".into());
+    let options = ExportOptions::new(
+        CutMode::Fast,
+        ExportMode::Separate,
+        OutputFormat::Source,
+        out_dir,
+        "clip".into(),
+    );
     let info = MediaInfo {
         container: "mp4".into(),
         duration: TimeMs(5_000),

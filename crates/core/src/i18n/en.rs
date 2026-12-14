@@ -228,5 +228,10 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportReencodeNote => "Saved as MP4 to match the requested length.",
         Text::ExportFailureRetryPrecise => "Export again with Precise",
         Text::ExportFailureChooseFolder => "Choose another folder",
+        Text::ExportFormat => "Format",
+        Text::ExportFormatSource => "Same as original",
+        Text::ExportFormatMp4 => "MP4",
+        Text::ExportFormatWav => "WAV",
+        Text::ExportWavAudioOnly => "WAV exports audio only",
     }
 }

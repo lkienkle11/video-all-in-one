@@ -1,11 +1,12 @@
 //! Checks exported media duration, streams and complete decoding.
 use crate::ffmpeg::FfmpegPaths;
 use crate::{
-    ffprobe::{ffprobe_args, parse_ffprobe_json, AnalyzeError},
+    ffprobe::{ffprobe_args, parse_media_info, AnalyzeError},
     process_runner::{run, ProcessSpec, RunError, Stream},
 };
 use std::{ffi::OsString, fmt, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
+use vaio_core::domain::media::AudioStream;
 
 /// Keyframe timestamps and source timing information.
 pub struct SourceKeys {
@@ -42,6 +43,10 @@ pub enum VerifyFailure {
     },
     /// The decode check failed or printed anything on stderr.
     DecodeFailed,
+    /// Output container format did not match the requested format.
+    ContainerMismatch,
+    /// Output streams did not match the requested format.
+    StreamMismatch,
 }
 impl fmt::Display for VerifyFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,6 +57,8 @@ impl fmt::Display for VerifyFailure {
             Self::Metadata(e) => write!(f, "invalid exported media: {e}"),
             Self::Duration { expected, actual, tolerance } => write!(f, "export duration {actual:?} differs from expected {expected:?} (tolerance {tolerance:?})"),
             Self::DecodeFailed => f.write_str("exported media failed the full decode check"),
+            Self::ContainerMismatch => f.write_str("exported media has an unexpected container format"),
+            Self::StreamMismatch => f.write_str("exported media has unexpected streams"),
         }
     }
 }
@@ -65,6 +72,8 @@ impl std::error::Error for VerifyFailure {
     }
 }
 
+pub use crate::ffmpeg::wav_verify::verify_wav;
+
 /// Probes and decodes output using caller-resolved tools and cancellation.
 pub async fn verify(
     output: &Path,
@@ -73,7 +82,7 @@ pub async fn verify(
     tools: &FfmpegPaths,
     cancel: CancellationToken,
 ) -> Result<(), VerifyFailure> {
-    let media = probe(output, tools, cancel.clone()).await?;
+    let media = probe(output, tools, cancel.clone(), false).await?;
     if media.duration.abs_diff(expected) > tolerance {
         return Err(VerifyFailure::Duration {
             expected,
@@ -112,12 +121,16 @@ pub(crate) struct Probe {
     pub duration: Duration,
     pub frame: Duration,
     pub start_time: Duration,
+    pub format_name: String,
+    pub has_video: bool,
+    pub audio: Vec<AudioStream>,
 }
 
 pub(crate) async fn probe(
     output: &Path,
     tools: &FfmpegPaths,
     cancel: CancellationToken,
+    allow_missing_duration: bool,
 ) -> Result<Probe, VerifyFailure> {
     let args = ffprobe_args(output).map_err(VerifyFailure::Metadata)?;
     let mut json = String::new();
@@ -145,9 +158,9 @@ pub(crate) async fn probe(
     if result.code != Some(0) || diagnostics || json.len() > 1_048_576 {
         return Err(VerifyFailure::ProbeFailed);
     }
-    let info = parse_ffprobe_json(&json).map_err(VerifyFailure::Metadata)?;
     let value: serde_json::Value =
         serde_json::from_str(&json).map_err(|_| VerifyFailure::Metadata(AnalyzeError::NotJson))?;
+    let info = parse_media_info(&value, allow_missing_duration).map_err(VerifyFailure::Metadata)?;
     let frame = value["streams"]
         .as_array()
         .into_iter()
@@ -159,6 +172,9 @@ pub(crate) async fn probe(
         .filter_map(|(n, d)| Duration::try_from_secs_f64(d / n).ok())
         .find(|d| !d.is_zero())
         .unwrap_or(Duration::ZERO);
+    let has_video = value["streams"]
+        .as_array()
+        .is_some_and(|streams| streams.iter().any(|s| s["codec_type"] == "video"));
     Ok(Probe {
         duration: Duration::from_millis(info.duration.0),
         frame,
@@ -167,6 +183,9 @@ pub(crate) async fn probe(
             .and_then(|s| s.parse::<f64>().ok())
             .and_then(|s| Duration::try_from_secs_f64(s).ok())
             .unwrap_or(Duration::ZERO),
+        format_name: info.container,
+        has_video,
+        audio: info.audio,
     })
 }
 
@@ -176,7 +195,7 @@ pub async fn source_keyframes(
     tools: &FfmpegPaths,
     cancel: CancellationToken,
 ) -> Result<SourceKeys, VerifyFailure> {
-    let media = probe(source, tools, cancel.clone())
+    let media = probe(source, tools, cancel.clone(), false)
         .await
         .map_err(|error| match error {
             VerifyFailure::Process(RunError::Cancelled) => error,

@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        export::{pick_h264_encoder, CutMode, ExportMode, ExportPlan, H264Encoder, PlanError},
+        export::{
+            pick_h264_encoder, CutMode, ExportMode, ExportPlan, H264Encoder, OutputFormat,
+            PlanError,
+        },
         job::{FailureKind, FailureStage, JobId},
         media::MediaInfo,
         segment::{normalize, Segment},
@@ -107,7 +110,8 @@ impl FfmpegExportRunner {
             match planned {
                 Ok(plan) => return Ok(plan),
                 Err(PlanError::OutputEqualsSource)
-                    if input.payload.cut == CutMode::Fast && input.info.video.is_some() =>
+                    if input.payload.output_format() == OutputFormat::Source
+                        && input.info.video.is_some() =>
                 {
                     if !flip_conflicting_copy_to_reencode(input.payload, input.segments, state.1) {
                         return Err(failure(
@@ -157,7 +161,7 @@ impl FfmpegExportRunner {
 }
 
 pub(super) fn needs_keyframe_probe(payload: &ExportJobPayload, info: &MediaInfo) -> bool {
-    if payload.cut != CutMode::Fast || info.video.is_none() {
+    if payload.output_format() != OutputFormat::Source || info.video.is_none() {
         return false;
     }
     match payload.export {
@@ -255,6 +259,7 @@ fn plan(
             segments,
             cut: payload.cut,
             export: payload.export,
+            format: payload.output_format(),
             out_dir: &payload.out_dir,
             stem: &payload.stem,
             precise_encoder,

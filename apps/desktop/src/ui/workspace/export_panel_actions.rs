@@ -125,6 +125,7 @@ impl ExportPanel {
         ExportOptions::new(
             self.cut,
             self.mode,
+            self.format,
             PathBuf::from(self.folder.read(cx).value().trim()),
             self.stem.read(cx).value().trim().to_owned(),
         )

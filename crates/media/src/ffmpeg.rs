@@ -15,6 +15,7 @@ use vaio_core::domain::tool::Tool;
 mod durations;
 mod encoders;
 mod files;
+pub(crate) mod wav_verify;
 
 pub use encoders::{list_h264_encoders, parse_h264_encoders};
 
@@ -304,14 +305,30 @@ async fn run_and_verify_step(
             stderr_tail: status.stderr_tail,
         });
     }
-    verification::verify(
-        &step.temp_output,
-        duration,
-        tolerance,
-        tools,
-        cancel.clone(),
-    )
-    .await?;
+    if step
+        .temp_output
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+    {
+        // Merge pieces are written directly. Only the final output has a duration bound.
+        wav_verify::verify_wav_step(
+            &step.temp_output,
+            duration,
+            (step.temp_output != step.final_output).then_some(tolerance),
+            tools,
+            cancel.clone(),
+        )
+        .await?;
+    } else {
+        verification::verify(
+            &step.temp_output,
+            duration,
+            tolerance,
+            tools,
+            cancel.clone(),
+        )
+        .await?;
+    }
     check_cancel(cancel)?;
     Ok(())
 }

@@ -31,7 +31,8 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, Sizable, StyledExt,
+        select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
+        ActiveTheme, Disableable, IndexPath, Sizable, StyledExt,
     },
     div,
     prelude::*,
@@ -44,13 +45,14 @@ use std::{
 };
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode},
+        export::{format_for_cut, sync_format, CutMode, ExportMode, OutputFormat},
         job::JobId,
     },
     draft::list::Edge,
     i18n::{tr, tr_fmt, Language, Text},
 };
 use vaio_media::verification::{SourceKeys, VerifyFailure};
+use view::{format_options, FormatOption};
 
 enum Status {
     Idle,
@@ -65,8 +67,11 @@ pub(super) struct ExportPanel {
     editor: Entity<SegmentEditor>,
     folder: Entity<InputState>,
     stem: Entity<InputState>,
+    format_select: Entity<SelectState<SearchableVec<FormatOption>>>,
+    format_language: Language,
     cut: CutMode,
     mode: ExportMode,
+    format: OutputFormat,
     source: Option<PathBuf>,
     status: Status,
     /// What is wrong with the folder text, shown under the field.
@@ -92,7 +97,25 @@ impl ExportPanel {
     ) -> Self {
         let folder = cx.new(|cx| InputState::new(window, cx));
         let stem = cx.new(|cx| InputState::new(window, cx));
+        let format_language = settings.read(cx).language();
+        let format_select = cx.new(|cx| {
+            SelectState::new(
+                format_options(format_language),
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
+        });
         let subscriptions = vec![
+            cx.subscribe_in(
+                &format_select,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<FormatOption>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(format)) = event {
+                        this.apply_format(*format, window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &folder,
                 window,
@@ -120,7 +143,10 @@ impl ExportPanel {
                 this.follow_source(window, cx)
             }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe_in(&settings, window, |this, _, window, cx| {
+                this.sync_format_labels(window, cx);
+                cx.notify();
+            }),
         ];
         let mut panel = Self {
             state,
@@ -128,8 +154,11 @@ impl ExportPanel {
             editor,
             folder,
             stem,
+            format_select,
+            format_language,
             cut: CutMode::Fast,
             mode: ExportMode::Separate,
+            format: OutputFormat::Source,
             source: None,
             status: Status::Idle,
             folder_note: None,
@@ -168,6 +197,11 @@ impl ExportPanel {
             .unwrap_or_default();
         self.cut = draft.cut;
         self.mode = draft.mode;
+        self.format = draft.format;
+        let format = self.format;
+        self.format_select.update(cx, |select, cx| {
+            select.set_selected_value(&format, window, cx)
+        });
         let default_source = selected.filter(|_| draft.folder.is_empty());
         let stem = match draft.stem.as_str() {
             "" => self.source.as_deref().map(default_stem).unwrap_or_default(),
@@ -189,13 +223,14 @@ impl ExportPanel {
         let Some(path) = self.source.clone() else {
             return;
         };
-        let (cut, mode) = (self.cut, self.mode);
+        let (cut, mode, format) = (self.cut, self.mode, self.format);
         let folder = self.folder.read(cx).value().trim().to_owned();
         let stem = self.stem.read(cx).value().trim().to_owned();
         self.state.update(cx, |state, cx| {
             state.edit_draft(&path, cx, |draft| {
                 draft.cut = cut;
                 draft.mode = mode;
+                draft.format = format;
                 draft.folder = folder;
                 draft.stem = stem;
             })

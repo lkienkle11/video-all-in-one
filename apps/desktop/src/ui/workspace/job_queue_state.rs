@@ -8,7 +8,7 @@ use std::{
 };
 use vaio_core::{
     domain::{
-        export::CutMode,
+        export::{CutMode, OutputFormat},
         job::{FailureKind, JobId, JobState},
     },
     i18n::{failure_text, tr, tr_fmt, Language, Text},
@@ -71,6 +71,9 @@ impl JobRow {
     pub fn cut(&self) -> Option<CutMode> {
         self.export.as_ref().map(|payload| payload.cut)
     }
+    pub fn format(&self) -> Option<OutputFormat> {
+        self.export.as_ref().map(ExportJobPayload::output_format)
+    }
 }
 
 /// Distinct source paths among `now` whose job ids are not in `previous`.
@@ -93,12 +96,18 @@ pub enum FailureAction {
     Retry,
 }
 
-/// Picks the failure toast's secondary action button from the failure kind and cut mode.
-pub fn failure_action(kind: FailureKind, cut: CutMode) -> FailureAction {
+/// Picks the failure toast's secondary action button from the failure kind, cut mode and output format.
+pub fn failure_action(kind: FailureKind, cut: CutMode, format: OutputFormat) -> FailureAction {
+    if matches!(
+        kind,
+        FailureKind::DiskFull | FailureKind::NoPermission | FailureKind::FolderMissing
+    ) {
+        return FailureAction::ChooseFolder;
+    }
+    if format == OutputFormat::Wav {
+        return FailureAction::Retry;
+    }
     match kind {
-        FailureKind::DiskFull | FailureKind::NoPermission | FailureKind::FolderMissing => {
-            FailureAction::ChooseFolder
-        }
         FailureKind::DurationMismatch
         | FailureKind::KeyframeUnavailable
         | FailureKind::ContainerMismatch
@@ -160,10 +169,16 @@ pub(crate) fn plan_failure_notice(
                 language,
                 failure_text(row.and_then(|row| row.failure_kind())),
             );
+            let cut = row.and_then(|row| row.cut()).unwrap_or(CutMode::Fast);
+            let format = row.and_then(|row| row.format()).unwrap_or(match cut {
+                CutMode::Fast => OutputFormat::Source,
+                CutMode::Precise => OutputFormat::Mp4,
+            });
             let action = failure_action(
                 row.and_then(|row| row.failure_kind())
                     .unwrap_or(FailureKind::Unknown),
-                row.and_then(|row| row.cut()).unwrap_or(CutMode::Fast),
+                cut,
+                format,
             );
             return FailureNotice::Single {
                 id,

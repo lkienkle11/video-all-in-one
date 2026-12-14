@@ -586,6 +586,7 @@ fn export_payload_json(source: &str) -> String {
         segments: vec![(0, 1_000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: PathBuf::from("/tmp/out"),
         stem: "out".into(),
     }

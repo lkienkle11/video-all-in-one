@@ -9,7 +9,7 @@ use std::{
 };
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode, H264Encoder},
+        export::{CutMode, ExportMode, H264Encoder, OutputFormat},
         segment::Segment,
         time::TimeMs,
     },
@@ -97,6 +97,10 @@ impl Fixture {
                 segments: &segments,
                 cut,
                 export: mode,
+                format: match cut {
+                    CutMode::Fast => OutputFormat::Source,
+                    CutMode::Precise => OutputFormat::Mp4,
+                },
                 out_dir: &self.dir,
                 stem: "export",
                 precise_encoder: H264Encoder::X264,

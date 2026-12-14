@@ -12,7 +12,7 @@ use std::{
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode},
+        export::{CutMode, ExportMode, OutputFormat},
         job::{JobId, JobKind, JobState},
         media::MediaInfo,
         time::{TimeMs, TimeUnit},
@@ -340,6 +340,16 @@ fn open(cx: &mut TestAppContext, name: &str) -> Window {
 }
 
 fn open_at_size(cx: &mut TestAppContext, name: &str, width: f32, height: f32) -> Window {
+    open_with_language(cx, name, Language::English, width, height)
+}
+
+fn open_with_language(
+    cx: &mut TestAppContext,
+    name: &str,
+    language: Language,
+    width: f32,
+    height: f32,
+) -> Window {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let mut fixture = fixture(name);
@@ -349,7 +359,7 @@ fn open_at_size(cx: &mut TestAppContext, name: &str, width: f32, height: f32) ->
     let settings_store = SettingsStore::new(dir.join("settings"));
     settings_store
         .save(&Settings {
-            language: Some(Language::English),
+            language: Some(language),
             ..Default::default()
         })
         .unwrap();
@@ -658,6 +668,7 @@ fn identical_export_is_not_queued_twice() {
         segments: vec![(0, 1_000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: PathBuf::from("/v/clip-export"),
         stem: "clip".into(),
     };
@@ -699,6 +710,50 @@ fn identical_export_is_not_queued_twice() {
 }
 
 #[test]
+fn old_failed_job_is_still_identical() {
+    use vaio_core::domain::export::OutputFormat;
+
+    let id = JobId(11);
+    let old_fast = ExportJobPayload {
+        source: PathBuf::from("/v/clip.mp4"),
+        segments: vec![(0, 1_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Separate,
+        format: None,
+        out_dir: PathBuf::from("/v/clip-export"),
+        stem: "clip".into(),
+    };
+    let mut new_source = old_fast.clone();
+    new_source.format = Some(OutputFormat::Source);
+    assert_eq!(
+        repeat_action(&new_source, &[(id, JobState::Failed, old_fast.clone())]),
+        RepeatAction::Retry(id)
+    );
+    let mut new_wav = old_fast.clone();
+    new_wav.format = Some(OutputFormat::Wav);
+    assert_eq!(
+        repeat_action(&new_wav, &[(id, JobState::Failed, old_fast)]),
+        RepeatAction::NewJob
+    );
+
+    let old_precise = ExportJobPayload {
+        source: PathBuf::from("/v/clip.mp4"),
+        segments: vec![(0, 1_000)],
+        cut: CutMode::Precise,
+        export: ExportMode::Separate,
+        format: None,
+        out_dir: PathBuf::from("/v/clip-export"),
+        stem: "clip".into(),
+    };
+    let mut new_mp4 = old_precise.clone();
+    new_mp4.format = Some(OutputFormat::Mp4);
+    assert_eq!(
+        repeat_action(&new_mp4, &[(id, JobState::Failed, old_precise)]),
+        RepeatAction::Retry(id)
+    );
+}
+
+#[test]
 fn repeat_batch_with_default_folder() {
     let f = fixture("repeat");
     let draft = || Some(rows(&[("0", "1")]));
@@ -715,4 +770,149 @@ fn repeat_batch_with_default_folder() {
     assert_eq!(f.store.list().unwrap().len(), 2);
     assert!(!f.dir.join("a-export (2)").exists());
     assert!(!f.dir.join("b-export (2)").exists());
+}
+
+#[gpui_kit::test]
+async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt;
+
+    let ui = open_with_language(cx, "format-dropdown", Language::Vietnamese, 1400., 1600.);
+    let a = add_source(cx, &ui, "a.mp4").await;
+    click(cx, &ui, "segment-add".into());
+
+    let choose_next_format = |cx: &mut TestAppContext| {
+        click(cx, &ui, "export-format".into());
+        cx.update_window(ui.handle, |_, window, cx| {
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("Theo nguồn".to_owned())
+    );
+    // Choosing MP4 sets cut Precise.
+    choose_next_format(cx);
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("MP4".to_owned())
+    );
+    assert_eq!(
+        find(cx, &ui, "export-cut-precise").unwrap().checked(),
+        Some(true)
+    );
+
+    // Clicking Fast resets format to Source, and Chính xác sets format to MP4.
+    click(cx, &ui, "export-cut-fast".into());
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("Theo nguồn".to_owned())
+    );
+    click(cx, &ui, "export-cut-precise".into());
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("MP4".to_owned())
+    );
+
+    // Choosing WAV disables both mode controls and shows "WAV chỉ xuất âm thanh".
+    choose_next_format(cx);
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("WAV".to_owned())
+    );
+    assert_eq!(
+        find(cx, &ui, "export-cut-fast").unwrap().disabled(),
+        Some(true)
+    );
+    assert_eq!(
+        find(cx, &ui, "export-cut-precise").unwrap().disabled(),
+        Some(true)
+    );
+    cx.update_window(ui.handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find_by_label("WAV chỉ xuất âm thanh").is_some());
+    })
+    .unwrap();
+
+    // Add source B as MP4, switch A -> B -> A and verify A keeps WAV.
+    let b = add_source(cx, &ui, "b.mp4").await;
+    click(cx, &ui, "segment-add".into());
+    click(cx, &ui, "export-cut-precise".into());
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("MP4".to_owned())
+    );
+    select(cx, &ui, &a);
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("WAV".to_owned())
+    );
+    assert_eq!(
+        find(cx, &ui, "export-cut-fast").unwrap().disabled(),
+        Some(true)
+    );
+    select(cx, &ui, &b);
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("MP4".to_owned())
+    );
+    select(cx, &ui, &a);
+    assert_eq!(
+        find(cx, &ui, "export-format")
+            .unwrap()
+            .value()
+            .map(str::to_owned),
+        Some("WAV".to_owned())
+    );
+
+    // Process All submits A=WAV and B=MP4.
+    click(cx, &ui, "process-all-button".into());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while ui.fixture.store.list().unwrap().len() < 2 {
+        assert!(std::time::Instant::now() < deadline);
+        runtime()
+            .spawn(async { tokio::time::sleep(Duration::from_millis(10)).await })
+            .await
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let payloads: Vec<_> = ui
+        .fixture
+        .store
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|stored| ExportJobPayload::from_json(&stored.payload).unwrap())
+        .collect();
+    let a_job = payloads.iter().find(|p| p.source == a).unwrap();
+    let b_job = payloads.iter().find(|p| p.source == b).unwrap();
+    assert_eq!(a_job.output_format(), OutputFormat::Wav);
+    assert_eq!(b_job.output_format(), OutputFormat::Mp4);
 }

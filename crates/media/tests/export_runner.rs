@@ -7,7 +7,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode},
+        export::{CutMode, ExportMode, OutputFormat},
         job::{FailureKind, Job, JobId, JobKind, JobState},
     },
     ports::{export_runner::ExportRunner, JobStore, StoreError, StoredJob},
@@ -208,6 +208,7 @@ impl Fixture {
             segments: vec![(6_000, 9_000), (2_000, 3_000), (1_000, 2_000)],
             cut,
             export,
+            format: None,
             out_dir: self.dir.clone(),
             stem: stem.into(),
         }
@@ -1450,4 +1451,82 @@ async fn source_keyframes_skip_frame_nokey_matches_full_decode_on_real_fixtures(
         assert!(!got.is_empty());
         assert_eq!(got, expected, "keyframe mismatch for {}", clip.display());
     }
+}
+
+#[tokio::test]
+async fn silent_wav_exports() {
+    let f = Fixture::long_gop("mp4");
+    let mut sep_payload = f.payload(CutMode::Fast, ExportMode::Separate, "silent-sep");
+    sep_payload.format = Some(OutputFormat::Wav);
+    sep_payload.segments = vec![(1_000, 3_000), (5_000, 6_500)];
+    let sep_job = Job::new(JobId(101), JobKind::Cut);
+    let sep_store = Arc::new(Stored(StoredJob {
+        job: sep_job.clone(),
+        payload: sep_payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let sep_runner = FfmpegExportRunner::new(sep_store, tools());
+    let sep_out = sep_runner
+        .run(&sep_job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        sep_out,
+        vec![
+            f.dir.join("silent-sep-01.wav"),
+            f.dir.join("silent-sep-02.wav"),
+        ]
+    );
+    assert!(probe_info(&sep_out[0]).duration.0.abs_diff(2_000) <= 100);
+    assert!(probe_info(&sep_out[1]).duration.0.abs_diff(1_500) <= 100);
+
+    let mut merge_payload = f.payload(CutMode::Precise, ExportMode::Merged, "silent-merge");
+    merge_payload.format = Some(OutputFormat::Wav);
+    merge_payload.segments = vec![(1_000, 3_000), (5_000, 6_500)];
+    let merge_job = Job::new(JobId(102), JobKind::Merge);
+    let merge_store = Arc::new(Stored(StoredJob {
+        job: merge_job.clone(),
+        payload: merge_payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let merge_runner = FfmpegExportRunner::new(merge_store, tools());
+    let merge_out = merge_runner
+        .run(&merge_job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(merge_out, vec![f.dir.join("silent-merge.wav")]);
+    let merged_info = probe_info(&merge_out[0]);
+    assert!(merged_info.video.is_none());
+    assert_eq!(merged_info.audio.len(), 1);
+    assert_eq!(merged_info.audio[0].sample_rate, Some(48_000));
+    assert_eq!(merged_info.audio[0].channels, 2);
+    assert!(merged_info.duration.0.abs_diff(3_500) <= 200);
+}
+
+#[tokio::test]
+async fn wav_separate_and_merge_skip_keyframe_and_encoder_probes() {
+    let f = Fixture::new();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "audio-merge");
+    payload.format = Some(OutputFormat::Wav);
+    payload.segments = vec![(1_000, 3_000), (4_000, 5_500)];
+    let job = Job::new(JobId(103), JobKind::Merge);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let runner = FfmpegExportRunner::new(store, tools());
+    let out = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(out, vec![f.dir.join("audio-merge.wav")]);
+    let info = probe_info(&out[0]);
+    assert!(info.video.is_none());
+    assert_eq!(info.audio.len(), 1);
+    assert_eq!(info.audio[0].codec, "pcm_s16le");
+    assert!(info.duration.0.abs_diff(3_500) <= 200);
 }

@@ -28,6 +28,7 @@ fn fast_merge_mkv_into_own_folder_with_same_stem_is_allowed() {
     let options = ExportOptions::new(
         CutMode::Fast,
         ExportMode::Merged,
+        OutputFormat::Source,
         dir.clone(),
         "clip".into(),
     );
@@ -47,11 +48,13 @@ fn reexport_changes_only_what_was_asked() {
         segments: vec![(6_000, 10_000)],
         cut: CutMode::Fast,
         export: ExportMode::Merged,
+        format: Some(OutputFormat::Source),
         out_dir: "/a".into(),
         stem: "result".into(),
     };
     let precise = reexport_payload(&old, Reexport::Precise);
     assert_eq!(precise.cut, CutMode::Precise);
+    assert_eq!(precise.format, Some(OutputFormat::Mp4));
     assert_eq!(precise.source, old.source);
     assert_eq!(precise.segments, old.segments);
     assert_eq!(precise.export, old.export);
@@ -64,6 +67,7 @@ fn reexport_changes_only_what_was_asked() {
             segments: &[Segment::new(TimeMs(6_000), TimeMs(10_000))],
             cut: precise.cut,
             export: precise.export,
+            format: precise.output_format(),
             out_dir: &precise.out_dir,
             stem: &precise.stem,
             precise_encoder: H264Encoder::OpenH264,
@@ -110,6 +114,7 @@ fn submit_reexport_reads_stored_payload_and_queues_new_job() {
         segments: vec![(6_000, 10_000)],
         cut: CutMode::Fast,
         export: ExportMode::Merged,
+        format: None,
         out_dir: initial_out.clone(),
         stem: "result".into(),
     };
@@ -195,6 +200,7 @@ fn submit_reexport_skips_duplicate_and_retries_failed_job() {
         segments: vec![(6_000, 10_000)],
         cut: CutMode::Fast,
         export: ExportMode::Merged,
+        format: None,
         out_dir: initial_out,
         stem: "result".into(),
     };

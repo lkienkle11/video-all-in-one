@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::domain::export::{
-    CutMode, ExportMode, ExportPlan, H264Encoder, PlanError, PlanStep, SupportFile,
+    CutMode, ExportMode, ExportPlan, H264Encoder, OutputFormat, PlanError, PlanStep, SupportFile,
 };
 use crate::domain::job::JobId;
 use crate::domain::media::MediaInfo;
@@ -24,6 +24,8 @@ pub struct ExportRequest<'a> {
     pub cut: CutMode,
     /// One file per segment or one merged file.
     pub export: ExportMode,
+    /// Output format; overrides `cut` for WAV.
+    pub format: OutputFormat,
     /// The absolute folder the outputs are written to.
     pub out_dir: &'a Path,
     /// The file name without extension.
@@ -87,13 +89,15 @@ pub fn plan_export(
     let mut steps = Vec::new();
     let mut support_files = Vec::new();
     let mut outputs = Vec::new();
-
     match request.export {
         ExportMode::Separate => {
             for (i, segment) in request.segments.iter().enumerate() {
-                let reencode = request.cut == CutMode::Fast
+                let reencode = request.format == OutputFormat::Source
+                    && request.cut == CutMode::Fast
                     && request.reencode.get(i).copied().unwrap_or(false);
-                let ext = extension_for(request.source, request.cut, reencode);
+                let ext = request
+                    .format
+                    .extension(request.source, request.cut, reencode);
                 let base = format!("{}-{:02}", request.stem, i + 1);
                 let name = free_name(out_dir, &base, &ext, 0, &tag, request.source, exists)?;
                 let final_output = out_dir.join(format!("{name}.{ext}"));
@@ -108,9 +112,12 @@ pub fn plan_export(
             }
         }
         ExportMode::Merged => {
-            let any_reencode =
-                request.cut == CutMode::Fast && request.reencode.iter().any(|&flag| flag);
-            let ext = extension_for(request.source, request.cut, any_reencode);
+            let any_reencode = request.format == OutputFormat::Source
+                && request.cut == CutMode::Fast
+                && request.reencode.iter().any(|&flag| flag);
+            let ext = request
+                .format
+                .extension(request.source, request.cut, any_reencode);
             let name = free_name(
                 out_dir,
                 request.stem,
@@ -141,6 +148,8 @@ pub fn plan_export(
             args.extend(["-c", "copy"].map(OsString::from));
             if ext == "mp4" {
                 args.extend(["-movflags", "+faststart"].map(OsString::from));
+            } else if request.format == OutputFormat::Wav {
+                args.extend(["-rf64", "auto"].map(OsString::from));
             }
             args.push(temp_output.clone().into_os_string());
             steps.push(PlanStep {
@@ -205,19 +214,6 @@ fn valid_stem(stem: &str) -> bool {
             .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
 }
 
-/// The output extension: the lowercased source extension for a stream-copied fast cut, `mp4` for re-encoded or precise cuts.
-fn extension_for(source: &Path, cut: CutMode, reencode: bool) -> String {
-    if cut == CutMode::Precise || reencode {
-        "mp4".to_string()
-    } else {
-        source
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .filter(|e| !e.is_empty())
-            .unwrap_or_else(|| "mkv".to_string())
-    }
-}
-
 /// Whether the default merged output for this cut mode would overwrite the source.
 pub fn merged_output_matches_source(
     source: &Path,
@@ -225,7 +221,12 @@ pub fn merged_output_matches_source(
     stem: &str,
     cut: CutMode,
 ) -> bool {
-    let ext = extension_for(source, cut, false);
+    let format = if cut == CutMode::Precise {
+        OutputFormat::Mp4
+    } else {
+        OutputFormat::Source
+    };
+    let ext = format.extension(source, cut, false);
     same_path(&out_dir.join(format!("{stem}.{ext}")), source)
 }
 
@@ -315,14 +316,39 @@ fn segment_args(
     output: &Path,
 ) -> Vec<OsString> {
     let info = request.info;
+    let audio = info.audio.first();
     let mut args = common_args();
-    args.extend(["-ss"].map(OsString::from));
-    args.push(seconds(segment.start()));
-    args.extend(["-to"].map(OsString::from));
-    args.push(seconds(segment.end()));
-    args.extend(["-i"].map(OsString::from));
-    args.push(request.source.as_os_str().to_os_string());
-    if request.cut == CutMode::Precise || reencode {
+    let input = ["-i".into(), request.source.as_os_str().to_owned()];
+    if request.format == OutputFormat::Wav {
+        if audio.is_some() {
+            // Leave a second of audio to decode before trimming at the requested start.
+            let coarse_start = segment.start().0.saturating_sub(1_000);
+            if coarse_start > 0 {
+                args.extend(["-ss".into(), seconds(TimeMs(coarse_start))]);
+            }
+            args.extend(input);
+            let offset = TimeMs(segment.start().0 - coarse_start);
+            args.extend(["-ss".into(), seconds(offset)]);
+        } else {
+            args.extend(["-filter_complex", "anullsrc=r=48000:cl=stereo[a]"].map(OsString::from));
+        }
+        args.extend(["-t".into(), seconds(TimeMs(segment.len_ms()))]);
+    } else {
+        args.extend(["-ss".into(), seconds(segment.start())]);
+        args.extend(["-to".into(), seconds(segment.end())]);
+        args.extend(input);
+    }
+    if request.format == OutputFormat::Wav {
+        let rate = audio
+            .and_then(|stream| stream.sample_rate.filter(|&rate| rate > 0))
+            .unwrap_or(48_000);
+        let channels = audio.map(|a| a.channels).filter(|&n| n > 0).unwrap_or(2);
+        let audio_map = if audio.is_some() { "0:a:0" } else { "[a]" };
+        args.extend(["-map", audio_map, "-vn", "-c:a", "pcm_s16le", "-ar"].map(OsString::from));
+        args.push(rate.to_string().into());
+        args.extend(["-ac".into(), channels.to_string().into()]);
+        args.extend(["-rf64", "auto"].map(OsString::from));
+    } else if request.format == OutputFormat::Mp4 || request.cut == CutMode::Precise || reencode {
         if let Some(video) = &info.video {
             args.extend(["-map", "0:v:0", "-map", "0:a?"].map(OsString::from));
             args.extend(["-c:v"].map(OsString::from));
@@ -334,12 +360,8 @@ fn segment_args(
                 H264Encoder::OpenH264
                 | H264Encoder::MediaFoundation
                 | H264Encoder::VideoToolbox => {
-                    args.extend(["-b:v"].map(OsString::from));
-                    args.push(
-                        video_bitrate_bps(video.width, video.height)
-                            .to_string()
-                            .into(),
-                    );
+                    let bitrate = video_bitrate_bps(video.width, video.height);
+                    args.extend(["-b:v".into(), bitrate.to_string().into()]);
                 }
             }
             args.extend(["-pix_fmt", "yuv420p"].map(OsString::from));

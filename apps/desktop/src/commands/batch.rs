@@ -123,7 +123,7 @@ pub fn process_all(
             "" => default_stem(&input.path),
             text => text.to_owned(),
         };
-        let options = ExportOptions::new(draft.cut, draft.mode, out_dir, stem);
+        let options = ExportOptions::new(draft.cut, draft.mode, draft.format, out_dir, stem);
         let export = plan_export_job(&input.path, &input.info, &rows, &options).map_err(named)?;
         match repeat_action(export.payload(), &existing) {
             RepeatAction::NewJob => planned.push((input.path.clone(), export)),

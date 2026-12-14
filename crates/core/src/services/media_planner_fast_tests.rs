@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::domain::export::{CutMode, ExportMode, H264Encoder};
+use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat, PlanError};
 use crate::domain::job::JobId;
 use crate::domain::time::TimeMs;
 use crate::services::media_planner::{plan_export, reencode_flags, ExportRequest};
@@ -76,6 +76,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
             segments: &[seg(6_000, 21_000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
@@ -100,6 +101,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
             segments: &[seg(6_000, 21_000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
@@ -124,6 +126,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
             segments: &[seg(0, 5_000), seg(10_000, 15_000)],
             cut: CutMode::Fast,
             export: ExportMode::Merged,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
@@ -147,6 +150,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
             segments: &[seg(6_000, 21_000), seg(30_000, 40_000)],
             cut: CutMode::Fast,
             export: ExportMode::Merged,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
@@ -182,6 +186,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
             segments: &[seg(0, 5_000), seg(6_000, 21_000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
@@ -216,6 +221,7 @@ fn job_id_tags_temp_and_concat_paths() {
             segments: &[seg(0, 1_000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip.piece-01",
             precise_encoder: H264Encoder::X264,
@@ -242,6 +248,7 @@ fn job_id_tags_temp_and_concat_paths() {
             segments: &[seg(0, 1_000), seg(2_000, 3_000)],
             cut: CutMode::Fast,
             export: ExportMode::Merged,
+            format: OutputFormat::Source,
             out_dir: Path::new("/out"),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
@@ -268,4 +275,124 @@ fn job_id_tags_temp_and_concat_paths() {
         merged.support_files[0].contents,
         "file '/out/clip (2).vaio-job42.piece-01.partial.mp4'\nfile '/out/clip (2).vaio-job42.piece-02.partial.mp4'\n"
     );
+}
+
+#[test]
+fn wav_plan_uses_pcm_s16le_silence_fallback_and_wav_paths() {
+    let info = full_info();
+    let wav_sep = plan_export(
+        &ExportRequest {
+            info: &info,
+            source: Path::new("/videos/in.mkv"),
+            segments: &[seg(1_000, 3_500)],
+            cut: CutMode::Fast,
+            export: ExportMode::Separate,
+            format: OutputFormat::Wav,
+            out_dir: Path::new("/out"),
+            stem: "clip",
+            precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: None,
+        },
+        &never,
+    )
+    .unwrap();
+    assert_eq!(wav_sep.outputs, vec![PathBuf::from("/out/clip-01.wav")]);
+    let args = &wav_sep.steps[0].args;
+    assert!(args
+        .windows(5)
+        .any(|w| w == ["-map", "0:a:0", "-vn", "-c:a", "pcm_s16le"]));
+
+    let mut no_audio = full_info();
+    no_audio.audio.clear();
+    let silent = plan_export(
+        &ExportRequest {
+            info: &no_audio,
+            source: Path::new("/videos/in.mp4"),
+            segments: &[seg(1_000, 3_500)],
+            cut: CutMode::Precise,
+            export: ExportMode::Separate,
+            format: OutputFormat::Wav,
+            out_dir: Path::new("/out"),
+            stem: "clip",
+            precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: None,
+        },
+        &never,
+    )
+    .unwrap();
+    assert_eq!(silent.outputs, vec![PathBuf::from("/out/clip-01.wav")]);
+
+    let no_ext = plan_export(
+        &ExportRequest {
+            info: &info,
+            source: Path::new("/videos/noext"),
+            segments: &[seg(0, 1_000)],
+            cut: CutMode::Fast,
+            export: ExportMode::Separate,
+            format: OutputFormat::Source,
+            out_dir: Path::new("/out"),
+            stem: "clip",
+            precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: None,
+        },
+        &never,
+    )
+    .unwrap();
+    assert_eq!(no_ext.outputs, vec![PathBuf::from("/out/clip-01.mkv")]);
+
+    let same = plan_export(
+        &ExportRequest {
+            info: &info,
+            source: Path::new("/out/clip.wav"),
+            segments: &[seg(0, 1_000)],
+            cut: CutMode::Fast,
+            export: ExportMode::Merged,
+            format: OutputFormat::Wav,
+            out_dir: Path::new("/out"),
+            stem: "clip",
+            precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: None,
+        },
+        &never,
+    );
+    assert_eq!(same, Err(PlanError::OutputEqualsSource));
+
+    let collision = plan_export(
+        &ExportRequest {
+            info: &info,
+            source: Path::new("/videos/in.mkv"),
+            segments: &[seg(0, 1_000), seg(2_000, 3_000)],
+            cut: CutMode::Fast,
+            export: ExportMode::Merged,
+            format: OutputFormat::Wav,
+            out_dir: Path::new("/out"),
+            stem: "name",
+            precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: Some(JobId(7)),
+        },
+        &|p: &Path| p == Path::new("/out/name.wav"),
+    )
+    .unwrap();
+    assert_eq!(collision.outputs, vec![PathBuf::from("/out/name (2).wav")]);
+    assert_eq!(collision.steps.len(), 3);
+    assert!(!collision.steps[2]
+        .args
+        .contains(&OsString::from("-movflags")));
+    let wav_plans = [&wav_sep, &silent, &collision];
+    for step in wav_plans.iter().flat_map(|plan| &plan.steps) {
+        assert!(!step.args.windows(2).any(|w| w == ["-f", "lavfi"]));
+        assert!(step.args.windows(2).any(|w| w == ["-rf64", "auto"]));
+    }
+    let args = &silent.steps[0].args;
+    assert!(args
+        .windows(2)
+        .any(|w| w == ["-filter_complex", "anullsrc=r=48000:cl=stereo[a]"]));
+    assert!(args.windows(2).any(|w| w == ["-t", "2.500"]));
+    assert!(args.windows(2).any(|w| w == ["-map", "[a]"]));
+    assert!(!no_ext.steps[0].args.iter().any(|arg| arg == "-rf64"));
 }

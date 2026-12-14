@@ -57,7 +57,7 @@ impl ExportPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.cut != CutMode::Fast {
+        if self.format == OutputFormat::Wav || self.cut != CutMode::Fast {
             self.clear_probe_task();
             return;
         }
@@ -120,12 +120,12 @@ impl ExportPanel {
         self.probe_task = Some((source, guard, task));
     }
 
-    /// Returns `(any_reencode, keyframe_error)` for the preview in Fast mode; `(false, false)` in Precise mode.
+    /// Returns `(any_reencode, keyframe_error)` for the preview in Fast mode; `(false, false)` in Precise or WAV mode.
     pub(in crate::ui::workspace) fn preview_reencode_state(
         &self,
         cx: &gpui_kit::App,
     ) -> (bool, bool) {
-        if self.cut != CutMode::Fast {
+        if self.format == OutputFormat::Wav || self.cut != CutMode::Fast {
             return (false, false);
         }
         let Some(source) = self.source.as_deref() else {

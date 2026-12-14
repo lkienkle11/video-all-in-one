@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::domain::export::{CutMode, ExportMode, H264Encoder, SupportFile};
+use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat, SupportFile};
 use crate::domain::tool::Tool;
 use crate::services::media_planner::{plan_export, ExportRequest};
 use crate::services::media_planner_fixtures::{full_info, never, plan, seg, with_common};
@@ -349,6 +349,7 @@ fn concat_list_escapes_single_quotes() {
         segments: &segments,
         cut: CutMode::Fast,
         export: ExportMode::Merged,
+        format: OutputFormat::Source,
         out_dir: Path::new("/out"),
         stem: "it's",
         precise_encoder: H264Encoder::X264,
@@ -364,6 +365,33 @@ fn concat_list_escapes_single_quotes() {
             contents: "file '/out/it'\\''s.piece-01.partial.mp4'\n".to_string(),
         }]
     );
+}
+
+#[test]
+fn wav_merge_pieces_use_one_audio_format() {
+    let mut info = full_info();
+    info.audio.push(info.audio[0].clone());
+    info.audio[0].sample_rate = Some(44_100);
+    info.audio[0].channels = 1;
+    let request = ExportRequest {
+        info: &info,
+        source: Path::new("/videos/in.mkv"),
+        segments: &[seg(0, 1_000), seg(2_000, 3_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Merged,
+        format: OutputFormat::Wav,
+        out_dir: Path::new("/out"),
+        stem: "clip",
+        precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
+    };
+    let plan = plan_export(&request, &never).unwrap();
+    let expected = ["-ar", "44100", "-ac", "1"].map(OsString::from);
+    for step in &plan.steps[..2] {
+        let format = step.args.windows(4).find(|w| w[0] == "-ar");
+        assert_eq!(format, Some(expected.as_slice()));
+    }
 }
 
 #[path = "media_planner_fast_tests.rs"]

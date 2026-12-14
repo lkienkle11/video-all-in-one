@@ -5,7 +5,10 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 use vaio_core::{
-    domain::job::{JobId, JobState},
+    domain::{
+        export::OutputFormat,
+        job::{JobId, JobState},
+    },
     ports::{storage::StoreError, JobStore},
     services::job_scheduler::JobScheduler,
 };
@@ -42,9 +45,12 @@ pub fn folder_key(source: &Path, out_dir: &Path) -> PathBuf {
 }
 
 fn identical(a: &ExportJobPayload, b: &ExportJobPayload) -> bool {
+    let format_a = a.output_format();
+    let format_b = b.output_format();
     a.source == b.source
         && a.segments == b.segments
-        && a.cut == b.cut
+        && format_a == format_b
+        && (format_a == OutputFormat::Wav || a.cut == b.cut)
         && a.export == b.export
         && folder_key(&a.source, &a.out_dir) == folder_key(&b.source, &b.out_dir)
         && a.stem == b.stem

@@ -217,5 +217,10 @@ pub(super) fn index(t: Text) -> usize {
         Text::ReleaseHistoryTitle => 210,
         Text::ExportFailureRetryPrecise => 211,
         Text::ExportFailureChooseFolder => 212,
+        Text::ExportFormat => 213,
+        Text::ExportFormatSource => 214,
+        Text::ExportFormatMp4 => 215,
+        Text::ExportFormatWav => 216,
+        Text::ExportWavAudioOnly => 217,
     }
 }

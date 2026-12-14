@@ -18,7 +18,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode, H264Encoder, PlanStep},
+        export::{ExportMode, H264Encoder, OutputFormat, PlanStep},
         job::{FailureKind, FailureStage, Job, JobId},
     },
     ports::{
@@ -174,7 +174,7 @@ impl ExportRunner for FfmpegExportRunner {
                 Vec::new()
             };
             let needs_encoder =
-                payload.cut == CutMode::Precise || reencode.iter().any(|&flag| flag);
+                payload.output_format() == OutputFormat::Mp4 || reencode.iter().any(|&flag| flag);
             let mut encoder = None;
             if needs_encoder {
                 self.require_encoder(&mut encoder, &tools.ffmpeg, cancel.clone())
@@ -247,7 +247,7 @@ impl ExportRunner for FfmpegExportRunner {
                             }
                             Err(ExecError::Verification(
                                 duration_err @ VerifyFailure::Duration { .. },
-                            )) if payload.cut == CutMode::Fast
+                            )) if payload.output_format() == OutputFormat::Source
                                 && !cancel.is_cancelled()
                                 && !reencode.get(i).copied().unwrap_or(false) =>
                             {
@@ -341,7 +341,9 @@ impl ExportRunner for FfmpegExportRunner {
                     Err((
                         ExecError::Verification(duration_err @ VerifyFailure::Duration { .. }),
                         _,
-                    )) if payload.cut == CutMode::Fast && !cancel.is_cancelled() => {
+                    )) if payload.output_format() == OutputFormat::Source
+                        && !cancel.is_cancelled() =>
+                    {
                         let retry_needed =
                             (0..segments.len()).any(|i| !reencode.get(i).copied().unwrap_or(false));
                         if !retry_needed {

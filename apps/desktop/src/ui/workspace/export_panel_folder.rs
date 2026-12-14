@@ -199,19 +199,11 @@ pub(super) fn fitted_folder_text(full_path: SharedString) -> impl IntoElement {
 pub(super) fn output_extension(
     source: Option<&Path>,
     cut: CutMode,
+    format: OutputFormat,
     reencoded: bool,
 ) -> Option<String> {
     let source = source?;
-    let ext = match cut {
-        CutMode::Precise => "mp4".to_owned(),
-        CutMode::Fast if reencoded => "mp4".to_owned(),
-        CutMode::Fast => source
-            .extension()
-            .map(|ext| ext.to_string_lossy().to_lowercase())
-            .filter(|ext| !ext.is_empty())
-            .unwrap_or_else(|| "mkv".to_owned()),
-    };
-    Some(format!(".{ext}"))
+    Some(format!(".{}", format.extension(source, cut, reencoded)))
 }
 
 impl ExportPanel {

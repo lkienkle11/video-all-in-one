@@ -5,11 +5,88 @@ use super::*;
 use crate::ui::icons::AppIcon;
 use gpui_kit::{Focusable, Pixels};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct FormatOption {
+    format: OutputFormat,
+    label: &'static str,
+}
+
+impl SelectItem for FormatOption {
+    type Value = OutputFormat;
+
+    fn title(&self) -> SharedString {
+        self.label.into()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.format
+    }
+}
+
+pub(super) fn format_options(language: Language) -> SearchableVec<FormatOption> {
+    SearchableVec::new(vec![
+        FormatOption {
+            format: OutputFormat::Source,
+            label: tr(language, Text::ExportFormatSource),
+        },
+        FormatOption {
+            format: OutputFormat::Mp4,
+            label: tr(language, Text::ExportFormatMp4),
+        },
+        FormatOption {
+            format: OutputFormat::Wav,
+            label: tr(language, Text::ExportFormatWav),
+        },
+    ])
+}
+
+impl ExportPanel {
+    pub(super) fn sync_format_labels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let language = self.settings.read(cx).language();
+        if language == self.format_language {
+            return;
+        }
+        self.format_language = language;
+        self.format_select.update(cx, |select, cx| {
+            select.set_items(format_options(language), window, cx)
+        });
+    }
+
+    pub(super) fn apply_format(
+        &mut self,
+        format: OutputFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.format = format;
+        if let Some(cut) = sync_format(format) {
+            self.cut = cut;
+        }
+        self.save_options(cx);
+        self.ensure_keyframe_probe(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn apply_cut(&mut self, cut: CutMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.cut = cut;
+        self.format = format_for_cut(self.format, cut);
+        let format = self.format;
+        self.format_select.update(cx, |select, cx| {
+            select.set_selected_value(&format, window, cx)
+        });
+        self.save_options(cx);
+        self.ensure_keyframe_probe(window, cx);
+        cx.notify();
+    }
+}
+
 impl Render for ExportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
         let choose_folder = tr(language, Text::ExportChooseFolder);
         let compact = super::super::layout::layout_for_window(window).details_tabs;
+        let wav = self.format == OutputFormat::Wav;
+        let format_label = tr(language, Text::ExportFormat);
         let hint = match self.cut {
             CutMode::Fast => Text::ExportCutFastHint,
             CutMode::Precise => Text::ExportCutPreciseHint,
@@ -30,6 +107,20 @@ impl Render for ExportPanel {
             .when(!compact, |this| this.gap_2())
             .child(label("export-title", tr(language, Text::ExportTitle)).font_semibold())
             .child(
+                div()
+                    .v_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(div().text_sm().child(format_label))
+                    .child(
+                        Select::new(&self.format_select)
+                            .id("export-format")
+                            .small()
+                            .w_full()
+                            .accessibility_label(format_label),
+                    ),
+            )
+            .child(
                 if compact {
                     div().v_flex()
                 } else {
@@ -48,25 +139,31 @@ impl Render for ExportPanel {
                             Radio::new("export-cut-fast")
                                 .label(tr(language, Text::ExportCutFast))
                                 .checked(self.cut == CutMode::Fast)
+                                .disabled(wav)
                                 .on_change(cx.listener(|this, _, window, cx| {
-                                    this.cut = CutMode::Fast;
-                                    this.save_options(cx);
-                                    this.ensure_keyframe_probe(window, cx);
-                                    cx.notify();
+                                    this.apply_cut(CutMode::Fast, window, cx);
                                 })),
                         )
                         .child(
                             Radio::new("export-cut-precise")
                                 .label(tr(language, Text::ExportCutPrecise))
                                 .checked(self.cut == CutMode::Precise)
+                                .disabled(wav)
                                 .on_change(cx.listener(|this, _, window, cx| {
-                                    this.cut = CutMode::Precise;
-                                    this.save_options(cx);
-                                    this.ensure_keyframe_probe(window, cx);
-                                    cx.notify();
+                                    this.apply_cut(CutMode::Precise, window, cx);
                                 })),
                         )
-                        .when(!compact, |this| {
+                        .when(wav, |this| {
+                            this.child(
+                                text_node(
+                                    "export-wav-note",
+                                    tr(language, Text::ExportWavAudioOnly),
+                                )
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground),
+                            )
+                        })
+                        .when(!wav && !compact, |this| {
                             this.child(
                                 text_node("export-cut-hint", tr(language, hint))
                                     .text_sm()

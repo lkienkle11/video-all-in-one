@@ -248,6 +248,11 @@ pub enum Text {
     ReleaseHistoryTitle,
     ExportFailureRetryPrecise,
     ExportFailureChooseFolder,
+    ExportFormat,
+    ExportFormatSource,
+    ExportFormatMp4,
+    ExportFormatWav,
+    ExportWavAudioOnly,
 }
 
 /// Returns the plain-language reason to show for a failed export.

@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode},
+        export::{CutMode, ExportMode, OutputFormat},
         job::{JobId, JobKind},
     },
     ports::JobStore,
@@ -22,7 +22,10 @@ pub enum Reexport {
 pub fn reexport_payload(old: &ExportJobPayload, change: Reexport) -> ExportJobPayload {
     let mut payload = old.clone();
     match change {
-        Reexport::Precise => payload.cut = CutMode::Precise,
+        Reexport::Precise => {
+            payload.cut = CutMode::Precise;
+            payload.format = Some(OutputFormat::Mp4);
+        }
         Reexport::Folder(folder) => payload.out_dir = folder,
     }
     payload

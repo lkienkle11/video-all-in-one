@@ -222,5 +222,10 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportReencodeNote => "Đã mã hoá lại thành MP4 để đúng thời lượng.",
         Text::ExportFailureRetryPrecise => "Xuất lại bằng Chính xác",
         Text::ExportFailureChooseFolder => "Chọn thư mục khác",
+        Text::ExportFormat => "Định dạng",
+        Text::ExportFormatSource => "Theo nguồn",
+        Text::ExportFormatMp4 => "MP4",
+        Text::ExportFormatWav => "WAV",
+        Text::ExportWavAudioOnly => "WAV chỉ xuất âm thanh",
     }
 }

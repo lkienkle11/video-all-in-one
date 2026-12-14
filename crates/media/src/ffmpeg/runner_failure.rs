@@ -139,6 +139,8 @@ pub fn execution_failure(error: ExecError) -> RunFailure {
                 VerifyFailure::KeyframeUnavailable => FailureKind::KeyframeUnavailable,
                 VerifyFailure::ProbeFailed | VerifyFailure::Metadata(_) => FailureKind::ProbeFailed,
                 VerifyFailure::DecodeFailed => FailureKind::DecodeFailed,
+                VerifyFailure::ContainerMismatch => FailureKind::ContainerMismatch,
+                VerifyFailure::StreamMismatch => FailureKind::StreamMismatch,
                 VerifyFailure::Process(_) => FailureKind::Unknown,
             };
             (FailureStage::Verification, kind)
