@@ -242,6 +242,8 @@ pub enum Text {
     ExportAgainTitle,
     ExportAgainOpen,
     ExportAgainNew,
+    SettingsReleaseHistory,
+    ReleaseHistoryTitle,
 }
 
 /// Returns the plain-language reason to show for a failed export.

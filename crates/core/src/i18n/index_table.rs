@@ -211,5 +211,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::ExportAgainTitle => 204,
         Text::ExportAgainOpen => 205,
         Text::ExportAgainNew => 206,
+        Text::SettingsReleaseHistory => 207,
+        Text::ReleaseHistoryTitle => 208,
     }
 }

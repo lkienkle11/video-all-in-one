@@ -208,6 +208,8 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportAgainTitle => "Đoạn này đã xuất rồi",
         Text::ExportAgainOpen => "Mở thư mục",
         Text::ExportAgainNew => "Xuất thêm bản nữa",
+        Text::SettingsReleaseHistory => "Lịch sử phiên bản",
+        Text::ReleaseHistoryTitle => "Lịch sử phiên bản",
         Text::ExportFailureDurationMismatch => "Thời lượng tệp xuất không khớp.",
         Text::ExportFailureKeyframeUnavailable => {
             "Không đọc được khung hình cần thiết để bắt đầu đoạn cắt."

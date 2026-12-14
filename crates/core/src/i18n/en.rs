@@ -214,6 +214,8 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportAgainTitle => "Already exported",
         Text::ExportAgainOpen => "Open folder",
         Text::ExportAgainNew => "Export another copy",
+        Text::SettingsReleaseHistory => "Release history",
+        Text::ReleaseHistoryTitle => "Release history",
         Text::ExportFailureDurationMismatch => "The exported file’s duration doesn’t match.",
         Text::ExportFailureKeyframeUnavailable => {
             "Could not read the frames needed to start the cut."
