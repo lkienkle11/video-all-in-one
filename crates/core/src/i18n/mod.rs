@@ -152,6 +152,8 @@ pub enum Text {
     SourceErrorProbeFailed,
     ExportFailureNoPermission,
     ExportFailureDiskFull,
+    ExportFailureDetails,
+    ExportRetry,
     ExportFailureSourceMissing,
     ExportFailureFolderMissing,
     ToastExportFailedTitle,
@@ -244,6 +246,8 @@ pub enum Text {
     ExportAgainNew,
     SettingsReleaseHistory,
     ReleaseHistoryTitle,
+    ExportFailureRetryPrecise,
+    ExportFailureChooseFolder,
 }
 
 /// Returns the plain-language reason to show for a failed export.

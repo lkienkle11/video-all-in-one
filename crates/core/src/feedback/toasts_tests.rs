@@ -7,7 +7,7 @@ fn spec(level: Level, message: &str) -> ToastSpec {
         title: None,
         message: message.to_string(),
         group: None,
-        action: None,
+        actions: Vec::new(),
     }
 }
 
@@ -20,7 +20,7 @@ fn grouped(level: Level, message: &str, group: &'static str) -> ToastSpec {
 
 fn with_action(level: Level, message: &str, action: &str) -> ToastSpec {
     ToastSpec {
-        action: Some(action.to_string()),
+        actions: vec![action.to_string()],
         ..spec(level, message)
     }
 }

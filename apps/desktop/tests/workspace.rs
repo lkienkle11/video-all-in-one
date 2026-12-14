@@ -1,3 +1,5 @@
+#[path = "workspace/failure.rs"]
+mod failure;
 mod watchdog;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -388,34 +390,6 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
             "{label}"
         );
         assert!(window.try_find("job-7-copy-details").is_none());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-fn queue_panel_can_be_collapsed(cx: &mut TestAppContext) {
-    let (handle, _, tx) = open(cx, Language::English);
-    tx.send(JobEvent::StateChanged(JobId(8), JobState::Queued))
-        .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("job-8").visible());
-        window.click("queue-toggle", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("job-8").is_none());
-        assert!(window.find("workspace-queue").visible());
-        window.click("queue-toggle", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("job-8").visible());
     })
     .unwrap();
 }

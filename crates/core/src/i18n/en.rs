@@ -130,6 +130,8 @@ pub fn text(text: Text) -> &'static str {
             "You don’t have permission to access a file or folder needed for this export."
         }
         Text::ExportFailureDiskFull => "There isn’t enough free disk space to export.",
+        Text::ExportFailureDetails => "View details",
+        Text::ExportRetry => "Try again",
         Text::ExportFailureSourceMissing => "The original video could not be found.",
         Text::ExportFailureFolderMissing => "The save folder could not be found.",
         Text::ToastExportFailedTitle => "Cannot export “{0}”",
@@ -224,5 +226,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportFailureContainerMismatch => "The exported file has the wrong format.",
         Text::ExportFailureStreamMismatch => "The exported file has the wrong streams.",
         Text::ExportReencodeNote => "Saved as MP4 to match the requested length.",
+        Text::ExportFailureRetryPrecise => "Export again with Precise",
+        Text::ExportFailureChooseFolder => "Choose another folder",
     }
 }

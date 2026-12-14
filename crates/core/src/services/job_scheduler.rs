@@ -61,6 +61,8 @@ struct Queue {
     active: Mutex<HashMap<JobId, CancellationToken>>,
     // Retries accepted but not finished. Never held across other work, so a UI may read it.
     retrying: Mutex<HashSet<JobId>>,
+    // Counts retries that failed before transitioning to Queued, so observers notice new errors.
+    retry_failures: Mutex<HashMap<JobId, u64>>,
 }
 
 impl JobScheduler {
@@ -85,6 +87,7 @@ impl JobScheduler {
                 encodes: Arc::new(Semaphore::new(limits.encodes)),
                 active: Mutex::default(),
                 retrying: Mutex::default(),
+                retry_failures: Mutex::default(),
             }),
         }
     }
@@ -168,31 +171,34 @@ impl JobScheduler {
     /// Rejected commands and storage failures produce `JobEvent::Failed` without a state event.
     pub fn cancel(&self, id: JobId) {
         self.inner.command(id, move |queue| {
-            let mut active = queue.lock()?;
-            let job = queue.store.get(id)?.job;
-            match job.state() {
-                JobState::Queued => {
-                    queue.store.transition(id, JobState::Cancelled, None)?;
-                    if let Some(token) = active.remove(&id) {
-                        token.cancel();
+            (|| -> Result<(), StoreError> {
+                let mut active = queue.lock()?;
+                let job = queue.store.get(id)?.job;
+                match job.state() {
+                    JobState::Queued => {
+                        queue.store.transition(id, JobState::Cancelled, None)?;
+                        if let Some(token) = active.remove(&id) {
+                            token.cancel();
+                        }
+                        queue
+                            .events
+                            .send(JobEvent::StateChanged(id, JobState::Cancelled));
+                        Ok(())
                     }
-                    queue
-                        .events
-                        .send(JobEvent::StateChanged(id, JobState::Cancelled));
-                    Ok(())
+                    JobState::Running => {
+                        let token = active.get(&id).ok_or_else(|| {
+                            StoreError::Backend("running job requires startup recovery".into())
+                        })?;
+                        token.cancel();
+                        Ok(())
+                    }
+                    from => Err(StoreError::InvalidTransition(InvalidTransition {
+                        from,
+                        to: JobState::Cancelled,
+                    })),
                 }
-                JobState::Running => {
-                    let token = active.get(&id).ok_or_else(|| {
-                        StoreError::Backend("running job requires startup recovery".into())
-                    })?;
-                    token.cancel();
-                    Ok(())
-                }
-                from => Err(StoreError::InvalidTransition(InvalidTransition {
-                    from,
-                    to: JobState::Cancelled,
-                })),
-            }
+            })()
+            .map_err(|error| FailureReport::unknown(error.to_string()))
         });
     }
 }
@@ -211,23 +217,27 @@ impl Queue {
             .unwrap_or_else(|error| error.into_inner())
     }
 
+    fn retry_failures(&self) -> MutexGuard<'_, HashMap<JobId, u64>> {
+        self.retry_failures
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
     fn command(
         self: &Arc<Self>,
         id: JobId,
-        operation: impl FnOnce(Arc<Self>) -> Result<(), StoreError> + Send + 'static,
+        operation: impl FnOnce(Arc<Self>) -> Result<(), FailureReport> + Send + 'static,
     ) {
         let queue = self.clone();
         self.runtime.spawn(async move {
             let worker = queue.clone();
             let result = spawn_blocking(move || operation(worker)).await;
-            let error = match result {
+            let report = match result {
                 Ok(Ok(())) => return,
-                Ok(Err(error)) => error.to_string(),
-                Err(error) => error.to_string(),
+                Ok(Err(report)) => report,
+                Err(error) => FailureReport::unknown(error.to_string()),
             };
-            queue
-                .events
-                .send(JobEvent::Failed(id, FailureReport::unknown(error)));
+            queue.events.send(JobEvent::Failed(id, report));
         });
     }
 
@@ -332,20 +342,23 @@ impl Queue {
             queue.events.send(JobEvent::StateChanged(id, state));
             if state == JobState::Failed {
                 if let Some(error) = failure {
-                    queue.events.send(JobEvent::Failed(
-                        id,
-                        FailureReport {
-                            message: error.message,
-                            kind: error.kind,
-                            stage: error.stage,
-                            duration: error.duration,
-                        },
-                    ));
+                    queue
+                        .events
+                        .send(JobEvent::Failed(id, report_from_failure(error)));
                 }
             }
             Ok(())
         })
         .await
         .map_err(|error| StoreError::Backend(error.to_string()))?
+    }
+}
+
+fn report_from_failure(error: RunFailure) -> FailureReport {
+    FailureReport {
+        message: error.message,
+        kind: error.kind,
+        stage: error.stage,
+        duration: error.duration,
     }
 }

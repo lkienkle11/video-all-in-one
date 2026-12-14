@@ -1,12 +1,13 @@
 //! The local-media workspace shell.
 use crate::splash::{window_marker, Marker};
+use crate::state::{plan_failure_notice, AppState, FailureNotice};
+use crate::ui::settings::SettingsView;
 use crate::ui::{
     modal::{open_dynamic_modal, ModalAction},
     toast::{
         notify_grouped, notify_titled, FailedExports, FinishedExports, ToastCenter, ToastLevel,
     },
 };
-use crate::{state::AppState, ui::settings::SettingsView};
 use gpui_kit::{
     component::{
         resizable::{h_resizable, resizable_panel, v_resizable},
@@ -14,10 +15,11 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    AppContext, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
+    AppContext, Bounds, Context, Entity, FocusHandle, IntoElement, Pixels, Render, ScrollHandle,
+    Subscription, Task, Window,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
@@ -27,14 +29,17 @@ use vaio_core::{
         media::MediaInfo,
         source_check::{check_extension, check_media, source_error_text},
     },
-    i18n::{failure_text, tr, tr_fmt, Language, Text},
+    i18n::{tr, tr_fmt, Language, Text},
 };
 use vaio_media::analysis::{analyze_source, check_source, AnalyzeError};
 use vaio_platform::file_dialog::pick_video_files;
 
 pub mod details;
 mod export_panel;
+pub use crate::state::{failure_action, newly_failed_sources, FailureAction, PickReexportFolder};
+pub(crate) use export_panel::ask_export_again;
 pub use export_panel::RevealFolder;
+pub use job_queue_panel::row_percent;
 mod job_queue_panel;
 pub mod layout;
 mod preview;
@@ -51,13 +56,14 @@ pub struct WorkspaceView {
     editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
     queue_collapsed_override: Option<bool>,
+    queue_scroll: ScrollHandle,
+    reveal_job: Option<(JobId, Option<Bounds<Pixels>>)>,
     focus: FocusHandle,
-    /// How many failed and finished jobs the toasts have already reported.
-    /// Jobs that had already failed or finished when the window opened: history, never reported.
-    old_failed: HashSet<JobId>,
+    /// Jobs that have already been toasted as failed, and jobs that had finished at startup.
+    seen_failed: HashSet<JobId>,
+    seen_failed_seq: HashMap<JobId, u64>,
     old_finished: HashSet<JobId>,
-    /// How many failures and successes of this session already had a toast.
-    reported_failed: usize,
+    /// How many successes of this session already had a toast.
     reported_finished: usize,
     cancel: CancellationToken,
     _subscriptions: Vec<Subscription>,
@@ -107,7 +113,8 @@ impl WorkspaceView {
         ];
         state.update(cx, |state, cx| state.observe_jobs(cx));
         // Jobs from earlier runs are already in the state; only new results get a toast.
-        let (old_failed, old_finished) = job_queue_panel::job_results(&state, cx);
+        let (seen_failed, old_finished) = job_queue_panel::job_results(&state, cx);
+        let seen_failed_seq = state.read(cx).failed_seqs(&seen_failed);
         Self {
             state,
             settings,
@@ -116,10 +123,12 @@ impl WorkspaceView {
             editor,
             export,
             queue_collapsed_override: None,
+            queue_scroll: ScrollHandle::new(),
+            reveal_job: None,
             focus,
-            old_failed,
+            seen_failed,
+            seen_failed_seq,
             old_finished,
-            reported_failed: 0,
             reported_finished: 0,
             cancel: CancellationToken::new(),
             _subscriptions: subscriptions,
@@ -217,38 +226,29 @@ impl WorkspaceView {
             tr(language, reason),
         );
     }
-    /// Reports the jobs that failed or finished in this session, as one toast per kind; a burst
-    /// replaces the same toast and counts up. Jobs from earlier runs are never counted.
+    /// Reports newly failed distinct videos (with action buttons for one) and finished exports.
     fn report_job_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (failed, finished) = job_queue_panel::job_results(&self.state, cx);
-        let language = self.language(cx);
-        let session_failed: Vec<JobId> = failed.difference(&self.old_failed).copied().collect();
-        if session_failed.len() > self.reported_failed {
-            let (title, body) = if let [only] = session_failed.as_slice() {
-                let state = self.state.read(cx);
-                let row = state.jobs().iter().find(|row| row.id() == *only);
-                (
-                    row.and_then(|row| row.video_name())
-                        .map(|name| tr_fmt(language, Text::ToastNamedJobFailedTitle, &[name]))
-                        .unwrap_or_else(|| tr(language, Text::ToastJobFailedTitle).to_owned()),
-                    tr(
-                        language,
-                        failure_text(row.and_then(|row| row.failure_kind())),
-                    ),
-                )
-            } else {
-                (
-                    tr_fmt(
-                        language,
-                        Text::ToastJobsFailedTitle,
-                        &[&session_failed.len().to_string()],
-                    ),
-                    tr(language, Text::ToastSeeQueue),
-                )
-            };
-            notify_grouped::<FailedExports>(window, cx, ToastLevel::Error, title, body);
+        {
+            let current_seqs = self.state.read(cx).failed_seqs(&failed);
+            self.seen_failed
+                .retain(|id| current_seqs.get(id) == self.seen_failed_seq.get(id));
         }
-        self.reported_failed = session_failed.len();
+        let language = self.language(cx);
+        match plan_failure_notice(self.state.read(cx), &failed, &self.seen_failed, language) {
+            FailureNotice::Single {
+                id,
+                title,
+                body,
+                action,
+            } => job_queue_panel::notify_failure(window, cx, language, id, title, body, action),
+            FailureNotice::Multiple { title, body } => {
+                notify_grouped::<FailedExports>(window, cx, ToastLevel::Error, title, body);
+            }
+            FailureNotice::None => {}
+        }
+        self.seen_failed = failed;
+        self.seen_failed_seq = self.state.read(cx).failed_seqs(&self.seen_failed);
         let session_finished = finished.difference(&self.old_finished).count();
         if session_finished > self.reported_finished {
             let title = if session_finished == 1 {

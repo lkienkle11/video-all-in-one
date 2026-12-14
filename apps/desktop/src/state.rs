@@ -2,10 +2,20 @@
 #[path = "ui/workspace/job_queue_state.rs"]
 mod jobs;
 
-use crate::commands::batch::BatchInput;
 pub use crate::drafts::SourceDraft;
-use gpui_kit::{Context, Task};
-pub use jobs::JobRow;
+use crate::{
+    commands::{
+        batch::BatchInput,
+        export::{error_key, submit_reexport, Reexport, Submitted},
+    },
+    ui::{
+        toast::{notify_titled, ToastLevel},
+        workspace::ask_export_again,
+    },
+};
+use gpui_kit::{Context, Entity, Task, Window};
+pub use jobs::{failure_action, newly_failed_sources, FailureAction, JobRow, PickReexportFolder};
+pub(crate) use jobs::{plan_failure_notice, FailureNotice};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -13,6 +23,7 @@ use std::{
     sync::Arc,
 };
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
+use vaio_core::i18n::{tr, Language, Text};
 use vaio_core::{
     domain::{
         job::{JobId, JobState},
@@ -249,4 +260,56 @@ impl AppState {
         }
         self.select(path, cx);
     }
+}
+
+pub(crate) fn spawn_reexport(
+    state: &Entity<AppState>,
+    id: JobId,
+    change: Reexport,
+    again: bool,
+    language: Language,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let (scheduler, store, runtime) = {
+        let state = state.read(cx);
+        let (Some(scheduler), Some(store)) =
+            (state.scheduler().cloned(), state.job_store().cloned())
+        else {
+            return;
+        };
+        (scheduler, store, state.runtime().clone())
+    };
+    let state = state.clone();
+    let requested = change.clone();
+    let task = runtime
+        .spawn_blocking(move || submit_reexport(&scheduler, store.as_ref(), id, requested, again));
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(result) = task.await else {
+                return;
+            };
+            let _ = cx.update(|window, cx| match result {
+                Ok(Submitted::Exported { folder }) => {
+                    ask_export_again(
+                        folder,
+                        language,
+                        move |window, cx| {
+                            spawn_reexport(&state, id, change.clone(), true, language, window, cx);
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                Ok(Submitted::Queued(_) | Submitted::Busy) => {}
+                Err(error) => notify_titled(
+                    window,
+                    cx,
+                    ToastLevel::Error,
+                    tr(language, Text::ToastJobFailedTitle),
+                    tr(language, error_key(&error)),
+                ),
+            });
+        })
+        .detach();
 }

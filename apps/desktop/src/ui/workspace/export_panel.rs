@@ -23,6 +23,7 @@ use crate::{
         workspace::file_name,
     },
 };
+pub(crate) use actions::ask_export_again;
 pub use actions::RevealFolder;
 use gpui_kit::TestSupportExt;
 use gpui_kit::{

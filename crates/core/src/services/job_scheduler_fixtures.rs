@@ -137,6 +137,7 @@ pub struct Runner {
     pub cleaned: Mutex<Vec<JobId>>,
     pub stale: Mutex<Vec<JobId>>,
     pub cleanup_error: Mutex<bool>,
+    pub cleanup_failure: Mutex<Option<RunFailure>>,
     pub cleanup_panic: AtomicBool,
 }
 impl ExportRunner for Runner {
@@ -184,6 +185,9 @@ impl ExportRunner for Runner {
         if self.cleanup_panic.load(Ordering::SeqCst) {
             panic!("cleanup panicked");
         }
+        if let Some(failure) = self.cleanup_failure.lock().unwrap().clone() {
+            return Err(failure);
+        }
         if *self.cleanup_error.lock().unwrap() {
             return Err(RunFailure::new(
                 FailureKind::Unknown,
@@ -213,6 +217,7 @@ impl Harness {
             cleaned: Mutex::default(),
             stale: Mutex::default(),
             cleanup_error: Mutex::default(),
+            cleanup_failure: Mutex::default(),
             cleanup_panic: AtomicBool::default(),
         });
         let (tx, events) = mpsc::unbounded_channel();

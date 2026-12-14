@@ -24,6 +24,7 @@ use vaio_media::{
     folder_check::{check_output_folder, FolderCheck},
 };
 
+pub use crate::commands::reexport::{reexport_payload, submit_reexport, Reexport};
 pub use crate::commands::repeat::{folder_key, repeat_action, RepeatAction};
 use crate::commands::repeat::{stored_exports, submission_lock};
 
@@ -108,16 +109,7 @@ impl PlannedExport {
     /// Creates the output folder if it is missing and proves it can be written; call it only
     /// once the whole request is known to be valid.
     pub fn create_out_dir(&self) -> Result<(), ExportCommandError> {
-        let out_dir = &self.payload.out_dir;
-        match check_output_folder(out_dir) {
-            FolderCheck::Ready | FolderCheck::Created => Ok(()),
-            FolderCheck::NotAbsolute => Err(ExportCommandError::Plan(PlanError::NotAbsolute(
-                out_dir.clone(),
-            ))),
-            FolderCheck::IsAFile => Err(ExportCommandError::OutputNotDirectory(out_dir.clone())),
-            FolderCheck::NotWritable => Err(ExportCommandError::OutputNotWritable(out_dir.clone())),
-            FolderCheck::CannotCreate(error) => Err(ExportCommandError::OutputCreate(error)),
-        }
+        ensure_output_dir(&self.payload.out_dir)
     }
     /// What this export would store, for comparing it with the existing jobs.
     pub(crate) fn payload(&self) -> &ExportJobPayload {
@@ -229,6 +221,39 @@ pub enum Submitted {
     Exported { folder: PathBuf },
 }
 
+pub(crate) fn submit_checked(
+    scheduler: &JobScheduler,
+    store: Option<&dyn JobStore>,
+    payload: &ExportJobPayload,
+    again: bool,
+    prepare_and_build: impl FnOnce() -> Result<NewJob, ExportCommandError>,
+) -> Result<Submitted, ExportCommandError> {
+    let refused = |error: String| ExportCommandError::Submit(error);
+    let _guard = submission_lock();
+    let jobs = stored_exports(scheduler, store).map_err(|error| refused(error.to_string()))?;
+    match repeat_action(payload, &jobs) {
+        RepeatAction::Busy => return Ok(Submitted::Busy),
+        RepeatAction::Retry(id) => {
+            scheduler.retry(id);
+            return Ok(Submitted::Queued(id));
+        }
+        RepeatAction::AskAgain(id) if !again => {
+            let folder = jobs
+                .into_iter()
+                .find(|(job, _, _)| *job == id)
+                .map(|(_, _, stored)| stored.out_dir)
+                .unwrap_or_else(|| payload.out_dir.clone());
+            return Ok(Submitted::Exported { folder });
+        }
+        RepeatAction::AskAgain(_) | RepeatAction::NewJob => {}
+    }
+    let job = prepare_and_build()?;
+    scheduler
+        .submit(job)
+        .map(Submitted::Queued)
+        .map_err(|error| refused(error.to_string()))
+}
+
 /// Queues one export job unless an identical one already covers it; `again` queues another copy
 /// of a finished export. This does file-system and database work: call it from a blocking
 /// worker, never from a UI handler.
@@ -243,30 +268,27 @@ pub fn submit_export(
 ) -> Result<Submitted, ExportCommandError> {
     check_source_file(source).map_err(ExportCommandError::SourceInvalid)?;
     let planned = plan_export_job(source, info, rows, options)?;
-    let refused = |error: String| ExportCommandError::Submit(error);
-    let _guard = submission_lock();
-    let jobs = stored_exports(scheduler, store).map_err(|error| refused(error.to_string()))?;
-    match repeat_action(planned.payload(), &jobs) {
-        RepeatAction::Busy => return Ok(Submitted::Busy),
-        RepeatAction::Retry(id) => {
-            scheduler.retry(id);
-            return Ok(Submitted::Queued(id));
+    let payload = planned.payload().clone();
+    submit_checked(scheduler, store, &payload, again, || {
+        planned.create_out_dir()?;
+        Ok(planned.into_job())
+    })
+}
+
+pub(crate) fn ensure_output_dir(out_dir: &Path) -> Result<(), ExportCommandError> {
+    match check_output_folder(out_dir) {
+        FolderCheck::Ready | FolderCheck::Created => Ok(()),
+        FolderCheck::NotAbsolute => Err(ExportCommandError::Plan(PlanError::NotAbsolute(
+            out_dir.to_path_buf(),
+        ))),
+        FolderCheck::IsAFile => Err(ExportCommandError::OutputNotDirectory(
+            out_dir.to_path_buf(),
+        )),
+        FolderCheck::NotWritable => {
+            Err(ExportCommandError::OutputNotWritable(out_dir.to_path_buf()))
         }
-        RepeatAction::AskAgain(id) if !again => {
-            let folder = jobs
-                .into_iter()
-                .find(|(job, _, _)| *job == id)
-                .map(|(_, _, payload)| payload.out_dir)
-                .unwrap_or_else(|| options.out_dir.clone());
-            return Ok(Submitted::Exported { folder });
-        }
-        RepeatAction::AskAgain(_) | RepeatAction::NewJob => {}
+        FolderCheck::CannotCreate(error) => Err(ExportCommandError::OutputCreate(error)),
     }
-    planned.create_out_dir()?;
-    scheduler
-        .submit(planned.into_job())
-        .map(Submitted::Queued)
-        .map_err(|error| refused(error.to_string()))
 }
 
 /// The user-facing text that explains `error`.
@@ -352,46 +374,5 @@ pub fn default_stem(source: &Path) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use vaio_core::domain::{
-        media::{MediaInfo, VideoStream},
-        time::TimeMs,
-    };
-
-    fn sample_info() -> MediaInfo {
-        MediaInfo {
-            duration: TimeMs(30_000),
-            container: "matroska,webm".into(),
-            file_size: None,
-            bit_rate: None,
-            video: Some(VideoStream {
-                codec: "h264".into(),
-                width: 320,
-                height: 240,
-                frame_rate: None,
-            }),
-            audio: vec![],
-        }
-    }
-
-    #[test]
-    fn fast_merge_mkv_into_own_folder_with_same_stem_is_allowed() {
-        let dir = std::env::temp_dir().join("vaio-export-cmd-test");
-        let mkv = dir.join("clip.mkv");
-        let rows = [Segment::new(TimeMs(6_000), TimeMs(10_000))];
-        let options = ExportOptions::new(
-            CutMode::Fast,
-            ExportMode::Merged,
-            dir.clone(),
-            "clip".into(),
-        );
-        assert!(plan_export_job(&mkv, &sample_info(), &rows, &options).is_ok());
-
-        let mp4 = dir.join("clip.mp4");
-        let err = plan_export_job(&mp4, &sample_info(), &rows, &options)
-            .err()
-            .expect("same-name mp4 into own folder must still be refused");
-        assert_eq!(err, ExportCommandError::Plan(PlanError::OutputEqualsSource));
-    }
-}
+#[path = "export_tests.rs"]
+mod tests;

@@ -194,7 +194,7 @@ mod tests {
         let all = releases(CHANGELOG, Language::English);
         let titles: Vec<&str> = all.iter().map(|r| r.title.as_str()).collect();
 
-        assert!(matches!(titles.first(), Some(&"0.5.0") | Some(&"0.5.1")));
+        assert_eq!(titles.first().copied(), Some(env!("CARGO_PKG_VERSION")));
         assert_eq!(titles.last(), Some(&"0.1.0"));
 
         let mut unique = titles.clone();

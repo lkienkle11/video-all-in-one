@@ -214,30 +214,14 @@ impl ExportPanel {
     fn ask_again(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let language = self.settings.read(cx).language();
         let panel = cx.entity();
-        let body = SharedString::from(folder.to_string_lossy().into_owned());
-        open_modal(
+        ask_export_again(
+            folder,
+            language,
+            move |window, cx| {
+                panel.update(cx, |this, cx| this.export(true, window, cx));
+            },
             window,
             cx,
-            tr(language, Text::ExportAgainTitle).into(),
-            body,
-            vec![
-                ModalAction::new(
-                    "export-again-open",
-                    tr(language, Text::ExportAgainOpen),
-                    move |_, cx| {
-                        reveal(&folder, cx);
-                        true
-                    },
-                ),
-                ModalAction::new(
-                    "export-again-new",
-                    tr(language, Text::ExportAgainNew),
-                    move |window, cx| {
-                        panel.update(cx, |this, cx| this.export(true, window, cx));
-                        true
-                    },
-                ),
-            ],
         );
     }
 
@@ -245,4 +229,39 @@ impl ExportPanel {
     pub(in crate::ui::workspace) fn actions(export: Entity<Self>) -> impl IntoElement {
         ExportActions { export }
     }
+}
+
+/// Asks whether to open the existing output folder or queue another copy.
+pub(crate) fn ask_export_again(
+    folder: PathBuf,
+    language: Language,
+    on_new: impl Fn(&mut Window, &mut gpui_kit::App) + 'static,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let body = SharedString::from(folder.to_string_lossy().into_owned());
+    open_modal(
+        window,
+        cx,
+        tr(language, Text::ExportAgainTitle).into(),
+        body,
+        vec![
+            ModalAction::new(
+                "export-again-open",
+                tr(language, Text::ExportAgainOpen),
+                move |_, cx| {
+                    reveal(&folder, cx);
+                    true
+                },
+            ),
+            ModalAction::new(
+                "export-again-new",
+                tr(language, Text::ExportAgainNew),
+                move |window, cx| {
+                    on_new(window, cx);
+                    true
+                },
+            ),
+        ],
+    );
 }

@@ -124,6 +124,8 @@ pub fn text(text: Text) -> &'static str {
             "Bạn không có quyền truy cập một tệp hoặc thư mục cần cho lần xuất này."
         }
         Text::ExportFailureDiskFull => "Không đủ dung lượng đĩa để xuất.",
+        Text::ExportFailureDetails => "Xem chi tiết",
+        Text::ExportRetry => "Thử lại",
         Text::ExportFailureSourceMissing => "Không tìm thấy video gốc.",
         Text::ExportFailureFolderMissing => "Không tìm thấy thư mục lưu.",
         Text::ToastExportFailedTitle => "Không thể xuất “{0}”",
@@ -218,5 +220,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportFailureContainerMismatch => "Định dạng tệp xuất không đúng.",
         Text::ExportFailureStreamMismatch => "Luồng trong tệp xuất không đúng.",
         Text::ExportReencodeNote => "Đã mã hoá lại thành MP4 để đúng thời lượng.",
+        Text::ExportFailureRetryPrecise => "Xuất lại bằng Chính xác",
+        Text::ExportFailureChooseFolder => "Chọn thư mục khác",
     }
 }

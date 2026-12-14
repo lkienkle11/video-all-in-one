@@ -31,7 +31,8 @@ use vaio_desktop::{
 use vaio_media::{export_runner::FfmpegExportRunner, ffmpeg::FfmpegPaths};
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
 use vaio_storage::{Database, SqliteJobStore};
-
+#[path = "toast/actions.rs"]
+mod actions;
 #[test]
 fn app_owned_icons_resolve_to_vendored_phosphor() {
     use gpui_kit::AssetSource;
@@ -614,40 +615,6 @@ fn the_close_button_closes_a_toast_while_a_dialog_is_open(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn an_action_toast_runs_its_action_and_closes(cx: &mut TestAppContext) {
-    let harness = open(cx, Language::English);
-    let ran = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = ran.clone();
-    let id = cx
-        .update_window(harness.handle, |_, window, cx| {
-            notify_action(
-                window,
-                cx,
-                ToastLevel::Info,
-                "Saved",
-                "The video is ready.",
-                "Open folder",
-                move |_, _| counter.set(counter.get() + 1),
-            )
-        })
-        .unwrap();
-    cx.run_until_parked();
-    cx.update_window(harness.handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(element_id(id, "action")).label(),
-            Some("Open folder")
-        );
-    })
-    .unwrap();
-    advance(cx, 9_000);
-    assert_eq!(toast_count(cx, &harness), 1, "an action toast lasts 10 s");
-    click_id(cx, &harness, element_id(id, "action"));
-    assert_eq!(ran.get(), 1);
-    assert_eq!(toast_count(cx, &harness), 0);
-}
-
-#[gpui_kit::test]
 fn a_burst_of_errors_never_shows_more_than_three_toasts(cx: &mut TestAppContext) {
     let harness = open(cx, Language::English);
     for _ in 0..20 {
@@ -821,8 +788,8 @@ fn fifty_failed_jobs_are_summarized_in_one_toast(cx: &mut TestAppContext) {
         ] {
             harness.events.send(event).unwrap();
         }
-        cx.run_until_parked();
     }
+    cx.run_until_parked();
     assert_eq!(toast_count(cx, &harness), 1);
     assert_eq!(
         label(cx, &harness, "toast-title").as_deref(),

@@ -1,9 +1,12 @@
 //! Retrying a failed job.
 
-use super::{JobScheduler, Queue};
+use super::{report_from_failure, JobScheduler, Queue};
 use crate::{
     domain::job::{InvalidTransition, JobId, JobState},
-    ports::{events::JobEvent, StoreError},
+    ports::{
+        events::{FailureReport, JobEvent},
+        StoreError,
+    },
 };
 use std::{
     collections::HashSet,
@@ -32,28 +35,40 @@ impl JobScheduler {
         // sees a settled job.
         let pending = Pending(self.inner.clone(), id);
         self.inner.command(id, move |queue| {
-            let mut active = queue.lock()?;
-            let mut job = queue.store.get(id)?.job;
-            if job.state() != JobState::Failed {
-                return Err(StoreError::InvalidTransition(InvalidTransition {
-                    from: job.state(),
-                    to: JobState::Queued,
-                }));
+            let result = (|| -> Result<(), FailureReport> {
+                let unknown = |error: StoreError| FailureReport::unknown(error.to_string());
+                let mut active = queue.lock().map_err(unknown)?;
+                let mut job = queue.store.get(id).map_err(unknown)?.job;
+                if job.state() != JobState::Failed {
+                    return Err(unknown(StoreError::InvalidTransition(InvalidTransition {
+                        from: job.state(),
+                        to: JobState::Queued,
+                    })));
+                }
+                // A panic here would poison the state lock and no job could be retried again.
+                catch_unwind(AssertUnwindSafe(|| queue.runner.cleanup_temp(&job)))
+                    .map_err(|_| FailureReport::unknown("temporary file cleanup panicked".into()))?
+                    .map_err(report_from_failure)?;
+                queue
+                    .store
+                    .transition(id, JobState::Queued, None)
+                    .map_err(unknown)?;
+                job.transition(JobState::Queued, None)
+                    .map_err(|error| unknown(StoreError::InvalidTransition(error)))?;
+                // Stored as Queued: unlist before the job can run or report anything.
+                drop(pending);
+                queue
+                    .events
+                    .send(JobEvent::StateChanged(id, JobState::Queued));
+                queue.schedule(job, &mut active);
+                Ok(())
+            })();
+            if result.is_err() {
+                let mut counts = queue.retry_failures();
+                let entry = counts.entry(id).or_insert(0);
+                *entry = entry.saturating_add(1);
             }
-            // A panic here would poison the state lock and no job could be retried again.
-            catch_unwind(AssertUnwindSafe(|| queue.runner.cleanup_temp(&job)))
-                .map_err(|_| StoreError::Backend("temporary file cleanup panicked".into()))?
-                .map_err(|error| StoreError::Backend(error.to_string()))?;
-            queue.store.transition(id, JobState::Queued, None)?;
-            job.transition(JobState::Queued, None)
-                .map_err(StoreError::InvalidTransition)?;
-            // Stored as Queued: unlist before the job can run or report anything.
-            drop(pending);
-            queue
-                .events
-                .send(JobEvent::StateChanged(id, JobState::Queued));
-            queue.schedule(job, &mut active);
-            Ok(())
+            result
         });
     }
 
@@ -61,6 +76,11 @@ impl JobScheduler {
     /// submitted again. Does not wait for storage.
     pub fn retrying(&self) -> HashSet<JobId> {
         self.inner.retrying().clone()
+    }
+
+    /// How many times `retry` for `id` failed before moving the job back to `Queued`.
+    pub fn retry_failure_count(&self, id: JobId) -> u64 {
+        self.inner.retry_failures().get(&id).copied().unwrap_or(0)
     }
 }
 
@@ -137,5 +157,36 @@ mod tests {
         assert!(h.scheduler.retrying().is_empty());
         *h.runner.cleanup_error.lock().unwrap() = false;
         retries_to_success(&mut h, id).await;
+    }
+
+    #[tokio::test]
+    async fn cleanup_failure_preserves_failure_kind_and_stage() {
+        use crate::{
+            domain::job::{FailureKind, FailureStage},
+            ports::events::JobEvent,
+            ports::export_runner::RunFailure,
+        };
+
+        let mut h = Harness::new();
+        let id = failed_job(&mut h).await;
+        *h.runner.cleanup_failure.lock().unwrap() = Some(RunFailure {
+            kind: FailureKind::NoPermission,
+            stage: FailureStage::Finalization,
+            message: "could not read export output folder".into(),
+            duration: None,
+        });
+        h.scheduler.retry(id);
+        loop {
+            if let JobEvent::Failed(event_id, report) = bounded(h.events.recv()).await.unwrap() {
+                if event_id == id {
+                    assert_eq!(report.kind, FailureKind::NoPermission);
+                    assert_eq!(report.stage, FailureStage::Finalization);
+                    assert_eq!(report.message, "could not read export output folder");
+                    break;
+                }
+            }
+        }
+        assert!(h.scheduler.retrying().is_empty());
+        assert_eq!(h.store.get(id).unwrap().job.state(), JobState::Failed);
     }
 }
