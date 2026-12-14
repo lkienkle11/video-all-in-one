@@ -283,6 +283,35 @@ impl Render for PreviewView {
                         this.child(img(image).size_full().object_fit(ObjectFit::Contain))
                     }),
             )
+            .when(self.selected && self.snapshot.audio_error, |this| {
+                this.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            label(
+                                "preview-audio-error",
+                                tr(language, Text::PreviewAudioFailed),
+                            )
+                            .text_xs()
+                            .text_color(cx.theme().danger),
+                        )
+                        .child(
+                            Button::new("preview-audio-retry")
+                                .small()
+                                .flex_none()
+                                .label(tr(language, Text::PreviewAudioRetry))
+                                .on_click(cx.listener(|view, _, _, _| {
+                                    if let Some(commands) = &view.commands {
+                                        let _ = commands.send(Command::RetryAudio);
+                                    }
+                                })),
+                        ),
+                )
+            })
             .when(self.selected, |this| {
                 this.child(
                     div()

@@ -75,4 +75,8 @@ pub trait VideoPlayer {
     fn audio_report(&self) -> Option<AudioReport> {
         None
     }
+    /// Switches to a silent output, so the picture and the clock keep running without sound.
+    fn silence_audio(&mut self) {}
+    /// Tries the system's audio output again.
+    fn retry_audio(&mut self) {}
 }

@@ -34,6 +34,7 @@ pub struct MpvPlayer {
     mpv: Arc<Mpv>,
     width: u32,
     height: u32,
+    audio: bool,
     info: Option<MediaInfo>,
     sought_to_end: bool,
 }
@@ -42,7 +43,7 @@ impl MpvPlayer {
     /// Creates a player with real audio and a fixed output size.
     /// Returns a backend error for invalid dimensions or native initialization failure.
     pub fn new(width: u32, height: u32) -> Result<Self, PlayerError> {
-        Self::create(width, height, true)
+        Self::create(width, height, true, None)
     }
 
     /// Configures audio before loading: `new(width, height)?.with_audio(false)?`
@@ -52,10 +53,24 @@ impl MpvPlayer {
         if self.info.is_some() {
             return Err(backend("audio must be configured before loading"));
         }
-        Self::create(self.width, self.height, enabled)
+        Self::create(self.width, self.height, enabled, None)
     }
 
-    fn create(width: u32, height: u32, audio: bool) -> Result<Self, PlayerError> {
+    /// Writes mpv's log to `path`; set before loading, like `with_audio`.
+    /// Recreates the native context with the same audio setting and dimensions.
+    pub fn with_log_file(self, path: &Path) -> Result<Self, PlayerError> {
+        if self.info.is_some() {
+            return Err(backend("log file must be configured before loading"));
+        }
+        Self::create(self.width, self.height, self.audio, Some(path))
+    }
+
+    fn create(
+        width: u32,
+        height: u32,
+        audio: bool,
+        log_file: Option<&Path>,
+    ) -> Result<Self, PlayerError> {
         render_bridge::validate_size(width, height)?;
         let mpv = Arc::new(
             Mpv::with_initializer(|init| {
@@ -68,6 +83,12 @@ impl MpvPlayer {
                 if !audio {
                     init.set_option("ao", "null")?;
                 }
+                if let Some(path) = log_file {
+                    if let Some(text) = path.to_str() {
+                        init.set_option("log-file", text)?;
+                        init.set_option("msg-level", "all=v")?;
+                    }
+                }
                 Ok(())
             })
             .map_err(backend)?,
@@ -78,9 +99,18 @@ impl MpvPlayer {
             mpv,
             width,
             height,
+            audio,
             info: None,
             sought_to_end: false,
         })
+    }
+
+    /// Selects mpv's audio output driver (`""` is the system default) and opens the sound again,
+    /// because mpv turns the audio track off when an output fails.
+    pub fn set_audio_output(&mut self, driver: &str) -> Result<(), PlayerError> {
+        self.mpv.set_property("ao", driver).map_err(backend)?;
+        self.mpv.set_property("aid", "no").map_err(backend)?;
+        self.mpv.set_property("aid", "auto").map_err(backend)
     }
 
     /// Whether mpv currently mutes the sound; `false` when mpv cannot tell.
@@ -245,6 +275,19 @@ impl VideoPlayer for MpvPlayer {
         self.info.as_ref()?;
         let rendered = self.renderer.latest().ok()??;
         Frame::new(self.width, self.height, rendered.rgba, self.position())
+    }
+
+    fn silence_audio(&mut self) {
+        // Sound is optional here: a refused switch must not fail the preview.
+        if let Err(error) = self.set_audio_output("null") {
+            eprintln!("Preview silent audio output failed: {error:?}");
+        }
+    }
+
+    fn retry_audio(&mut self) {
+        if let Err(error) = self.set_audio_output("") {
+            eprintln!("Preview audio retry failed: {error:?}");
+        }
     }
 
     fn audio_report(&self) -> Option<AudioReport> {

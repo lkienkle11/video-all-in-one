@@ -234,6 +234,8 @@ pub enum Text {
     ExportFailureContainerMismatch,
     ExportFailureStreamMismatch,
     ExportReencodeNote,
+    PreviewAudioFailed,
+    PreviewAudioRetry,
     InputSelectAll,
 }
 

@@ -200,6 +200,8 @@ pub fn text(text: Text) -> &'static str {
         Text::InputCut => "Cắt",
         Text::InputCopy => "Sao chép",
         Text::InputPaste => "Dán",
+        Text::PreviewAudioFailed => "Không phát được âm thanh xem trước.",
+        Text::PreviewAudioRetry => "Thử lại",
         Text::InputSelectAll => "Chọn tất cả",
         Text::ExportFailureDurationMismatch => "Thời lượng tệp xuất không khớp.",
         Text::ExportFailureKeyframeUnavailable => {

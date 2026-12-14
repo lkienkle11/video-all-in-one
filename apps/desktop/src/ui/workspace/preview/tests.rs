@@ -413,3 +413,24 @@ fn playing_to_the_end_stops_keeps_image_and_toggle_restarts(cx: &mut TestAppCont
     drop(commands);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[gpui_kit::test]
+fn audio_error_shows_a_retry_button_that_asks_the_worker_again(cx: &mut TestAppContext) {
+    with_two_seeks(cx, |w, cx, p, _, id2| {
+        let (commands, rx) = mpsc::channel();
+        p.update(cx, |p, _| p.commands = Some(commands));
+        w.render_frame(cx);
+        assert!(w.try_find("preview-audio-error").is_none());
+        let mut snapshot = test_snap(0, id2, true, None);
+        snapshot.audio_error = true;
+        p.update(cx, |p, cx| p.apply_snapshot(snapshot, w, cx));
+        w.render_frame(cx);
+        let language = p.read(cx).settings.read(cx).language();
+        assert_eq!(
+            w.find("preview-audio-error").label(),
+            Some(tr(language, Text::PreviewAudioFailed))
+        );
+        w.click("preview-audio-retry", cx);
+        assert!(matches!(rx.try_recv(), Ok(Command::RetryAudio)));
+    });
+}
