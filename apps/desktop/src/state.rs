@@ -16,7 +16,11 @@ use vaio_core::{
         time::TimeUnit,
     },
     draft::times::SourceTimes,
-    ports::{events::JobEvent, storage::StoredJob, JobStore},
+    ports::{
+        events::{FailureReport, JobEvent},
+        storage::StoredJob,
+        JobStore,
+    },
     services::job_scheduler::JobScheduler,
 };
 use vaio_media::{
@@ -63,6 +67,7 @@ pub struct JobRow {
     progress: f32,
     error: Option<String>,
     failure_kind: Option<FailureKind>,
+    failure: Option<FailureReport>,
 }
 impl JobRow {
     pub fn id(&self) -> JobId {
@@ -78,10 +83,19 @@ impl JobRow {
         self.progress
     }
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.error
+            .as_deref()
+            .or_else(|| self.failure().map(|report| report.message.as_str()))
     }
     pub fn failure_kind(&self) -> Option<FailureKind> {
-        self.failure_kind
+        let reported = self.failure().map(|report| report.kind);
+        reported
+            .filter(|kind| *kind != FailureKind::Unknown)
+            .or(self.failure_kind)
+            .or(reported)
+    }
+    pub fn failure(&self) -> Option<&FailureReport> {
+        self.failure.as_ref()
     }
 }
 
@@ -267,6 +281,7 @@ impl AppState {
                 progress: 0.,
                 error: None,
                 failure_kind: None,
+                failure: None,
             });
             self.jobs.sort_by_key(|row| row.id.0);
         }
@@ -304,6 +319,7 @@ impl AppState {
         } else {
             row.error = None;
             row.failure_kind = None;
+            row.failure = None;
         }
     }
 
@@ -324,12 +340,13 @@ impl AppState {
             JobEvent::Progress(_, _) => false,
         };
         let row = self.ensure_job_row(id);
-        match event {
+        let report = match event {
             JobEvent::StateChanged(_, state) => {
                 row.state = Some(state);
                 if state != JobState::Failed {
                     row.error = None;
                     row.failure_kind = None;
+                    row.failure = None;
                 }
                 if state == JobState::Queued {
                     row.progress = 0.;
@@ -337,18 +354,23 @@ impl AppState {
                 if state == JobState::Succeeded {
                     row.progress = 1.;
                 }
+                None
             }
             JobEvent::Progress(_, value) => {
                 if value.is_finite() {
                     row.progress = value.clamp(0., 1.);
                 }
+                None
             }
-            JobEvent::Failed(_, message) => row.error = Some(message),
-        }
+            JobEvent::Failed(_, report) => Some(report),
+        };
         if lookup {
             if let Some(stored) = self.job_store.as_ref().and_then(|store| store.get(id).ok()) {
                 self.apply_stored_job(&stored);
             }
+        }
+        if let Some(report) = report {
+            self.ensure_job_row(id).failure = Some(report);
         }
     }
 

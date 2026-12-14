@@ -37,6 +37,30 @@ fn backend(err: rusqlite::Error) -> StoreError {
     StoreError::Backend(err.to_string())
 }
 
+#[cfg(test)]
+#[test]
+fn failure_kind_duration_mismatch_survives_reopening_the_store() {
+    let dir = crate::test_support::TempDir::new("duration-mismatch");
+    let path = dir.database();
+    let store = SqliteJobStore::new(Database::open(&path).unwrap());
+    let id = store.insert(JobKind::Cut, "{}").unwrap();
+    store.transition(id, JobState::Running, None).unwrap();
+    store
+        .transition_with_failure_kind(
+            id,
+            JobState::Failed,
+            Some("export duration differs from expected"),
+            Some(FailureKind::DurationMismatch),
+        )
+        .unwrap();
+    drop(store);
+
+    let reopened = SqliteJobStore::new(Database::open(&path).unwrap());
+    let job = reopened.get(id).unwrap().job;
+    assert_eq!(job.state(), JobState::Failed);
+    assert_eq!(job.failure_kind(), Some(FailureKind::DurationMismatch));
+}
+
 /// Reads one job on `conn`, which may be a transaction.
 fn load(conn: &Connection, id: JobId) -> Result<StoredJob, StoreError> {
     let sql = format!("{SELECT_JOBS} WHERE id = ?1");

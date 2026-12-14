@@ -221,6 +221,11 @@ pub(super) fn index(t: Text) -> usize {
         Text::InputCut => 214,
         Text::InputCopy => 215,
         Text::InputPaste => 216,
-        Text::InputSelectAll => 217,
+        Text::ExportFailureDurationMismatch => 217,
+        Text::ExportFailureKeyframeUnavailable => 218,
+        Text::ExportFailureReadMedia => 219,
+        Text::ExportFailureContainerMismatch => 220,
+        Text::ExportFailureStreamMismatch => 221,
+        Text::InputSelectAll => 222,
     }
 }

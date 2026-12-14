@@ -10,10 +10,13 @@ use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
-        job::{FailureKind, Job, JobId, JobKind, JobState},
+        job::{FailureKind, FailureStage, Job, JobId, JobKind, JobState},
     },
     i18n::{failure_text, tr, Language, Text},
-    ports::{events::JobEvent, storage::StoredJob},
+    ports::{
+        events::{FailureReport, JobEvent},
+        storage::StoredJob,
+    },
     settings::Settings,
     update::UpdateState,
 };
@@ -350,7 +353,15 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         JobEvent::StateChanged(JobId(7), JobState::Running),
         JobEvent::Progress(JobId(7), 0.5),
         JobEvent::StateChanged(JobId(7), JobState::Failed),
-        JobEvent::Failed(JobId(7), "disk full".into()),
+        JobEvent::Failed(
+            JobId(7),
+            FailureReport {
+                message: "disk full".into(),
+                kind: FailureKind::DiskFull,
+                stage: FailureStage::Execution,
+                duration: None,
+            },
+        ),
     ] {
         tx.send(event).unwrap();
     }
@@ -359,10 +370,10 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let row = window.find("job-7");
         let label = row.label().unwrap();
-        let reason = tr(Language::English, failure_text(None));
+        let reason = tr(Language::English, failure_text(Some(FailureKind::DiskFull)));
         assert!(
             label.contains("Failed")
-                && label.contains("50%")
+                && !label.contains('%')
                 && label.contains(reason)
                 && !label.contains("disk full"),
             "{label}"
@@ -425,8 +436,11 @@ fn queue_can_be_expanded_at_the_minimum_window_height(cx: &mut TestAppContext) {
     );
     tx.send(JobEvent::StateChanged(JobId(8), JobState::Failed))
         .unwrap();
-    tx.send(JobEvent::Failed(JobId(8), "disk full".into()))
-        .unwrap();
+    tx.send(JobEvent::Failed(
+        JobId(8),
+        FailureReport::unknown("disk full".into()),
+    ))
+    .unwrap();
     cx.run_until_parked();
 
     let initial_toggle = cx
@@ -685,9 +699,14 @@ fn a_failed_event_loads_the_failure_kind() {
         .unwrap();
     let (_, rx) = mpsc::unbounded_channel();
     let mut state = AppState::new(runtime().handle().clone(), None, rx).with_job_store(store);
-    state.apply_event(JobEvent::Failed(id, "disk full".into()));
+    state.apply_event(JobEvent::Failed(
+        id,
+        FailureReport::unknown("command failed".into()),
+    ));
     let row = state.jobs().iter().find(|row| row.id() == id).unwrap();
     assert_eq!(row.failure_kind(), Some(FailureKind::DiskFull));
+    assert_eq!(row.error(), Some("disk full"));
+    assert_eq!(row.failure().unwrap().stage, FailureStage::Unknown);
 }
 
 fn stored_job(
@@ -971,7 +990,7 @@ fn queue_row_keeps_status_and_reason_visible_for_long_filename_at_minimum_width(
         let status_label = status.label().unwrap_or_default();
         assert!(
             status_label.contains("Failed")
-                && status_label.contains("0%")
+                && !status_label.contains('%')
                 && status_label.contains(reason),
             "expected status and failure reason in job-20-status, got {status_label:?}"
         );
@@ -2923,7 +2942,7 @@ fn permission_denied_job_wraps_without_overlapping_action_button_at_150_zoom(
         let reason = tr(Language::English, failure_text(Some(FailureKind::NoPermission)));
         let label = status.label().unwrap_or_default();
         assert!(
-            label.contains("Failed") && label.contains("0%") && label.contains(reason),
+            label.contains("Failed") && !label.contains('%') && label.contains(reason),
             "unexpected status label: {label:?}"
         );
     })

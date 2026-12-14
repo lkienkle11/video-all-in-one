@@ -40,7 +40,71 @@ pub enum FailureKind {
     DiskFull,
     SourceMissing,
     FolderMissing,
+    DurationMismatch,
+    KeyframeUnavailable,
+    ProbeFailed,
+    DecodeFailed,
+    ContainerMismatch,
+    StreamMismatch,
     Unknown,
+}
+
+impl FailureKind {
+    /// The stable code written to the job store.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoPermission => "no_permission",
+            Self::DiskFull => "disk_full",
+            Self::SourceMissing => "source_missing",
+            Self::FolderMissing => "folder_missing",
+            Self::DurationMismatch => "duration_mismatch",
+            Self::KeyframeUnavailable => "keyframe_unavailable",
+            Self::ProbeFailed => "probe_failed",
+            Self::DecodeFailed => "decode_failed",
+            Self::ContainerMismatch => "container_mismatch",
+            Self::StreamMismatch => "stream_mismatch",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Recognizes a failure code, including the explicit `unknown` code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "no_permission" => Self::NoPermission,
+            "disk_full" => Self::DiskFull,
+            "source_missing" => Self::SourceMissing,
+            "folder_missing" => Self::FolderMissing,
+            "duration_mismatch" => Self::DurationMismatch,
+            "keyframe_unavailable" => Self::KeyframeUnavailable,
+            "probe_failed" => Self::ProbeFailed,
+            "decode_failed" => Self::DecodeFailed,
+            "container_mismatch" => Self::ContainerMismatch,
+            "stream_mismatch" => Self::StreamMismatch,
+            "unknown" => Self::Unknown,
+            _ => return None,
+        })
+    }
+}
+
+/// The operation that failed while preparing or running an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureStage {
+    OutputPreparation,
+    SourceProbe,
+    Planning,
+    Execution,
+    Verification,
+    Finalization,
+    Unknown,
+}
+
+/// The verifier's expected duration, measurement, and acceptance bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DurationEvidence {
+    pub expected_ms: u64,
+    pub measured_ms: u64,
+    pub lower_ms: u64,
+    pub upper_ms: u64,
 }
 
 /// Whether a job may move from `from` to `to`.
