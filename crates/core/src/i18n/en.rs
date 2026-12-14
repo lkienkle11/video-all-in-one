@@ -214,5 +214,6 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportFailureReadMedia => "Could not read or decode the file.",
         Text::ExportFailureContainerMismatch => "The exported file has the wrong format.",
         Text::ExportFailureStreamMismatch => "The exported file has the wrong streams.",
+        Text::ExportReencodeNote => "Saved as MP4 to match the requested length.",
     }
 }

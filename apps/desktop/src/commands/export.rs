@@ -128,21 +128,35 @@ pub fn plan_export_job(
     options: &ExportOptions,
 ) -> Result<PlannedExport, ExportCommandError> {
     let segments = normalize(rows, info.duration).map_err(ExportCommandError::Segments)?;
-    plan_export(
-        &ExportRequest {
-            info,
-            source,
-            segments: &segments,
-            cut: options.cut,
-            export: options.mode,
-            out_dir: &options.out_dir,
-            stem: &options.stem,
-            // This request only validates the options; the runner picks the real encoder.
-            precise_encoder: H264Encoder::OpenH264,
-        },
-        &|path| path.exists(),
-    )
-    .map_err(ExportCommandError::Plan)?;
+    let exists = |path: &Path| path.exists();
+    let plan_with = |reencode: &[bool]| {
+        plan_export(
+            &ExportRequest {
+                info,
+                source,
+                segments: &segments,
+                cut: options.cut,
+                export: options.mode,
+                out_dir: &options.out_dir,
+                stem: &options.stem,
+                // This request only validates the options; the runner picks the real encoder.
+                precise_encoder: H264Encoder::OpenH264,
+                reencode,
+                job_id: None,
+            },
+            &exists,
+        )
+    };
+    match plan_with(&[]) {
+        Ok(_) => {}
+        Err(PlanError::OutputEqualsSource)
+            if options.cut == CutMode::Fast && info.video.is_some() =>
+        {
+            let reencoded = vec![true; segments.len()];
+            plan_with(&reencoded).map_err(ExportCommandError::Plan)?;
+        }
+        Err(error) => return Err(ExportCommandError::Plan(error)),
+    }
     if options.out_dir.exists() && !options.out_dir.is_dir() {
         return Err(ExportCommandError::OutputNotDirectory(
             options.out_dir.clone(),
@@ -283,4 +297,49 @@ pub fn default_stem(source: &Path) -> String {
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vaio_core::domain::{
+        media::{MediaInfo, VideoStream},
+        time::TimeMs,
+    };
+
+    fn sample_info() -> MediaInfo {
+        MediaInfo {
+            duration: TimeMs(30_000),
+            container: "matroska,webm".into(),
+            file_size: None,
+            bit_rate: None,
+            video: Some(VideoStream {
+                codec: "h264".into(),
+                width: 320,
+                height: 240,
+                frame_rate: None,
+            }),
+            audio: vec![],
+        }
+    }
+
+    #[test]
+    fn fast_merge_mkv_into_own_folder_with_same_stem_is_allowed() {
+        let dir = std::env::temp_dir().join("vaio-export-cmd-test");
+        let mkv = dir.join("clip.mkv");
+        let rows = [Segment::new(TimeMs(6_000), TimeMs(10_000))];
+        let options = ExportOptions::new(
+            CutMode::Fast,
+            ExportMode::Merged,
+            dir.clone(),
+            "clip".into(),
+        );
+        assert!(plan_export_job(&mkv, &sample_info(), &rows, &options).is_ok());
+
+        let mp4 = dir.join("clip.mp4");
+        let err = plan_export_job(&mp4, &sample_info(), &rows, &options)
+            .err()
+            .expect("same-name mp4 into own folder must still be refused");
+        assert_eq!(err, ExportCommandError::Plan(PlanError::OutputEqualsSource));
+    }
 }

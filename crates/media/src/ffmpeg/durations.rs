@@ -1,6 +1,6 @@
 //! Recovers expected durations from the existing planner's literal arguments.
 use super::{ExecError, FfmpegPaths};
-use crate::verification::{keyframe_interval, probe};
+use crate::verification::probe;
 use std::{collections::BTreeMap, ffi::OsString, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 use vaio_core::domain::export::ExportPlan;
@@ -51,14 +51,8 @@ pub(super) async fn expectations(
                 .ok_or(ExecError::InvalidPlan)?;
             let source = Path::new(value(&step.args, "-i").ok_or(ExecError::InvalidPlan)?);
             let media = probe(source, tools, cancel.clone()).await?;
-            let tolerance = if value(&step.args, "-c") == Some("copy") {
-                // Fast cuts can include the previous keyframe: allow one measured
-                // source GOP, rather than assuming every source has a 1 s GOP.
-                keyframe_interval(source, &media, tools, cancel.clone()).await?
-            } else {
-                // Precise cuts allow one source frame plus 0.1 s for mux/audio padding.
-                media.frame + Duration::from_millis(100)
-            };
+            // Both copy (edit-list/keyframe) and re-encoded cuts allow one source frame plus 0.1 s for mux/audio padding.
+            let tolerance = media.frame + Duration::from_millis(100);
             (duration, tolerance)
         };
         pieces.insert(step.final_output.clone(), (duration, tolerance));

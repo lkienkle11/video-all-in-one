@@ -162,6 +162,46 @@ impl Fixture {
         );
         Self { dir, source }
     }
+    fn long_gop(ext: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "vaio-runner-gop-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join(format!("source-gop.{ext}"));
+        let result = Command::new(tools().ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-n",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=30000/1001",
+                "-t",
+                "45",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-g",
+                "150",
+                "-sc_threshold",
+                "0",
+            ])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Self { dir, source }
+    }
     fn payload(&self, cut: CutMode, export: ExportMode, stem: &str) -> ExportJobPayload {
         ExportJobPayload {
             source: self.source.clone(),
@@ -178,7 +218,7 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
-fn duration(path: &Path) -> u64 {
+fn probe_info(path: &Path) -> vaio_core::domain::media::MediaInfo {
     let output = Command::new(tools().ffprobe)
         .args(ffprobe_args(path).unwrap())
         .output()
@@ -188,10 +228,10 @@ fn duration(path: &Path) -> u64 {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    parse_ffprobe_json(std::str::from_utf8(&output.stdout).unwrap())
-        .unwrap()
-        .duration
-        .0
+    parse_ffprobe_json(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+}
+fn duration(path: &Path) -> u64 {
+    probe_info(path).duration.0
 }
 
 #[tokio::test]
@@ -271,12 +311,15 @@ fn cleanup_removes_only_recomputed_temps_and_preserves_source_and_outputs() {
         let payload = f.payload(CutMode::Precise, mode, "crash");
         let names = match mode {
             ExportMode::Merged => vec![
-                "crash.partial.mp4",
-                "crash.piece-01.partial.mp4",
-                "crash.piece-02.partial.mp4",
-                "crash.concat.txt",
+                "crash.vaio-job17.partial.mp4",
+                "crash.vaio-job17.piece-01.partial.mp4",
+                "crash.vaio-job17.piece-02.partial.mp4",
+                "crash.vaio-job17.concat.txt",
             ],
-            ExportMode::Separate => vec!["crash-01.partial.mp4", "crash-02.partial.mp4"],
+            ExportMode::Separate => vec![
+                "crash-01.vaio-job17.partial.mp4",
+                "crash-02.vaio-job17.partial.mp4",
+            ],
         };
         for name in &names {
             fs::write(f.dir.join(name), b"interrupted").unwrap();
@@ -316,7 +359,7 @@ async fn a_tool_path_change_is_used_without_rebuilding_the_runner() {
         .run(&job, &mut |_| {}, CancellationToken::new())
         .await;
     assert!(failed.is_err(), "empty tool paths cannot run");
-    assert!(runner.cleanup_temp(&job).is_err());
+    runner.cleanup_temp(&job).unwrap();
 
     cell.set(tools());
     let outputs = runner
@@ -399,4 +442,1012 @@ async fn queued_job_whose_folder_became_read_only_fails_with_no_permission() {
         .await;
     fs::set_permissions(&payload.out_dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(result.unwrap_err().kind(), FailureKind::NoPermission);
+}
+
+#[test]
+fn cleanup_removes_reencoded_partials() {
+    let f = Fixture::long_gop("mkv");
+    let original = fs::read(&f.source).unwrap();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "crash");
+    payload.segments = vec![(6_000, 21_000), (30_000, 40_000)];
+    let temp_names = [
+        "crash.vaio-job17.partial.mp4",
+        "crash.vaio-job17.piece-01.partial.mp4",
+        "crash.vaio-job17.piece-02.partial.mp4",
+        "crash.vaio-job17.concat.txt",
+    ];
+    for name in &temp_names {
+        fs::write(f.dir.join(name), b"interrupted").unwrap();
+    }
+    let (runner, job) = runner(payload.to_json().unwrap());
+    runner.cleanup_temp(&job).unwrap();
+    for name in &temp_names {
+        assert!(
+            !f.dir.join(name).exists(),
+            "{name} should have been removed"
+        );
+    }
+    assert_eq!(fs::read(&f.source).unwrap(), original);
+}
+
+#[tokio::test]
+async fn fast_separate_off_keyframe_has_requested_length() {
+    let f = Fixture::long_gop("mp4");
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "sep");
+    payload.segments = vec![(6_000, 21_000), (30_000, 40_000)];
+    let (runner, job) = runner(payload.to_json().unwrap());
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        outputs,
+        vec![f.dir.join("sep-01.mp4"), f.dir.join("sep-02.mp4")]
+    );
+    assert!(
+        duration(&outputs[0]).abs_diff(15_000) <= 134,
+        "first cut duration {}ms",
+        duration(&outputs[0])
+    );
+    assert!(
+        duration(&outputs[1]).abs_diff(10_000) <= 134,
+        "second cut duration {}ms",
+        duration(&outputs[1])
+    );
+}
+
+#[tokio::test]
+async fn fast_merge_off_keyframe_reencodes() {
+    let f = Fixture::long_gop("mp4");
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "merged");
+    payload.segments = vec![(6_000, 21_000), (30_000, 40_000)];
+    let (runner, job) = runner(payload.to_json().unwrap());
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(outputs, vec![f.dir.join("merged.mp4")]);
+    let info = probe_info(&outputs[0]);
+    assert_eq!(info.video.as_ref().map(|v| v.codec.as_str()), Some("h264"));
+    assert!(
+        info.duration.0.abs_diff(25_000) <= 268,
+        "merged duration {}ms",
+        info.duration.0
+    );
+}
+
+#[tokio::test]
+async fn fast_separate_mkv_reencodes_to_mp4() {
+    let f = Fixture::long_gop("mkv");
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "mkvsep");
+    payload.segments = vec![(6_000, 21_000)];
+    let (runner, job) = runner(payload.to_json().unwrap());
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(outputs, vec![f.dir.join("mkvsep-01.mp4")]);
+    let info = probe_info(&outputs[0]);
+    assert_eq!(info.video.as_ref().map(|v| v.codec.as_str()), Some("h264"));
+    assert!(
+        info.duration.0.abs_diff(15_000) <= 134,
+        "mkv reencoded duration {}ms",
+        info.duration.0
+    );
+}
+
+impl Fixture {
+    fn mkv_bframes_keys_0_4_10(bframes: Option<&str>) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "vaio-runner-bframes-mkv-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("bframes.mkv");
+        let mut cmd = Command::new(tools().ffmpeg);
+        cmd.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-n",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=25",
+            "-t",
+            "12",
+            "-c:v",
+            "libx264",
+            "-g",
+            "300",
+            "-sc_threshold",
+            "0",
+            "-force_key_frames",
+            "0,4,10",
+        ]);
+        if let Some(bf) = bframes {
+            cmd.args(["-bf", bf]);
+        }
+        let result = cmd.arg(&source).output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Self { dir, source }
+    }
+
+    fn mp4_2997_g90_aac() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "vaio-runner-bframes-mp4-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("bframes-aac.mp4");
+        let result = Command::new(tools().ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-n",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=30000/1001",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-t",
+                "15",
+                "-c:v",
+                "libx264",
+                "-g",
+                "90",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Self { dir, source }
+    }
+}
+
+#[tokio::test]
+async fn fast_copy_duration_mismatch_mkv_reencodes_only_failing_segment_and_never_overwrites() {
+    // Reproduced 7.2 s case (default libx264 B-frames, copy 4-7 s).
+    let f_default = Fixture::mkv_bframes_keys_0_4_10(None);
+    let mut p_single = f_default.payload(CutMode::Fast, ExportMode::Separate, "single");
+    p_single.segments = vec![(4_000, 7_000)];
+    let (r_single, j_single) = runner(p_single.to_json().unwrap());
+    let single_out = r_single
+        .run(&j_single, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(single_out, vec![f_default.dir.join("single-01.mp4")]);
+    assert!(duration(&single_out[0]).abs_diff(3_000) <= 140);
+
+    // Mixed Separate: 0-3 s copies cleanly to MKV; 4-7 s fails copy duration check and falls back to MP4 only for segment 2.
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let existing = f.dir.join("clip-02.mp4");
+    fs::write(&existing, b"keep-existing").unwrap();
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "clip");
+    payload.segments = vec![(0, 3_000), (4_000, 7_000)];
+    let (runner, job) = runner(payload.to_json().unwrap());
+    let mut progress = Vec::new();
+    let outputs = runner
+        .run(&job, &mut |p| progress.push(p), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        outputs,
+        vec![f.dir.join("clip-01.mkv"), f.dir.join("clip-02 (2).mp4")]
+    );
+    assert!(duration(&outputs[0]).abs_diff(3_000) <= 140);
+    assert!(duration(&outputs[1]).abs_diff(3_000) <= 140);
+    assert_eq!(fs::read(&existing).unwrap(), b"keep-existing");
+    assert!(!f.dir.join("clip-02.mkv").exists());
+    assert!(!f.dir.join("clip-02.partial.mkv").exists());
+    assert_eq!(progress.last(), Some(&1.0));
+    assert!(progress
+        .iter()
+        .all(|p| p.is_finite() && (0.0..=1.0).contains(p)));
+    assert!(progress.windows(2).all(|p| p[0] <= p[1]));
+    assert!(progress[..progress.len() - 1].iter().all(|&p| p < 1.0));
+}
+
+#[tokio::test]
+async fn fast_copy_duration_mismatch_mp4_2997_aac_reencodes_separate_and_merged() {
+    let f = Fixture::mp4_2997_g90_aac();
+    // Separate: 6-9 s copy gives ~3.176 s (> 3.000 + 0.133 s), falls back to re-encode.
+    let mut sep_payload = f.payload(CutMode::Fast, ExportMode::Separate, "sep");
+    sep_payload.segments = vec![(6_000, 9_000)];
+    let (sep_runner, sep_job) = runner(sep_payload.to_json().unwrap());
+    let sep_outputs = sep_runner
+        .run(&sep_job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(sep_outputs, vec![f.dir.join("sep-01.mp4")]);
+    assert!(
+        duration(&sep_outputs[0]).abs_diff(3_000) <= 134,
+        "sep duration {}ms",
+        duration(&sep_outputs[0])
+    );
+
+    // Merged: copy 0-3 s + 6-9 s fails duration check on piece/concat and falls back to re-encoding all pieces.
+    let mut merged_payload = f.payload(CutMode::Fast, ExportMode::Merged, "merged");
+    merged_payload.segments = vec![(0, 3_000), (6_000, 9_000)];
+    let (merged_runner, merged_job) = runner(merged_payload.to_json().unwrap());
+    let merged_outputs = merged_runner
+        .run(&merged_job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(merged_outputs, vec![f.dir.join("merged.mp4")]);
+    assert!(
+        duration(&merged_outputs[0]).abs_diff(6_000) <= 268,
+        "merged duration {}ms",
+        duration(&merged_outputs[0])
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fast_copy_duration_mismatch_without_encoder_reports_duration_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let fake_ffmpeg = f.dir.join("fake-ffmpeg");
+    let real = tools();
+    let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
+    let real_path = String::from_utf8_lossy(&real_ffmpeg.stdout)
+        .trim()
+        .to_owned();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    printf 'Encoders:\\n ------\\n A....D aac   AAC\\n V....D mpeg4   MPEG-4 part 2\\n'\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+        real_path
+    );
+    fs::write(&fake_ffmpeg, script).unwrap();
+    fs::set_permissions(&fake_ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "noenc");
+    payload.segments = vec![(0, 3_000), (4_000, 7_000)];
+    let job = Job::new(JobId(17), JobKind::Cut);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let runner = FfmpegExportRunner::new(
+        store,
+        FfmpegPaths {
+            ffmpeg: fake_ffmpeg,
+            ffprobe: real.ffprobe,
+        },
+    );
+    let mut progress = Vec::new();
+    let failure = runner
+        .run(&job, &mut |p| progress.push(p), CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(failure.kind(), FailureKind::DurationMismatch);
+    assert!(progress.iter().all(|&p| p < 1.0));
+    assert!(!f.dir.join("noenc-01.mkv").exists());
+    assert!(!f.dir.join("noenc-02.mkv").exists());
+    assert!(!f.dir.join("noenc-02.partial.mkv").exists());
+}
+
+#[test]
+fn cleanup_does_not_delete_another_jobs_finished_export_named_like_temp() {
+    let f = Fixture::new();
+    let other_finished = f.dir.join("clip.partial.mp4");
+    fs::write(&other_finished, b"finished export of stem clip.partial").unwrap();
+
+    // Case 1: job with stem "clip" (Merged) has no concat list on disk (never ran or ran elsewhere).
+    let payload = f.payload(CutMode::Fast, ExportMode::Merged, "clip");
+    let (r1, job1) = runner(payload.to_json().unwrap());
+    r1.cleanup_temp(&job1).unwrap();
+    assert_eq!(
+        fs::read(&other_finished).unwrap(),
+        b"finished export of stem clip.partial"
+    );
+
+    // Case 2: job with stem "clip" actually ran as "clip (2)" because clip.partial.mp4 existed,
+    // and crashed leaving its own "clip (2).vaio-job17.*" temps.
+    let owned_concat = f.dir.join("clip (2).vaio-job17.concat.txt");
+    let owned_piece = f.dir.join("clip (2).vaio-job17.piece-01.partial.mp4");
+    fs::write(&owned_concat, format!("file '{}'\n", owned_piece.display())).unwrap();
+    fs::write(&owned_piece, b"interrupted").unwrap();
+    r1.cleanup_temp(&job1).unwrap();
+    assert!(!owned_concat.exists());
+    assert!(!owned_piece.exists());
+    assert_eq!(
+        fs::read(&other_finished).unwrap(),
+        b"finished export of stem clip.partial"
+    );
+
+    // Case 3: MKV Fast Merged job crashed on its .mkv copy plan (concat lists .mkv pieces),
+    // while clip.partial.mp4 belongs to another job.
+    let f_mkv = Fixture::long_gop("mkv");
+    let mkv_other_finished = f_mkv.dir.join("clip.partial.mp4");
+    fs::write(&mkv_other_finished, b"finished mp4 from another job").unwrap();
+    let mut mkv_payload = f_mkv.payload(CutMode::Fast, ExportMode::Merged, "clip");
+    mkv_payload.segments = vec![(0, 4_000)];
+    let mkv_concat = f_mkv.dir.join("clip.vaio-job17.concat.txt");
+    let mkv_piece = f_mkv.dir.join("clip.vaio-job17.piece-01.partial.mkv");
+    fs::write(&mkv_concat, format!("file '{}'\n", mkv_piece.display())).unwrap();
+    fs::write(&mkv_piece, b"interrupted mkv").unwrap();
+    let (r_mkv, job_mkv) = runner(mkv_payload.to_json().unwrap());
+    r_mkv.cleanup_temp(&job_mkv).unwrap();
+    assert!(!mkv_concat.exists());
+    assert!(!mkv_piece.exists());
+    assert_eq!(
+        fs::read(&mkv_other_finished).unwrap(),
+        b"finished mp4 from another job"
+    );
+}
+
+#[test]
+fn cleanup_removes_only_this_jobs_tagged_temps_without_planning() {
+    let f = Fixture::long_gop("mkv");
+    let clip_mkv = f.dir.join("clip.mkv");
+    fs::rename(&f.source, &clip_mkv).unwrap();
+    let original = fs::read(&clip_mkv).unwrap();
+
+    // Case A: clip.mkv with stem "clip" in its own folder (OutputEqualsSource on copy plan),
+    // empty tool paths (proves no planning/ffprobe runs), and look-alike finished/sibling files.
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "clip");
+    payload.source = clip_mkv.clone();
+    payload.segments = vec![(0, 4_000)];
+    let job = Job::new(JobId(17), JobKind::Merge);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let runner_no_tools = FfmpegExportRunner::new(
+        store,
+        FfmpegPaths {
+            ffmpeg: PathBuf::new(),
+            ffprobe: PathBuf::new(),
+        },
+    );
+
+    let own_temps = [
+        "clip.vaio-job17.piece-01.partial.mkv",
+        "clip.vaio-job17.concat.txt",
+        "clip.vaio-job17.partial.mp4",
+    ];
+    let keep_files = [
+        ("clip-01.partial.mp4", b"finished file".as_slice()),
+        (
+            "holiday.vaio-job17.archive.mp4",
+            b"finished export".as_slice(),
+        ),
+        (
+            "clip.vaio-job17.concat.txt.mp4",
+            b"finished concat name".as_slice(),
+        ),
+        (
+            "clip.vaio-job17.piece-draft.partial.mp4",
+            b"user file".as_slice(),
+        ),
+        ("clip.vaio-job18.partial.mp4", b"job 18".as_slice()),
+        ("clip.vaio-job1.partial.mp4", b"job 1".as_slice()),
+        ("clip.vaio-job170.partial.mp4", b"job 170".as_slice()),
+        ("clip.piece-01.partial.mp4", b"untagged".as_slice()),
+    ];
+    for name in &own_temps {
+        fs::write(f.dir.join(name), b"temp").unwrap();
+    }
+    for (name, bytes) in &keep_files {
+        fs::write(f.dir.join(name), bytes).unwrap();
+    }
+
+    runner_no_tools.cleanup_temp(&job).unwrap();
+
+    for name in &own_temps {
+        assert!(!f.dir.join(name).exists(), "{name} should be removed");
+    }
+    for (name, bytes) in &keep_files {
+        assert_eq!(
+            fs::read(f.dir.join(name)).unwrap(),
+            *bytes,
+            "{name} must survive"
+        );
+    }
+    assert_eq!(fs::read(&clip_mkv).unwrap(), original);
+
+    // Case B: stem like "clip.piece-01" still cleans up only this job's tagged temps.
+    let mut piece_stem_payload = f.payload(CutMode::Fast, ExportMode::Merged, "clip.piece-01");
+    piece_stem_payload.source = clip_mkv.clone();
+    piece_stem_payload.segments = vec![(0, 4_000)];
+    let (r_piece, j_piece) = runner(piece_stem_payload.to_json().unwrap());
+    let piece_temps = [
+        "clip.piece-01.vaio-job17.piece-01.partial.mp4",
+        "clip.piece-01.vaio-job17.concat.txt",
+    ];
+    for name in &piece_temps {
+        fs::write(f.dir.join(name), b"temp").unwrap();
+    }
+    r_piece.cleanup_temp(&j_piece).unwrap();
+    for name in &piece_temps {
+        assert!(!f.dir.join(name).exists(), "{name} should be removed");
+    }
+    assert_eq!(
+        fs::read(f.dir.join("clip-01.partial.mp4")).unwrap(),
+        b"finished file"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn runner_uses_job_tag_in_temp_and_concat_names() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let log_file = f.dir.join("ffmpeg-args.log");
+    let fake_ffmpeg = f.dir.join("log-ffmpeg");
+    let real = tools();
+    let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
+    let real_path = String::from_utf8_lossy(&real_ffmpeg.stdout)
+        .trim()
+        .to_owned();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        log_file.display(),
+        real_path
+    );
+    fs::write(&fake_ffmpeg, script).unwrap();
+    fs::set_permissions(&fake_ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
+
+    for (mode, stem) in [
+        (ExportMode::Separate, "tagsep"),
+        (ExportMode::Merged, "tagmerge"),
+    ] {
+        let _ = fs::remove_file(&log_file);
+        let mut payload = f.payload(CutMode::Fast, mode, stem);
+        payload.segments = vec![(0, 2_000), (3_000, 5_000)];
+        let job = Job::new(JobId(17), JobKind::Cut);
+        let store = Arc::new(Stored(StoredJob {
+            job: job.clone(),
+            payload: payload.to_json().unwrap(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        }));
+        let r = FfmpegExportRunner::new(
+            store,
+            FfmpegPaths {
+                ffmpeg: fake_ffmpeg.clone(),
+                ffprobe: real.ffprobe.clone(),
+            },
+        );
+        r.run(&job, &mut |_| {}, CancellationToken::new())
+            .await
+            .unwrap();
+        let logged = fs::read_to_string(&log_file).unwrap();
+        let lines: Vec<&str> = logged.lines().collect();
+        assert!(!lines.is_empty());
+        for line in &lines {
+            assert!(
+                line.contains(".vaio-job17."),
+                "ffmpeg invocation must use job-tagged temp/concat names: {line}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn fast_merged_mkv_into_own_folder_same_stem_all_keyframes_reencodes_to_mp4() {
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("0"));
+    let clip_mkv = f.dir.join("clip.mkv");
+    fs::rename(&f.source, &clip_mkv).unwrap();
+    let original = fs::read(&clip_mkv).unwrap();
+
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Merged, "clip");
+    payload.source = clip_mkv.clone();
+    payload.segments = vec![(0, 4_000), (10_000, 12_000)];
+    let (runner, job) = runner(payload.to_json().unwrap());
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+
+    assert_eq!(outputs, vec![f.dir.join("clip.mp4")]);
+    assert_eq!(fs::read(&clip_mkv).unwrap(), original);
+    let info = probe_info(&outputs[0]);
+    assert_eq!(info.video.as_ref().map(|v| v.codec.as_str()), Some("h264"));
+    assert!(
+        info.duration.0.abs_diff(6_000) <= 268,
+        "merged mp4 duration {}ms",
+        info.duration.0
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn separate_fallback_reencodes_only_failed_cut_and_keeps_verified_cut_staged() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let log_file = f.dir.join("ffmpeg-calls.log");
+    let staged_ok = f.dir.join("staged-check.ok");
+    let staged_fail = f.dir.join("staged-check.fail");
+    let staged_cut1 = f.dir.join("sepstage-01.vaio-job17.partial.mkv");
+    let final_cut1 = f.dir.join("sepstage-01.mkv");
+    let fake_ffmpeg = f.dir.join("wrap-ffmpeg");
+    let real = tools();
+    let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
+    let real_path = String::from_utf8_lossy(&real_ffmpeg.stdout)
+        .trim()
+        .to_owned();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    ;;\n  *)\n    printf '%s\\n' \"$*\" >> '{}'\n    case \"$*\" in\n      *-c:v*)\n        if [ -f '{}' ] && [ ! -e '{}' ]; then\n          touch '{}'\n        else\n          touch '{}'\n        fi\n        ;;\n    esac\n    ;;\nesac\nexec '{}' \"$@\"\n",
+        log_file.display(),
+        staged_cut1.display(),
+        final_cut1.display(),
+        staged_ok.display(),
+        staged_fail.display(),
+        real_path
+    );
+    fs::write(&fake_ffmpeg, script).unwrap();
+    fs::set_permissions(&fake_ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "sepstage");
+    payload.segments = vec![(0, 3_000), (4_000, 7_000)];
+    let job = Job::new(JobId(17), JobKind::Cut);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r = FfmpegExportRunner::new(
+        store,
+        FfmpegPaths {
+            ffmpeg: fake_ffmpeg,
+            ffprobe: real.ffprobe,
+        },
+    );
+    let outputs = r
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        outputs,
+        vec![f.dir.join("sepstage-01.mkv"), f.dir.join("sepstage-02.mp4")]
+    );
+    assert!(
+        staged_ok.exists() && !staged_fail.exists(),
+        "cut 1 must remain staged (not published early and not deleted) during cut 2 re-encode"
+    );
+    let calls: Vec<String> = fs::read_to_string(&log_file)
+        .unwrap()
+        .lines()
+        .filter(|line| line.contains(" -ss "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        calls.len(),
+        3,
+        "expected exactly 3 ffmpeg cut calls (copy 1, copy 2, reencode 2), got {calls:?}"
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|line| line.contains("sepstage-01"))
+            .count(),
+        1,
+        "cut 1 must not be redone: {calls:?}"
+    );
+    assert!(!staged_cut1.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn separate_fallback_rolls_back_staged_cuts_on_failure_and_cancellation() {
+    use std::os::unix::fs::PermissionsExt;
+    // Subcase A: cut 1 staged OK, cut 2 fails without encoder -> staged cut 1 is rolled back.
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let fake_no_enc = f.dir.join("noenc-ffmpeg");
+    let real = tools();
+    let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
+    let real_path = String::from_utf8_lossy(&real_ffmpeg.stdout)
+        .trim()
+        .to_owned();
+    let no_enc_script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    printf 'Encoders:\\n ------\\n A....D aac   AAC\\n'\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+        real_path
+    );
+    fs::write(&fake_no_enc, no_enc_script).unwrap();
+    fs::set_permissions(&fake_no_enc, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "rollbackfail");
+    payload.segments = vec![(0, 3_000), (4_000, 7_000)];
+    let job = Job::new(JobId(17), JobKind::Cut);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r = FfmpegExportRunner::new(
+        store,
+        FfmpegPaths {
+            ffmpeg: fake_no_enc,
+            ffprobe: real.ffprobe.clone(),
+        },
+    );
+    let err = r
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), FailureKind::DurationMismatch);
+    for entry in fs::read_dir(&f.dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("rollbackfail"),
+            "failure must roll back all staged and final files, found {name}"
+        );
+    }
+
+    // Subcase B: cut 1 staged OK, cancelled during cut 2 -> staged cut 1 and cut 2 temp rolled back.
+    let f2 = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let cut2_started = f2.dir.join("cut2.started");
+    let fake_slow = f2.dir.join("slow-ffmpeg");
+    let slow_script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n  *rollbackcancel-02*)\n    touch '{}'\n    sleep 5\n    ;;\nesac\nexec '{}' \"$@\"\n",
+        cut2_started.display(),
+        real_path
+    );
+    fs::write(&fake_slow, slow_script).unwrap();
+    fs::set_permissions(&fake_slow, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut p2 = f2.payload(CutMode::Fast, ExportMode::Separate, "rollbackcancel");
+    p2.segments = vec![(0, 3_000), (4_000, 7_000)];
+    let j2 = Job::new(JobId(17), JobKind::Cut);
+    let s2 = Arc::new(Stored(StoredJob {
+        job: j2.clone(),
+        payload: p2.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r2 = FfmpegExportRunner::new(
+        s2,
+        FfmpegPaths {
+            ffmpeg: fake_slow,
+            ffprobe: real.ffprobe,
+        },
+    );
+    let cancel = CancellationToken::new();
+    let cancel_trigger = cancel.clone();
+    let waiter = tokio::spawn(async move {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !cut2_started.exists() {
+            assert!(std::time::Instant::now() < deadline, "cut 2 did not start");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        cancel_trigger.cancel();
+    });
+    let res = r2.run(&j2, &mut |_| {}, cancel).await;
+    waiter.await.unwrap();
+    assert!(res.is_err());
+    for entry in fs::read_dir(&f2.dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("rollbackcancel"),
+            "cancellation must roll back all staged and final files, found {name}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fast_separate_mp4_and_mov_skip_keyframe_probe_including_collision_fallback() {
+    use std::os::unix::fs::PermissionsExt;
+    let real = tools();
+    let real_ffprobe = Command::new("which").arg(&real.ffprobe).output().unwrap();
+    let real_ffprobe_path = String::from_utf8_lossy(&real_ffprobe.stdout)
+        .trim()
+        .to_owned();
+
+    // Subcase A: Fast Separate from .mp4 skips keyframe probe.
+    let f_mp4 = Fixture::long_gop("mp4");
+    let forbid_frames = f_mp4.dir.join("no-show-frames-ffprobe");
+    fs::write(
+        &forbid_frames,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *-show_frames*)\n    echo 'keyframe probe should not run' >&2\n    exit 1\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+            real_ffprobe_path
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&forbid_frames, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut mp4_payload = f_mp4.payload(CutMode::Fast, ExportMode::Separate, "sep");
+    mp4_payload.segments = vec![(6_000, 21_000)];
+    let job_mp4 = Job::new(JobId(17), JobKind::Cut);
+    let store_mp4 = Arc::new(Stored(StoredJob {
+        job: job_mp4.clone(),
+        payload: mp4_payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r_mp4 = FfmpegExportRunner::new(
+        store_mp4,
+        FfmpegPaths {
+            ffmpeg: real.ffmpeg.clone(),
+            ffprobe: forbid_frames.clone(),
+        },
+    );
+    let out_mp4 = r_mp4
+        .run(&job_mp4, &mut |_| {}, CancellationToken::new())
+        .await
+        .expect("Fast Separate MP4 must not probe keyframes");
+    assert_eq!(out_mp4, vec![f_mp4.dir.join("sep-01.mp4")]);
+
+    // Subcase B: Fast Separate from .MOV with source collision skips keyframe probe and re-encodes to .mp4.
+    let f_mov = Fixture::new();
+    let mov_source = f_mov.dir.join("clip-01.MOV");
+    let remux = Command::new(&real.ffmpeg)
+        .args(["-v", "error", "-nostdin", "-y", "-i"])
+        .arg(&f_mov.source)
+        .args(["-c", "copy"])
+        .arg(&mov_source)
+        .output()
+        .unwrap();
+    assert!(remux.status.success());
+    let mov_original = fs::read(&mov_source).unwrap();
+
+    let mut mov_payload = f_mov.payload(CutMode::Fast, ExportMode::Separate, "clip");
+    mov_payload.source = mov_source.clone();
+    mov_payload.segments = vec![(0, 4_000)];
+    let job_mov = Job::new(JobId(18), JobKind::Cut);
+    let store_mov = Arc::new(Stored(StoredJob {
+        job: job_mov.clone(),
+        payload: mov_payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r_mov = FfmpegExportRunner::new(
+        store_mov,
+        FfmpegPaths {
+            ffmpeg: real.ffmpeg.clone(),
+            ffprobe: forbid_frames.clone(),
+        },
+    );
+    let out_mov = r_mov
+        .run(&job_mov, &mut |_| {}, CancellationToken::new())
+        .await
+        .expect("Fast Separate MOV collision fallback must succeed without probing keyframes");
+    assert_eq!(out_mov, vec![f_mov.dir.join("clip-01.mp4")]);
+    assert_eq!(fs::read(&mov_source).unwrap(), mov_original);
+
+    // Subcase C: Fast Merged from .mkv into its own folder with the same stem skips keyframe probe.
+    let f_mkv = Fixture::mkv_bframes_keys_0_4_10(Some("0"));
+    let clip_mkv = f_mkv.dir.join("clip.mkv");
+    fs::rename(&f_mkv.source, &clip_mkv).unwrap();
+    let mut mkv_payload = f_mkv.payload(CutMode::Fast, ExportMode::Merged, "clip");
+    mkv_payload.source = clip_mkv.clone();
+    mkv_payload.segments = vec![(0, 4_000), (10_000, 12_000)];
+    let job_mkv = Job::new(JobId(19), JobKind::Merge);
+    let store_mkv = Arc::new(Stored(StoredJob {
+        job: job_mkv.clone(),
+        payload: mkv_payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r_mkv = FfmpegExportRunner::new(
+        store_mkv,
+        FfmpegPaths {
+            ffmpeg: real.ffmpeg.clone(),
+            ffprobe: forbid_frames,
+        },
+    );
+    let out_mkv = r_mkv
+        .run(&job_mkv, &mut |_| {}, CancellationToken::new())
+        .await
+        .expect("Fast Merged MKV source-collision fallback must succeed without probing keyframes");
+    assert_eq!(out_mkv, vec![f_mkv.dir.join("clip.mp4")]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fast_export_accepts_ffprobe_stderr_warnings_with_keyframes_and_rejects_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    let real = tools();
+    let real_ffprobe = Command::new("which").arg(&real.ffprobe).output().unwrap();
+    let real_ffprobe_path = String::from_utf8_lossy(&real_ffprobe.stdout)
+        .trim()
+        .to_owned();
+
+    // 1. Decoder warning on stderr + exit 0 + keyframes -> export succeeds.
+    let f = Fixture::long_gop("mkv");
+    let warn_ok = f.dir.join("warn-ok-ffprobe");
+    fs::write(
+        &warn_ok,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *-show_frames*)\n    echo '[h264 @ 0x1] co located POCs unavailable' >&2\n    exec '{}' \"$@\"\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+            real_ffprobe_path, real_ffprobe_path
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&warn_ok, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "warnok");
+    payload.segments = vec![(6_000, 21_000)];
+    let job = Job::new(JobId(20), JobKind::Cut);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r = FfmpegExportRunner::new(
+        store,
+        FfmpegPaths {
+            ffmpeg: real.ffmpeg.clone(),
+            ffprobe: warn_ok,
+        },
+    );
+    let outputs = r
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .expect("ffprobe stderr warnings with exit 0 and keyframes should succeed");
+    assert_eq!(outputs, vec![f.dir.join("warnok-01.mp4")]);
+
+    // 2. Decoder warning on stderr + exit 0 + no keyframes -> KeyframeUnavailable.
+    let warn_empty = f.dir.join("warn-empty-ffprobe");
+    fs::write(
+        &warn_empty,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *-show_frames*)\n    echo '[h264 @ 0x1] co located POCs unavailable' >&2\n    exit 0\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+            real_ffprobe_path
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&warn_empty, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let job_fail = Job::new(JobId(21), JobKind::Cut);
+    let store_fail = Arc::new(Stored(StoredJob {
+        job: job_fail.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let r_fail = FfmpegExportRunner::new(
+        store_fail,
+        FfmpegPaths {
+            ffmpeg: real.ffmpeg,
+            ffprobe: warn_empty,
+        },
+    );
+    let err = r_fail
+        .run(&job_fail, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), FailureKind::KeyframeUnavailable);
+
+    // 3. Non-zero exit + stderr warning + keyframes -> KeyframeUnavailable.
+    let warn_nonzero = f.dir.join("warn-nonzero-ffprobe");
+    fs::write(
+        &warn_nonzero,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *-show_frames*)\n    echo '[h264 @ 0x1] fatal decode error' >&2\n    printf 'key_frame=1|best_effort_timestamp_time=0.000000\\n'\n    exit 1\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+            real_ffprobe_path
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&warn_nonzero, fs::Permissions::from_mode(0o755)).unwrap();
+    let err_nonzero = vaio_media::verification::source_keyframes(
+        &f.source,
+        &FfmpegPaths {
+            ffmpeg: tools().ffmpeg,
+            ffprobe: warn_nonzero,
+        },
+        CancellationToken::new(),
+    )
+    .await
+    .err()
+    .expect("non-zero ffprobe exit must fail even if keyframes printed");
+    assert!(
+        matches!(
+            err_nonzero,
+            vaio_media::verification::VerifyFailure::KeyframeUnavailable
+        ),
+        "{err_nonzero:?}"
+    );
+}
+
+#[tokio::test]
+async fn source_keyframes_skip_frame_nokey_matches_full_decode_on_real_fixtures() {
+    let f = Fixture::long_gop("mp4");
+    let bframes_mp4 = f.dir.join("bframes.mp4");
+    let bframes_mkv = f.dir.join("bframes-offset.mkv");
+    for (clip, extra) in [
+        (&bframes_mp4, vec!["-bf", "2", "-g", "30"]),
+        (
+            &bframes_mkv,
+            vec!["-bf", "2", "-g", "30", "-output_ts_offset", "1.4"],
+        ),
+    ] {
+        let out = Command::new(tools().ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=160x120:rate=30",
+                "-t",
+                "4",
+                "-c:v",
+                "libx264",
+            ])
+            .args(&extra)
+            .arg(clip)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    for clip in [&f.source, &bframes_mp4, &bframes_mkv] {
+        let full = Command::new(tools().ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_frames",
+                "-show_entries",
+                "frame=key_frame,best_effort_timestamp_time",
+                "-of",
+                "compact=p=0",
+            ])
+            .arg(clip)
+            .output()
+            .unwrap();
+        assert!(full.status.success());
+        let expected: Vec<std::time::Duration> = String::from_utf8_lossy(&full.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut key = false;
+                let mut ts = None;
+                for field in line.split('|') {
+                    if let Some((k, v)) = field.split_once('=') {
+                        if k == "key_frame" {
+                            key = v == "1";
+                        } else if k == "best_effort_timestamp_time" {
+                            ts = v
+                                .parse::<f64>()
+                                .ok()
+                                .and_then(|s| std::time::Duration::try_from_secs_f64(s).ok());
+                        }
+                    }
+                }
+                key.then_some(ts).flatten()
+            })
+            .collect();
+        let got =
+            vaio_media::verification::source_keyframes(clip, &tools(), CancellationToken::new())
+                .await
+                .unwrap()
+                .keys;
+        assert!(!got.is_empty());
+        assert_eq!(got, expected, "keyframe mismatch for {}", clip.display());
+    }
 }

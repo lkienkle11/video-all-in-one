@@ -31,6 +31,15 @@ impl Created {
         self.paths.push(final_path.to_owned());
         Ok(())
     }
+    pub(super) fn discard(&mut self, path: &Path) -> Result<(), ExecError> {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(file_error(path, error)),
+        }
+        self.paths.retain(|p| p != path);
+        Ok(())
+    }
     pub(super) fn cleanup(&mut self, keep: &[PathBuf]) -> Result<(), ExecError> {
         for path in self.paths.iter().rev().filter(|p| !keep.contains(p)) {
             match fs::remove_file(path) {

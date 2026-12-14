@@ -45,6 +45,8 @@ fn plan(
             out_dir: Path::new(out_dir),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: None,
         },
         exists,
     )

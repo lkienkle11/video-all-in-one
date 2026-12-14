@@ -202,6 +202,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::ExportFailureReadMedia => 195,
         Text::ExportFailureContainerMismatch => 196,
         Text::ExportFailureStreamMismatch => 197,
-        Text::InputSelectAll => 198,
+        Text::ExportReencodeNote => 198,
+        Text::InputSelectAll => 199,
     }
 }

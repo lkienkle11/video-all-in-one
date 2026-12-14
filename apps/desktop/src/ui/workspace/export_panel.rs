@@ -3,6 +3,8 @@
 mod actions;
 #[path = "export_panel_folder.rs"]
 mod folder;
+#[path = "details/export_panel_keyframes.rs"]
+mod keyframes;
 #[path = "export_panel_view.rs"]
 mod view;
 use super::segments::SegmentEditor;
@@ -33,7 +35,11 @@ use gpui_kit::{
     prelude::*,
     px, AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
 };
-use std::path::{Path, PathBuf};
+use keyframes::ProbeGuard;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
@@ -42,7 +48,7 @@ use vaio_core::{
     draft::list::Edge,
     i18n::{tr, tr_fmt, Language, Text},
 };
-use vaio_platform::file_dialog::pick_folder;
+use vaio_media::verification::{SourceKeys, VerifyFailure};
 
 enum Status {
     Idle,
@@ -68,6 +74,10 @@ pub(super) struct ExportPanel {
     /// Counts checks, so the answer to an older check is dropped.
     check_generation: u64,
     default_folder_task: Option<Task<()>>,
+    pub(super) keys: HashMap<PathBuf, Result<SourceKeys, VerifyFailure>>,
+    source_revisions: HashMap<PathBuf, u64>,
+    probe_generation: u64,
+    probe_task: Option<(PathBuf, ProbeGuard, Task<()>)>,
     _subscriptions: Vec<Subscription>,
 }
 impl ExportPanel {
@@ -124,6 +134,10 @@ impl ExportPanel {
             verified_folder: None,
             check_generation: 0,
             default_folder_task: None,
+            keys: HashMap::new(),
+            source_revisions: HashMap::new(),
+            probe_generation: 0,
+            probe_task: None,
             _subscriptions: subscriptions,
         };
         panel.follow_source(window, cx);
@@ -132,14 +146,17 @@ impl ExportPanel {
 
     /// A newly selected source gets its own default folder and name.
     fn follow_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.invalidate_reimported_sources(cx);
         let selected = self.state.read(cx).selected().map(|s| s.path().to_owned());
         if selected == self.source {
+            self.ensure_keyframe_probe(window, cx);
             cx.notify();
             return;
         }
         self.source = selected.clone();
         self.status = Status::Idle;
         self.default_folder_task = None;
+        self.clear_probe_task();
         self.check_generation += 1;
         self.folder_note = None;
         // The source's own draft wins; otherwise it starts from the defaults.
@@ -161,40 +178,7 @@ impl ExportPanel {
         if let Some(source) = default_source {
             self.load_default_folder(source, window, cx);
         }
-        cx.notify();
-    }
-
-    /// Returns the trimmed folder input text as the file dialog's starting directory.
-    pub(super) fn folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
-        let text = self.folder.read(cx).value();
-        let trimmed = text.trim();
-        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
-    }
-
-    fn pick_output_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let start_dir = self.folder_start_dir(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Some(folder) = pick_folder(start_dir.as_deref()).await {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.apply_picked_folder(folder, window, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn apply_picked_folder(
-        &mut self,
-        folder: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let value = folder.to_string_lossy().into_owned();
-        self.default_folder_task = None;
-        self.folder
-            .update(cx, |input, cx| input.set_value(value, window, cx));
-        self.save_options(cx);
-        self.check_folder(false, window, cx);
+        self.ensure_keyframe_probe(window, cx);
         cx.notify();
     }
 
@@ -388,3 +372,7 @@ pub(super) fn text_node(
         .aria_label(text.clone())
         .child(text)
 }
+
+#[cfg(test)]
+#[path = "export_panel_reencode_tests.rs"]
+mod reencode_tests;
