@@ -22,6 +22,8 @@ fn precise_args(encoder: H264Encoder, width: u32, height: u32) -> Vec<OsString> 
         out_dir: Path::new("/out"),
         stem: "clip",
         precise_encoder: encoder,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, &never).unwrap().steps[0].args.clone()
 }

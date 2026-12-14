@@ -100,6 +100,8 @@ impl Fixture {
                 out_dir: &self.dir,
                 stem: "export",
                 precise_encoder: H264Encoder::X264,
+                reencode: &[],
+                job_id: None,
             },
             &Path::exists,
         )

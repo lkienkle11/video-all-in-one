@@ -350,6 +350,8 @@ fn plan_paths(source: &str, out_dir: &str, stem: &str) -> Result<(), PlanError> 
         out_dir: Path::new(out_dir),
         stem,
         precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, &never).map(|_| ())
 }

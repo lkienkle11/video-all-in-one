@@ -73,6 +73,8 @@ pub(crate) fn plan_with(
         out_dir: Path::new("/out"),
         stem: "clip",
         precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, exists)
 }
@@ -99,6 +101,8 @@ pub(crate) fn plan_stem(stem: &str) -> Result<ExportPlan, PlanError> {
         out_dir: Path::new("/out"),
         stem,
         precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, &never)
 }

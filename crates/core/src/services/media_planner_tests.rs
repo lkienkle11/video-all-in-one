@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::domain::export::{CutMode, ExportMode, H264Encoder, SupportFile};
-use crate::domain::time::TimeMs;
 use crate::domain::tool::Tool;
 use crate::services::media_planner::{plan_export, ExportRequest};
 use crate::services::media_planner_fixtures::{full_info, never, plan, seg, with_common};
@@ -36,8 +35,6 @@ fn fast_plan_uses_stream_copy() {
             "0",
             "-c",
             "copy",
-            "-avoid_negative_ts",
-            "make_zero",
             "/out/clip-01.partial.mp4",
         ])
     );
@@ -355,6 +352,8 @@ fn concat_list_escapes_single_quotes() {
         out_dir: Path::new("/out"),
         stem: "it's",
         precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
     };
     let plan = plan_export(&request, &never).unwrap();
 
@@ -367,34 +366,5 @@ fn concat_list_escapes_single_quotes() {
     );
 }
 
-#[test]
-fn time_is_written_with_three_fraction_digits() {
-    let mut info = full_info();
-    info.duration = TimeMs(4_000_000);
-    let zero = plan(
-        &info,
-        "/videos/in.mp4",
-        &[seg(0, 90_500)],
-        CutMode::Fast,
-        ExportMode::Separate,
-    )
-    .unwrap();
-    assert_eq!(
-        zero.steps[0].args[8..12].to_vec(),
-        ["-ss", "0.000", "-to", "90.500"]
-            .map(OsString::from)
-            .to_vec()
-    );
-
-    let late = plan(
-        &info,
-        "/videos/in.mp4",
-        &[seg(3_723_004, 3_999_999)],
-        CutMode::Fast,
-        ExportMode::Separate,
-    )
-    .unwrap();
-    assert_eq!(late.steps[0].args[8], OsString::from("-ss"));
-    assert_eq!(late.steps[0].args[9], OsString::from("3723.004"));
-    assert_eq!(late.steps[0].args[11], OsString::from("3999.999"));
-}
+#[path = "media_planner_fast_tests.rs"]
+mod fast;

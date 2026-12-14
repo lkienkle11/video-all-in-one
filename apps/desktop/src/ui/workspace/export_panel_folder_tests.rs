@@ -39,17 +39,21 @@ fn middle_ellipsis_treats_backslash_as_part_of_unix_folder_name() {
 
 #[test]
 fn output_extension_matches_cut_mode_and_source() {
-    assert_eq!(output_extension(None, CutMode::Fast), None);
+    assert_eq!(output_extension(None, CutMode::Fast, false), None);
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Fast),
+        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Fast, false),
         Some(".mkv".to_owned())
     );
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Precise),
+        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Fast, true),
         Some(".mp4".to_owned())
     );
     assert_eq!(
-        output_extension(Some(Path::new("/tmp/noext")), CutMode::Fast),
+        output_extension(Some(Path::new("/tmp/clip.MKV")), CutMode::Precise, false),
+        Some(".mp4".to_owned())
+    );
+    assert_eq!(
+        output_extension(Some(Path::new("/tmp/noext")), CutMode::Fast, false),
         Some(".mkv".to_owned())
     );
 }

@@ -4,6 +4,7 @@ use crate::commands::export::{
 };
 use std::time::Duration;
 use vaio_media::folder_check::FolderCheck;
+use vaio_platform::file_dialog::pick_folder;
 
 /// How long the folder text must stay unchanged before the folder is checked.
 const CHECK_PAUSE: Duration = Duration::from_millis(300);
@@ -195,10 +196,15 @@ pub(super) fn fitted_folder_text(full_path: SharedString) -> impl IntoElement {
 }
 
 /// Returns the dotted output extension shown next to the stem, matching `media_planner`.
-pub(super) fn output_extension(source: Option<&Path>, cut: CutMode) -> Option<String> {
+pub(super) fn output_extension(
+    source: Option<&Path>,
+    cut: CutMode,
+    reencoded: bool,
+) -> Option<String> {
     let source = source?;
     let ext = match cut {
         CutMode::Precise => "mp4".to_owned(),
+        CutMode::Fast if reencoded => "mp4".to_owned(),
         CutMode::Fast => source
             .extension()
             .map(|ext| ext.to_string_lossy().to_lowercase())
@@ -209,6 +215,40 @@ pub(super) fn output_extension(source: Option<&Path>, cut: CutMode) -> Option<St
 }
 
 impl ExportPanel {
+    /// Returns the trimmed folder input text as the file dialog's starting directory.
+    pub(in crate::ui::workspace) fn folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
+        let text = self.folder.read(cx).value();
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    }
+
+    pub(super) fn pick_output_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start_dir = self.folder_start_dir(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Some(folder) = pick_folder(start_dir.as_deref()).await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.apply_picked_folder(folder, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(in crate::ui::workspace) fn apply_picked_folder(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = folder.to_string_lossy().into_owned();
+        self.default_folder_task = None;
+        self.folder
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+        self.save_options(cx);
+        self.check_folder(false, window, cx);
+        cx.notify();
+    }
+
     pub(super) fn load_default_folder(
         &mut self,
         source: PathBuf,

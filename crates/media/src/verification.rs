@@ -111,7 +111,6 @@ pub async fn verify(
 pub(crate) struct Probe {
     pub duration: Duration,
     pub frame: Duration,
-    pub video: bool,
     pub start_time: Duration,
 }
 
@@ -163,7 +162,6 @@ pub(crate) async fn probe(
     Ok(Probe {
         duration: Duration::from_millis(info.duration.0),
         frame,
-        video: info.video.is_some(),
         start_time: value["format"]["start_time"]
             .as_str()
             .and_then(|s| s.parse::<f64>().ok())
@@ -211,16 +209,14 @@ pub(crate) fn parse_keyframes(csv: &str) -> Vec<Duration> {
     keys
 }
 
-pub(crate) async fn keyframe_times(
-    source: &Path,
-    tools: &FfmpegPaths,
-    cancel: CancellationToken,
-) -> Result<Vec<Duration>, VerifyFailure> {
+pub(crate) fn keyframe_args(source: &Path) -> Vec<OsString> {
     let mut args = [
         "-v",
         "error",
         "-select_streams",
         "v:0",
+        "-skip_frame",
+        "nokey",
         "-show_frames",
         "-show_entries",
         "frame=key_frame,best_effort_timestamp_time",
@@ -230,18 +226,22 @@ pub(crate) async fn keyframe_times(
     .map(OsString::from)
     .to_vec();
     args.push(source.as_os_str().to_owned());
+    args
+}
+
+pub(crate) async fn keyframe_times(
+    source: &Path,
+    tools: &FfmpegPaths,
+    cancel: CancellationToken,
+) -> Result<Vec<Duration>, VerifyFailure> {
     let mut keys = Vec::new();
-    let mut diagnostics = false;
     let result = run(
         ProcessSpec {
             program: tools.ffprobe.clone(),
-            args,
+            args: keyframe_args(source),
             cwd: None,
         },
         |stream, line| {
-            if stream == Stream::Stderr {
-                diagnostics = true;
-            }
             if stream == Stream::Stdout {
                 let mut key = "0";
                 let mut time = None;
@@ -269,72 +269,11 @@ pub(crate) async fn keyframe_times(
         RunError::Cancelled => VerifyFailure::Process(error),
         _ => VerifyFailure::KeyframeUnavailable,
     })?;
-    if result.code != Some(0) || diagnostics || keys.is_empty() {
+    if result.code != Some(0) || keys.is_empty() {
         return Err(VerifyFailure::KeyframeUnavailable);
     }
     keys.sort_unstable();
     Ok(keys)
-}
-
-/// Measures the largest keyframe gap, including the trailing partial GOP.
-pub(crate) async fn keyframe_interval(
-    source: &Path,
-    media: &Probe,
-    tools: &FfmpegPaths,
-    cancel: CancellationToken,
-) -> Result<Duration, VerifyFailure> {
-    if !media.video {
-        return Ok(Duration::from_millis(100));
-    }
-    let mut args = [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-skip_frame",
-        "nokey",
-        "-show_frames",
-        "-show_entries",
-        "frame=best_effort_timestamp_time",
-        "-of",
-        "csv=p=0",
-    ]
-    .map(OsString::from)
-    .to_vec();
-    args.push(source.as_os_str().to_owned());
-    let mut previous = Duration::ZERO;
-    let mut interval = media.frame;
-    let mut diagnostics = false;
-    let result = run(
-        ProcessSpec {
-            program: tools.ffprobe.clone(),
-            args,
-            cwd: None,
-        },
-        |stream, line| {
-            if stream == Stream::Stderr {
-                diagnostics = true;
-            }
-            if stream == Stream::Stdout {
-                if let Some(time) = line
-                    .split(',')
-                    .next()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                {
-                    interval = interval.max(time.saturating_sub(previous));
-                    previous = time;
-                }
-            }
-        },
-        cancel,
-    )
-    .await
-    .map_err(VerifyFailure::Process)?;
-    if result.code != Some(0) || diagnostics {
-        return Err(VerifyFailure::ProbeFailed);
-    }
-    Ok(interval.max(media.duration.saturating_sub(previous)))
 }
 
 #[cfg(test)]
@@ -353,6 +292,14 @@ mod tests {
             source_keyframes(&std::env::temp_dir().join("source.mkv"), &tools, cancel).await,
             Err(VerifyFailure::Process(RunError::Cancelled))
         ));
+    }
+
+    #[test]
+    fn keyframe_args_carry_skip_frame_nokey() {
+        let args = keyframe_args(Path::new("/tmp/clip.mkv"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "-skip_frame" && pair[1] == "nokey"));
     }
 
     #[test]
