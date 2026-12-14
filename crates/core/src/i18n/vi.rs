@@ -225,5 +225,12 @@ pub fn text(text: Text) -> &'static str {
         Text::InputCopy => "Sao chép",
         Text::InputPaste => "Dán",
         Text::InputSelectAll => "Chọn tất cả",
+        Text::ExportFailureDurationMismatch => "Thời lượng tệp xuất không khớp.",
+        Text::ExportFailureKeyframeUnavailable => {
+            "Không đọc được khung hình cần thiết để bắt đầu đoạn cắt."
+        }
+        Text::ExportFailureReadMedia => "Không đọc hoặc giải mã được tệp.",
+        Text::ExportFailureContainerMismatch => "Định dạng tệp xuất không đúng.",
+        Text::ExportFailureStreamMismatch => "Luồng trong tệp xuất không đúng.",
     }
 }

@@ -252,6 +252,11 @@ pub enum Text {
     InputCut,
     InputCopy,
     InputPaste,
+    ExportFailureDurationMismatch,
+    ExportFailureKeyframeUnavailable,
+    ExportFailureReadMedia,
+    ExportFailureContainerMismatch,
+    ExportFailureStreamMismatch,
     InputSelectAll,
 }
 
@@ -262,6 +267,11 @@ pub fn failure_text(kind: Option<FailureKind>) -> Text {
         Some(FailureKind::DiskFull) => Text::ExportFailureDiskFull,
         Some(FailureKind::SourceMissing) => Text::ExportFailureSourceMissing,
         Some(FailureKind::FolderMissing) => Text::ExportFailureFolderMissing,
+        Some(FailureKind::DurationMismatch) => Text::ExportFailureDurationMismatch,
+        Some(FailureKind::KeyframeUnavailable) => Text::ExportFailureKeyframeUnavailable,
+        Some(FailureKind::ProbeFailed | FailureKind::DecodeFailed) => Text::ExportFailureReadMedia,
+        Some(FailureKind::ContainerMismatch) => Text::ExportFailureContainerMismatch,
+        Some(FailureKind::StreamMismatch) => Text::ExportFailureStreamMismatch,
         Some(FailureKind::Unknown) | None => Text::ErrorGeneric,
     }
 }

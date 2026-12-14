@@ -231,5 +231,12 @@ pub fn text(text: Text) -> &'static str {
         Text::InputCopy => "Copy",
         Text::InputPaste => "Paste",
         Text::InputSelectAll => "Select All",
+        Text::ExportFailureDurationMismatch => "The exported file’s duration doesn’t match.",
+        Text::ExportFailureKeyframeUnavailable => {
+            "Could not read the frames needed to start the cut."
+        }
+        Text::ExportFailureReadMedia => "Could not read or decode the file.",
+        Text::ExportFailureContainerMismatch => "The exported file has the wrong format.",
+        Text::ExportFailureStreamMismatch => "The exported file has the wrong streams.",
     }
 }

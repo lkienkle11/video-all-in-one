@@ -102,21 +102,35 @@ fn parse_state(text: &str) -> Option<JobState> {
 }
 
 pub(crate) fn failure_kind_text(kind: FailureKind) -> &'static str {
-    match kind {
-        FailureKind::NoPermission => "no_permission",
-        FailureKind::DiskFull => "disk_full",
-        FailureKind::SourceMissing => "source_missing",
-        FailureKind::FolderMissing => "folder_missing",
-        FailureKind::Unknown => "unknown",
-    }
+    kind.code()
 }
 
 fn parse_failure_kind(text: &str) -> FailureKind {
-    match text {
-        "no_permission" => FailureKind::NoPermission,
-        "disk_full" => FailureKind::DiskFull,
-        "source_missing" => FailureKind::SourceMissing,
-        "folder_missing" => FailureKind::FolderMissing,
-        _ => FailureKind::Unknown,
+    FailureKind::from_code(text).unwrap_or(FailureKind::Unknown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_kind_round_trips_through_stored_text() {
+        for (kind, text) in [
+            (FailureKind::NoPermission, "no_permission"),
+            (FailureKind::DiskFull, "disk_full"),
+            (FailureKind::SourceMissing, "source_missing"),
+            (FailureKind::FolderMissing, "folder_missing"),
+            (FailureKind::DurationMismatch, "duration_mismatch"),
+            (FailureKind::KeyframeUnavailable, "keyframe_unavailable"),
+            (FailureKind::ProbeFailed, "probe_failed"),
+            (FailureKind::DecodeFailed, "decode_failed"),
+            (FailureKind::ContainerMismatch, "container_mismatch"),
+            (FailureKind::StreamMismatch, "stream_mismatch"),
+            (FailureKind::Unknown, "unknown"),
+        ] {
+            assert_eq!(failure_kind_text(kind), text);
+            assert_eq!(parse_failure_kind(text), kind);
+        }
+        assert_eq!(parse_failure_kind("future_reason"), FailureKind::Unknown);
     }
 }

@@ -19,6 +19,65 @@ use vaio_core::{
     i18n::{failure_text, tr, Text},
 };
 
+pub fn row_percent(state: JobState, progress: f32) -> Option<u8> {
+    match state {
+        JobState::Failed => None,
+        JobState::Succeeded => Some(100),
+        JobState::Queued | JobState::Running | JobState::Cancelled => {
+            Some(((progress * 100.).floor() as u8).min(99))
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn row_percent_hides_failures() {
+    assert_eq!(row_percent(JobState::Failed, 0.9999999), None);
+    assert_eq!(row_percent(JobState::Failed, 0.0), None);
+}
+
+#[cfg(test)]
+#[test]
+fn row_percent_reserves_completion_for_success() {
+    assert_eq!(row_percent(JobState::Running, 0.999999), Some(99));
+    assert_eq!(row_percent(JobState::Running, 1.0), Some(99));
+    assert_eq!(row_percent(JobState::Succeeded, 1.0), Some(100));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn row_percent_is_absent_while_failure_evidence_is_retained() {
+    use vaio_core::{
+        domain::job::{DurationEvidence, FailureKind, FailureStage},
+        ports::events::{FailureReport, JobEvent},
+    };
+
+    let (_, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(tokio::runtime::Handle::current(), None, rx);
+    let id = JobId(91);
+    let report = FailureReport {
+        message: "export duration differs from expected".into(),
+        kind: FailureKind::DurationMismatch,
+        stage: FailureStage::Verification,
+        duration: Some(DurationEvidence {
+            expected_ms: 15_000,
+            measured_ms: 16_074,
+            lower_ms: 14_866,
+            upper_ms: 15_133,
+        }),
+    };
+    state.apply_event(JobEvent::Progress(id, 0.999999));
+    state.apply_event(JobEvent::StateChanged(id, JobState::Failed));
+    state.apply_event(JobEvent::Failed(id, report.clone()));
+
+    let row = &state.jobs()[0];
+    assert_eq!(row_percent(row.state().unwrap(), row.progress()), None);
+    assert_eq!(row.failure(), Some(&report));
+    assert_eq!(row.failure_kind(), Some(FailureKind::DurationMismatch));
+    state.apply_event(JobEvent::StateChanged(id, JobState::Queued));
+    assert_eq!(state.jobs()[0].failure(), None);
+}
+
 pub(super) fn render(
     view: &WorkspaceView,
     collapsed: bool,
@@ -102,8 +161,13 @@ pub(super) fn render(
                             .video_name()
                             .map(str::to_owned)
                             .unwrap_or_else(|| format!("#{}", row.id().0));
-                        let state_progress =
-                            format!("· {} · {:.0}%", tr(language, key), row.progress() * 100.,);
+                        let state = tr(language, key);
+                        let percent =
+                            row_percent(row.state().unwrap_or(JobState::Queued), row.progress());
+                        let state_progress = match percent {
+                            Some(percent) => format!("· {state} · {percent}%"),
+                            None => format!("· {state}"),
+                        };
                         let reason = (row.state() == Some(JobState::Failed))
                             .then(|| tr(language, failure_text(row.failure_kind())));
                         let status = match reason {
