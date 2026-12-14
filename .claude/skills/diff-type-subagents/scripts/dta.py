@@ -1219,7 +1219,7 @@ def merge_into(folder, branch, title):
 
 
 def cmd_integrate(a):
-    """Commit a reviewed task in its worktree (allowed paths only) and merge a task worktree back."""
+    """Commit a reviewed task in its worktree and merge a task worktree back."""
     plan = approved_plan(a.topic)
     task = find_task(plan, a.task)
     run = last_run(a.topic, a.task)
@@ -1239,9 +1239,6 @@ def cmd_integrate(a):
     if git_text(folder, "branch", "--show-current") != data["entries"][name]["branch"]:
         raise Refused(f"{folder} is not on its recorded branch: ask the user")
     files = dirty(folder)
-    outside = [f for f in files if not path_allowed(f, task["allowed_paths"])]
-    if outside:
-        raise Refused(f"files outside the allowed paths in {folder}: {outside}. Ask the user.")
     if files:
         git(folder, "add", "--", *files)
         git(folder, "commit", "-m", a.message)
@@ -1523,6 +1520,11 @@ def context(plan, topic, task):
     out = []
     by_id = {t["id"]: t for t in plan["tasks"]}
     if task["kind"] == "review":
+        noted = sorted({n for t in by_id if task["reviews"] in ("branch", t)
+                        for n in (last_run(topic, t).get("outside", []) if t != task["id"] else [])})
+        if noted:
+            out.append(f"Changed outside the paths declared for the work: {', '.join(noted)}. "
+                       "Judge each: needed by the task, or a finding.")
         out += [steps.rubric(w) for w in task.get("target_works", [])]
         targets = [t for t in plan["tasks"] if t.get("draft") and task["reviews"] in ("branch", t["id"])]
         out += [f"UNDER REVIEW: the files in {topic / t['id'] / 'out'} (step {t['id']}, not a git diff)." for t in targets]
@@ -2171,7 +2173,7 @@ def cmd_check(a):
         code = int((folder / "exit.code").read_text().strip())
     except (OSError, ValueError):
         code = None
-    draft = run.get("draft")
+    draft, outside = run.get("draft"), []       # outside: noted for the reviewer, never a violation
     before, after = run["baseline"], snapshot(plan["base"] if draft else run["working_folder"])
     problems = []
     if after["head"] != before["head"]:
@@ -2199,8 +2201,6 @@ def cmd_check(a):
             if other["id"] in run.get("beside", []) or a.task in last.get("beside", []):
                 beside += other["allowed_paths"]
         outside = [n for n in changed if not path_allowed(n, task["allowed_paths"]) and not path_allowed(n, beside)]
-        if outside:
-            problems.append(f"changes outside allowed paths: {outside}")
     verdict = "failed" if problems else "passed"
     auto = classify(folder, run, code, changed)
     hidden = silent_failure(folder, code, changed)
@@ -2211,20 +2211,23 @@ def cmd_check(a):
         raise Refused(f"the log says '{auto}', not '{a.reason}'. Add --evidence \"<what you saw>\" to override.")
     status = "done" if code == 0 and not a.reason and not hidden and not stopped else "failed"
     log = folder / "run.log"
-    said = timing.parse_handoff(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+    reply = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    sent = folder / "prompt.txt"
+    if sent.exists():               # a CLI that copies the prompt into its log must not hand us an old handoff
+        reply = reply.replace(sent.read_text(encoding="utf-8").strip(), "", 1)
+    said = timing.parse_handoff(reply)
     if status == "done" and timing.work_left(said):
         status, reason = "failed", "handoff"
     if reason in timing.STOPPED:
         write_handoff(folder, said, changed)
     if hidden and not a.reason:
         print(f"exit 0, but the short log is an error message ({hidden}): not counted as done.")
-    if status == "done" and task["writes"] and not changed and not a.allow_empty:
-        status, reason = "failed", "error"
-        print("exit 0 but nothing changed (a denied tool can still exit 0). If nothing needed to change: --allow-empty.")
     update_last(a.topic, a.task, exit_code=code, compliance=verdict, status=status, reason=reason, reason_auto=auto,
-                evidence=a.evidence, changed=changed, finished_ts=(folder / "done").stat().st_mtime,
+                evidence=a.evidence, changed=changed, outside=outside, finished_ts=(folder / "done").stat().st_mtime,
                 digest=tree_digest(files) if files is not None else None)
     print(f"exit.code={code}  changed={changed}  compliance={verdict}  failure={reason or 'none'}")
+    if outside:
+        print(f"note: changed outside the declared paths (the reviewer judges this): {outside}")
     for p in problems:
         print("VIOLATION:", p)
     if problems:

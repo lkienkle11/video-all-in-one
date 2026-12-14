@@ -23,6 +23,8 @@ def main(argv):
                 f.write("written\n")
         elif what == "sleep":
             time.sleep(float(value))
+        elif what == "echo":                  # some CLIs copy the whole prompt into their log
+            print(prompt, flush=True)
         elif what == "print":
             print(value, flush=True)
         elif what == "exit":
