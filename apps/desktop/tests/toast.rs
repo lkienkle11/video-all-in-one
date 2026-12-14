@@ -8,11 +8,11 @@ use std::{
 };
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
-    domain::job::{JobId, JobState},
+    domain::job::{FailureKind, FailureStage, JobId, JobState},
     feedback::ToastId,
     i18n::{tr, tr_fmt, Language, Text},
     ports::{
-        events::{EventSender, JobEvent},
+        events::{EventSender, FailureReport, JobEvent},
         JobStore,
     },
     services::job_scheduler::{JobScheduler, Limits},
@@ -809,7 +809,15 @@ fn fifty_failed_jobs_are_summarized_in_one_toast(cx: &mut TestAppContext) {
     for id in 1..=50 {
         for event in [
             JobEvent::StateChanged(JobId(id), JobState::Failed),
-            JobEvent::Failed(JobId(id), "disk full".into()),
+            JobEvent::Failed(
+                JobId(id),
+                FailureReport {
+                    message: "disk full".into(),
+                    kind: FailureKind::DiskFull,
+                    stage: FailureStage::Execution,
+                    duration: None,
+                },
+            ),
         ] {
             harness.events.send(event).unwrap();
         }
@@ -926,7 +934,15 @@ fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_sch
     cx.run_until_parked();
     harness
         .events
-        .send(JobEvent::Failed(id, "disk full".into()))
+        .send(JobEvent::Failed(
+            id,
+            FailureReport {
+                message: "disk full".into(),
+                kind: FailureKind::DiskFull,
+                stage: FailureStage::Execution,
+                duration: None,
+            },
+        ))
         .unwrap();
     cx.run_until_parked();
 

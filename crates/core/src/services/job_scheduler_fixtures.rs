@@ -122,6 +122,7 @@ impl JobStore for MemoryStore {
 pub enum Outcome {
     Success,
     Error,
+    Failure(RunFailure),
     Panic,
 }
 pub struct Started {
@@ -169,6 +170,7 @@ impl ExportRunner for Runner {
                     FailureKind::DiskFull,
                     "encoder failed: disk full".into(),
                 )),
+                Outcome::Failure(failure) => Err(failure),
                 Outcome::Panic => panic!("encoder panicked"),
             }
         })
@@ -240,7 +242,7 @@ impl Harness {
             if let JobEvent::Failed(event_id, message) = bounded(self.events.recv()).await.unwrap()
             {
                 if event_id == id {
-                    return message;
+                    return message.message;
                 }
             }
         }

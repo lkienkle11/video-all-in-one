@@ -1,9 +1,8 @@
 //! Durable queue orchestration; events answer which state, how far, and why a job failed.
 
 use crate::domain::job::{FailureKind, InvalidTransition, Job, JobId, JobKind, JobState};
-use crate::ports::events::JobEvent;
 use crate::ports::{
-    events::EventSender,
+    events::{EventSender, FailureReport, JobEvent},
     export_runner::{ExportRunner, RunFailure},
     JobStore, StoreError,
 };
@@ -240,7 +239,9 @@ impl Queue {
                 Ok(Err(error)) => error.to_string(),
                 Err(error) => error.to_string(),
             };
-            queue.events.send(JobEvent::Failed(id, error));
+            queue
+                .events
+                .send(JobEvent::Failed(id, FailureReport::unknown(error)));
         });
     }
 
@@ -258,7 +259,10 @@ impl Queue {
                 if let Ok(mut active) = queue.lock() {
                     active.remove(&id);
                 }
-                queue.events.send(JobEvent::Failed(id, error.to_string()));
+                queue.events.send(JobEvent::Failed(
+                    id,
+                    FailureReport::unknown(error.to_string()),
+                ));
             }
         });
     }
@@ -327,17 +331,30 @@ impl Queue {
             } else {
                 JobState::Succeeded
             };
+            // The verifier's duration measurements belong to the live report.
+            let stored_error = failure.as_ref().map(|error| match error.kind {
+                FailureKind::DurationMismatch => "export duration differs from expected",
+                _ => error.detail(),
+            });
             queue.store.transition_with_failure_kind(
                 id,
                 state,
-                failure.as_ref().map(RunFailure::detail),
+                stored_error,
                 failure.as_ref().map(RunFailure::kind),
             )?;
             active.remove(&id);
             queue.events.send(JobEvent::StateChanged(id, state));
             if state == JobState::Failed {
                 if let Some(error) = failure {
-                    queue.events.send(JobEvent::Failed(id, error.to_string()));
+                    queue.events.send(JobEvent::Failed(
+                        id,
+                        FailureReport {
+                            message: error.message,
+                            kind: error.kind,
+                            stage: error.stage,
+                            duration: error.duration,
+                        },
+                    ));
                 }
             }
             Ok(())
