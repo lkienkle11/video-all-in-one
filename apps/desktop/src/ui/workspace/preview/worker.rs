@@ -99,6 +99,11 @@ pub(super) fn apply(
     for command in commands {
         match command {
             Command::Toggle => {
+                if !snapshot.playing && player.at_end() {
+                    if let Err(error) = player.seek(TimeMs(0)) {
+                        eprintln!("Preview restart seek to 0 ms failed: {error:?}");
+                    }
+                }
                 snapshot.playing = !snapshot.playing;
                 if snapshot.playing {
                     player.play();
@@ -135,6 +140,38 @@ pub(super) fn publish(sender: &watch::Sender<Snapshot>, snapshot: &Snapshot) -> 
     !sender.is_closed()
 }
 
+/// Updates `snapshot` from `player` for one worker loop iteration.
+pub(super) fn tick(
+    player: &dyn VideoPlayer,
+    snapshot: &mut Snapshot,
+    pixels: &mut Option<Arc<[u8]>>,
+    waiting_for_audio: &mut Option<Instant>,
+    svg: &SvgRenderer,
+) -> Result<(), String> {
+    if let Some(since) = *waiting_for_audio {
+        if let Some(report) = player.audio_report() {
+            if report.codec.is_some() || since.elapsed() > Duration::from_secs(3) {
+                record_audio(report);
+                *waiting_for_audio = None;
+            }
+        }
+    }
+    if let Some(frame) = player.current_frame() {
+        if !pixels
+            .as_ref()
+            .is_some_and(|previous| Arc::ptr_eq(previous, &frame.rgba))
+        {
+            snapshot.image = Some(frame_image(&frame, svg.clone())?);
+            *pixels = Some(frame.rgba);
+        }
+    }
+    snapshot.position = player.position();
+    if player.at_end() {
+        snapshot.playing = false;
+    }
+    Ok(())
+}
+
 pub(super) fn playback(
     path: &Path,
     audio: bool,
@@ -163,24 +200,13 @@ pub(super) fn playback(
     // until a decoder is named (at most 3 seconds) and kept for "Copy information for support".
     let mut waiting_for_audio: Option<Instant> = None;
     loop {
-        if let Some(since) = waiting_for_audio {
-            if let Some(report) = player.audio_report() {
-                if report.codec.is_some() || since.elapsed() > Duration::from_secs(3) {
-                    record_audio(report);
-                    waiting_for_audio = None;
-                }
-            }
-        }
-        if let Some(frame) = player.current_frame() {
-            if !pixels
-                .as_ref()
-                .is_some_and(|previous| Arc::ptr_eq(previous, &frame.rgba))
-            {
-                snapshot.image = Some(frame_image(&frame, svg.clone())?);
-                pixels = Some(frame.rgba);
-            }
-        }
-        snapshot.position = player.position();
+        tick(
+            &player,
+            &mut snapshot,
+            &mut pixels,
+            &mut waiting_for_audio,
+            &svg,
+        )?;
         if !publish(sender, &snapshot) {
             return Ok(());
         }
@@ -261,6 +287,7 @@ mod tests {
     struct Recorder {
         calls: Vec<String>,
         fail_seek: bool,
+        at_end: bool,
     }
     impl VideoPlayer for Recorder {
         fn load(&mut self, _: &Path) -> Result<MediaInfo, PlayerError> {
@@ -288,10 +315,16 @@ mod tests {
             if self.fail_seek {
                 return Err(PlayerError::Backend("timed out".into()));
             }
+            if to == TimeMs(0) {
+                self.at_end = false;
+            }
             Ok(())
         }
         fn position(&self) -> TimeMs {
             TimeMs(0)
+        }
+        fn at_end(&self) -> bool {
+            self.at_end
         }
         fn current_frame(&self) -> Option<Frame> {
             None
@@ -371,5 +404,39 @@ mod tests {
         assert!(apply(&mut player, &mut snapshot, commands, &mut waiting).is_ok());
         assert!(snapshot.loaded && !snapshot.failed);
         assert_eq!(snapshot.seek_id, 7);
+    }
+
+    #[gpui_kit::test]
+    fn one_worker_tick_at_end_clears_playing_and_keeps_image(cx: &mut gpui_kit::TestAppContext) {
+        let svg = cx.update(|cx| cx.svg_renderer());
+        let image = test_frame(42, svg.clone());
+        let mut snapshot = test_snap(10_000, 0, true, Some(image.clone()));
+        let player = Recorder {
+            at_end: true,
+            ..Recorder::default()
+        };
+        let mut pixels = None;
+        let mut waiting = None;
+        tick(&player, &mut snapshot, &mut pixels, &mut waiting, &svg).unwrap();
+        assert!(!snapshot.playing);
+        assert!(Arc::ptr_eq(snapshot.image.as_ref().unwrap(), &image));
+    }
+
+    #[test]
+    fn toggle_at_end_seeks_to_zero_and_plays() {
+        let mut player = Recorder {
+            at_end: true,
+            ..Recorder::default()
+        };
+        let mut snapshot = Snapshot {
+            loaded: true,
+            playing: false,
+            ..Snapshot::default()
+        };
+        let mut waiting = None;
+        apply(&mut player, &mut snapshot, [Command::Toggle], &mut waiting).unwrap();
+        assert!(snapshot.playing);
+        assert!(!player.at_end());
+        assert_eq!(player.calls, ["seek 0", "play"]);
     }
 }
