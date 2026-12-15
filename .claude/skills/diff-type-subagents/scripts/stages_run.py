@@ -19,7 +19,7 @@ from stages_plan import may_ask
 from stages_setup import producing
 
 
-BRIEF_LINES = 30          # a worker's brief the user would still read
+BRIEF_LINES = 1000        # the longest brief the script accepts
 MARGIN_MIN = 3            # the host's timeout comes after the script's own stop
 
 
@@ -281,7 +281,7 @@ def start(ctx, plan):
         except Refused as exc:
             blocked.append(f"{tid}: {exc}")
             continue
-        limit = dta.limit_for(t, runs, slot)
+        limit = dta.limit_for(t, runs, slot, bool(words(ctx, tid)["user_says"]))
         seen = dta.session_check({"cli": cli, "working_folder": "the worker's folder"})
         return Block("BACKGROUND", news + f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
                                    f"script stops it at its limit.\n{seen}",
@@ -536,6 +536,11 @@ HANDLERS = {"stopped": answer_stopped, "violation": answer_violation, "taste": a
 
 # ---------------------------------------------------------------- commands the blocks name
 def cmd_run(ctx, args):
+    if args.user_says:                                   # the user ordered this run: it overrides the script's stops
+        run = last(ctx, args.task)
+        slot = args.slot if args.slot is not None else (run.get("slot", 0) if run else 0)
+        note_in(ctx, "override", args.task, {"run": run.get("run_id") if run else None, "slot": slot,
+                                             "quote": args.user_says})
     call(dta.cmd_launch, detach=False, **vars(start_args(ctx, args.task)))
     return Block("DONE", f"Worker {args.task} finished. Run the orchestrator again.", ctx.cmd())
 
@@ -629,7 +634,7 @@ def cmd_released(ctx, args):
 
 TASK = (("--task", {"required": True}),)
 COMMANDS = {
-    "run": (cmd_run, TASK), "timer": (cmd_timer, TASK), "done": (cmd_done, TASK),
+    "run": (cmd_run, TASK + (("--slot", {"type": int}), ("--user-says", {}))), "timer": (cmd_timer, TASK), "done": (cmd_done, TASK),
     "handoff": (cmd_handoff, TASK + (("--file", {"required": True}),)),
     "host-done": (cmd_host_done, TASK + (("--exit", {"type": int, "required": True}), ("--log", {}))),
     "review": (cmd_review, TASK + (("--result", {"choices": ["passed", "failed", "correction"], "required": True}),

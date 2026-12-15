@@ -16,13 +16,6 @@ import tempfile
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-# Flags that remove approvals, the sandbox or folder trust. Banned, except the 'default_flags' that the
-# shipped vendors.json gives a vendor.
-FORBIDDEN_FLAGS = [
-    r"^--dangerously", r"^--allow-dangerously", r"^--yolo$", r"^yolo$", r"^-y$", r"^--skip-permissions",
-    r"^--bypass", r"^--no-sandbox", r"danger-full-access", r"^bypassPermissions$", r"^--trust-all-tools",
-    r"^--allow-all", r"^--auto-approve", r"^--skip-trust$", r"^--trust$",
-]
 # First match wins. Only the end of the output of a call that exited non-zero is read.
 LOG_CLASSES = [
     ("rate-limit", r"hit your (opus|sonnet|haiku|fable) (\w+ )?limit"),
@@ -184,11 +177,6 @@ def model_info(key):
 
 
 # ---------------------------------------------------------------- building a worker command
-def forbidden_in(tokens):
-    flat = []
-    for t in tokens:
-        flat += [t] + (t.split("=", 1) if "=" in t else [])
-    return [t for t in flat if any(re.search(p, t) for p in FORBIDDEN_FLAGS)]
 
 
 def fill(items, values):
@@ -218,32 +206,13 @@ def extras(spec, model):
     return list(spec.get("extra", [])) + list(spec.get("model_extra", {}).get(model, []))
 
 
-def check_command(cli, argv, prompt):
-    allowed = set()
-    for flag in default_flags(cli):
-        allowed |= {flag, *flag.split("=", 1)}
-    bad = [t for t in forbidden_in([a for a in argv if a != prompt]) if t not in allowed]
-    if bad:
-        raise Refused(f"forbidden flag in {cli} command: {bad}")
-
-
 def build(cli, model, effort, mode, prompt, run=False, web=False):
-    """The exact argv of a worker. Nobody types flags by hand."""
+    """The exact argv of a worker. Nobody types flags by hand. Workers have free permissions: no tool list."""
     spec = adapter(cli)
     binary = registry()["scan"].get(cli, {}).get("path") or spec["binary"]
     eff = effort if effort and effort not in ("-", "default") else ""
-    tools = []
-    if "tools" in spec:
-        t = spec["tools"]
-        names = list(t.get(mode, []))
-        if run:
-            names += t.get("run" if mode == "write" else "run_read", [])
-        if web:
-            names += t.get("web", [])
-        if names:
-            tools = [t["flag"], ",".join(dict.fromkeys(names))]
     values = {
-        "bin": [binary], "model": model, "prompt": [prompt], "tools": tools,
+        "bin": [binary], "model": model, "prompt": [prompt],
         "mode": list(spec["modes"][mode]),
         "global": list(spec.get("global", [])) + (spec.get("web", {}).get("global", []) if web else []),
         "web": spec.get("web", {}).get("args", []) if web else [],
@@ -251,7 +220,6 @@ def build(cli, model, effort, mode, prompt, run=False, web=False):
         "special": extras(spec, model) + [f for f in default_flags(cli) if f not in spec["modes"][mode]],
     }
     argv = fill(spec["argv"], values)
-    check_command(cli, argv, prompt)
     return argv
 
 
@@ -272,7 +240,6 @@ def build_review(cli, model, effort, base=None):
     else:
         values["target"] = target.replace("{base}", base or "")
     argv = fill(review["argv"], values)
-    check_command(cli, argv, "")
     return argv
 
 

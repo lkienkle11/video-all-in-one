@@ -31,8 +31,8 @@ A worker may apply only these without stopping, only in ripple-list files, repor
 **Always stop and ask first:** irreversible, destructive or real-data work (dropping or rewriting data, editing a shipped migration, backfill, changing an externally consumed contract, deleting a resource, production). Ask for a backup or dry run.
 
 ## Brief (`<topic>/<task>/brief.md`)
-Shape: [templates/brief.md](templates/brief.md). The script adds worker rules, checklist and, after a failure, the handoff. A worker sees nothing else: no project rules, skills or chat.
-- At most 30 lines; the script sends a longer one back.
+Shape: [templates/brief.md](templates/brief.md). The script adds the user's recorded orders, the checklist and, after a failure, the handoff. A worker sees nothing else: no project rules, skills or chat.
+- At most 1000 lines; the script sends a longer one back.
 - One output with a fixed schema, readable and writable paths, stop condition, small batches. Copy exact test names, signatures, commands.
 - Writing, spec, plan, design, mockup: reader or user, goal, required content, format, length, language, sources and style.
 - Reviewer: what changed and the acceptance criteria. A built-in vendor review does not receive the brief.

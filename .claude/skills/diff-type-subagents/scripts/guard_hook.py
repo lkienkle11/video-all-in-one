@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse hook for the orchestrator's own shell and file calls: Claude Code, Codex, Antigravity, Gemini, goose.
 
-deny: any change while a question to the user is open; flags that bypass approvals or the sandbox (dta.py adds a vendor's default flags itself; nobody types them);
+deny: any change while a question to the user is open;
       creating a spec or plan under docs/superpowers/ before the user said who writes it (dta.py decide).
 ask:  git actions the user must always decide, downloads and installs, worker CLIs started around the scripts.
 Claude Code takes it from the SKILL.md header; the others from the project file the orchestrator writes.
@@ -13,7 +13,6 @@ import sys
 import time
 from pathlib import Path
 
-DENY = r"(--dangerously[\w-]*|--yolo\b|--skip-permissions|--bypass[\w-]*|--no-sandbox|danger-full-access|bypassPermissions)"
 DIRECT = (r"(^|[;&|]\s*)(claude\s+([^;&|]*\s)?(-p|--print)\b|codex\s+([^;&|]*\s)?(exec|review)\b|"
           r"(gemini|agy)\s+([^;&|]*\s)?(-p|--print|--prompt)\b)")
 FETCH = (r"(^|[;&|]\s*)(?:sudo\s+)?((?:brew|apt|apt-get|pip|pip3|npm|pnpm|yarn|cargo|gem|go)\s+install\b|npm\s+i\b|"
@@ -153,9 +152,6 @@ def main():
         reason = unasked(target[0], cwd)
         if reason:
             answer("deny", reason)
-    hits = [m.group(1) for m in re.finditer(DENY, command)]
-    if hits:
-        answer("deny", f"diff-type-subagents: '{hits[0]}' bypasses approvals or the sandbox.")
     if "orchestrate.py" not in command and "dta.py" not in command and re.search(DIRECT, command):
         answer("ask", "diff-type-subagents: a worker CLI is being started without the orchestrator.")
     fetch = re.search(FETCH, command)

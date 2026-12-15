@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import machine
+import orders
 import steps
 import timing
 from machine import Refused, now, TIERS
@@ -1394,11 +1395,6 @@ def inspect_one(plan, topic, name, abandon):
 
 
 # ---------------------------------------------------------------- routing
-def rules_blocks():
-    text = (SKILL_DIR / "references" / "worker-rules.md").read_text(encoding="utf-8")
-    return [b.strip() for b in re.findall(r"^```text\n(.*?)^```", text, flags=re.S | re.M)]
-
-
 def trailing(runs, slot, reasons):
     n = 0
     for r in reversed(runs):
@@ -1564,28 +1560,23 @@ def context(plan, topic, task):
     return "\n\n".join(out)
 
 
-def limit_for(task, previous, slot=None):
-    """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row."""
+def limit_for(task, previous, slot=None, ordered=False):
+    """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row.
+    A run the user ordered gets the full estimate."""
     last = previous[-1] if previous else {}
-    if last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")) \
+    if not ordered and last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")) \
             and last.get("estimate_min") in (None, timing.estimate(task)):     # a new estimate starts again
         return timing.next_limit(last["limit_min"])
     return timing.estimate(task)
 
 
 def compose(plan, topic, task, previous, limit=None):
-    """The worker prompt: rules, checklist, brief, what the previous run left, and its time."""
+    """The worker prompt: the user's orders, checklist, brief, what the previous run left, and its time."""
     brief = topic / task["id"] / "brief.md"
     if not brief.exists():
         raise Refused(f"no brief.md in {brief.parent}")
     text = brief.read_text(encoding="utf-8").strip()
-    blocks = rules_blocks()
-    head = [blocks[0]]
-    if task["writes"] and task.get("writes_code", True):
-        head.append(blocks[1])
-    if task["kind"] == "review":
-        head.append(blocks[2])
-    parts = [b for b in head if b not in text] + [context(plan, topic, task), text]
+    parts = [orders.block(topic.parent), context(plan, topic, task), text]
     if task["id"] == "RF" and any(t["id"] == "CR" for t in plan["tasks"]):
         parts.append(f"A code review of the whole change ran before you: {topic / 'CR' / 'run.log'}. "
                      "Read it and confirm or reject each of its findings, with your evidence.")
@@ -1641,11 +1632,13 @@ def preflight(topic, plan, args, host=None):
     override = getattr(args, "user_says", None)
     want_slot, why = route(plan, topic, task, previous)
     slot = args.slot if args.slot is not None else want_slot
-    if previous and previous[-1].get("compliance") == "pending":
+    if override and slot is None:                    # the user's order is supreme: run again where it ran last
+        slot = previous[-1].get("slot", 0) if previous else 0
+    if previous and previous[-1].get("compliance") == "pending" and not override:
         raise Refused(f"{task_id}: {why}")
-    if previous and previous[-1].get("compliance") == "failed" and not violation:
+    if previous and previous[-1].get("compliance") == "failed" and not violation and not override:
         raise Refused(f"{task_id}: {why}; pass --after-violation with their words only if they say to run again")
-    if previous and previous[-1].get("review") == "passed":
+    if previous and previous[-1].get("review") == "passed" and not override:
         raise Refused(f"{task_id}: {why}")
     if violation or override:
         if slot is None:
@@ -1758,7 +1751,7 @@ def register(topic, plan, args, host_task_id=None, caller=None):
     """caller: None for a CLI worker, 'host' for a host subagent, 'self' when the chatting agent does the step."""
     with Lock(topic.parent):
         task, row, slot, info, cwd, previous = preflight(topic, plan, args, caller)
-        limit = limit_for(task, previous, slot)
+        limit = limit_for(task, previous, slot, bool(getattr(args, "user_says", None)))
         prompt, brief_sha = compose(plan, topic, task, previous, limit)
         extra = {}
         if task.get("draft"):

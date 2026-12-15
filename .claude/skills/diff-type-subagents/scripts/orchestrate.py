@@ -16,6 +16,7 @@ import ci
 import consent
 import dta
 import machine
+import orders
 import stages_plan
 import stages_run
 import stages_setup
@@ -128,6 +129,32 @@ def cmd_new(root, args):
     return next_block(ctx.root)
 
 
+def cmd_order(root, args):
+    """The user ordered something by mouth. The agent says what it means; the script keeps it and shows it every time."""
+    try:
+        number = orders.record(root, args.quote, args.meaning, args.task)
+    except ValueError as exc:
+        raise Refused(str(exc))
+    ctx = blocks.Ctx(root)
+    body = (f"USER ORDER {number} IS RECORDED in {orders.path(ctx.root)}. It is supreme: do not argue with it and do not "
+            "wait for the script's workflow. Do what it says yourself, now, with your own tools: change the files, "
+            "settings, tasks, limits or rules it names, or run a task with its words (run --user-says \"<their words>\"). "
+            "The script never refuses what the user ordered.\n"
+            f"Then ask the user once, in a message of its own: \"Should I also write order {number} into your own "
+            "global memory (yes or no)?\" Do not hold the work back for the answer. If yes, write the order and its "
+            "meaning into your own memory yourself.")
+    return blocks.Block("DO", body, ctx.cmd("order-memory", "--order", number, "--choice <yes|no>",
+                                            "--quote \"<the user's words>\""))
+
+
+def cmd_order_memory(root, args):
+    try:
+        orders.set_agent_memory(root, args.order, args.choice == "yes")
+    except ValueError as exc:
+        raise Refused(str(exc))
+    return next_block(root)
+
+
 def cmd_user(root, args):
     """What the user says without being asked. Each action goes through the same gate as before."""
     ctx = blocks.Ctx(root)
@@ -227,6 +254,14 @@ def parser():
     p.add_argument("--task")
     p.add_argument("--choice")
     p.add_argument("--quote", required=True)
+    p = sub.add_parser("order")
+    p.add_argument("--quote", required=True)
+    p.add_argument("--meaning", required=True)
+    p.add_argument("--task")
+    p = sub.add_parser("order-memory")
+    p.add_argument("--order", type=int, required=True)
+    p.add_argument("--choice", choices=["yes", "no"], required=True)
+    p.add_argument("--quote", required=True)
     p = sub.add_parser("host-probe")
     p.add_argument("--model", required=True)
     p.add_argument("--reply-file")
@@ -252,6 +287,10 @@ def run(args):
         return cmd_user(root, args)
     if args.cmd == "new":
         return cmd_new(root, args)
+    if args.cmd == "order":
+        return cmd_order(root, args)
+    if args.cmd == "order-memory":
+        return cmd_order_memory(root, args)
     if args.cmd == "host":
         blocks.call(machine.cmd_host, name=args.name, family=args.family, model=args.model)
         topic = stages_setup.current_topic(blocks.Ctx(root).root)
@@ -297,6 +336,10 @@ def main(argv=None):
     try:
         block = run(args)
         text = blocks.render(block)
+        reminder = orders.block(Path(args.root).resolve())
+        if reminder:                                   # every block starts again from what the user ordered
+            first, _, rest = text.partition("\n")
+            text = f"{first}\n{reminder}\n{rest}"
         pending = blocks.store.root_state(Path(args.root).resolve()).get("pending") or {}
         journal(args.root, argv, block.kind, text, pending.get("id") if block.kind == "ASK" else None)
         print(text)

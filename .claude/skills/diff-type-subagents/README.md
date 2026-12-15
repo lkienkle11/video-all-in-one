@@ -25,7 +25,7 @@ Tell your agent your language. Settings live on your machine, never in a project
 They cannot force the agent to run them, verify that a quoted answer is real, judge taste or review quality, or see writes to git-ignored paths.
 
 ## Hook
-While a question to you is open it blocks changes to the project; to leave, say "stop the skill". It also blocks bypass flags and a spec or plan nobody was asked to write, and asks before `git push/merge/rebase/reset --hard`, downloads, installs and workers started around the orchestrator.
+While a question to you is open it blocks changes to the project; to leave, say "stop the skill". It also blocks a spec or plan nobody was asked to write, and asks before `git push/merge/rebase/reset --hard`, downloads, installs and workers started around the orchestrator.
 
 | Host | Where | State |
 |---|---|---|
