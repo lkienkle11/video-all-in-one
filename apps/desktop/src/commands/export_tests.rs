@@ -329,3 +329,71 @@ fn submit_reexport_skips_duplicate_and_retries_failed_job() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn submit_reexport_to_numbered_folder_queues_new_job() {
+    use std::sync::Arc;
+    use vaio_core::{
+        domain::job::JobState, ports::events::EventSender, services::job_scheduler::Limits,
+    };
+    use vaio_media::{export_runner::FfmpegExportRunner, ffmpeg::FfmpegPaths};
+    use vaio_storage::{Database, SqliteJobStore};
+
+    let dir = std::env::temp_dir().join(format!("vaio-reexport-numbered-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(SqliteJobStore::new(
+        Database::open(&dir.join("jobs.db")).unwrap(),
+    ));
+    let old = ExportJobPayload {
+        source: dir.join("video.mkv"),
+        segments: vec![(6_000, 10_000)],
+        cut: CutMode::Fast,
+        export: ExportMode::Merged,
+        format: None,
+        out_dir: dir.join("video-export"),
+        stem: "result".into(),
+    };
+    let old_id = store
+        .insert(JobKind::Merge, &old.to_json().unwrap())
+        .unwrap();
+    store.transition(old_id, JobState::Running, None).unwrap();
+    store
+        .transition(old_id, JobState::Failed, Some("failed"))
+        .unwrap();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _guard = rt.enter();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let runner = Arc::new(FfmpegExportRunner::new(
+        store.clone(),
+        FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        },
+    ));
+    let scheduler = JobScheduler::new(
+        store.clone(),
+        runner,
+        EventSender(tx),
+        Limits {
+            downloads: 0,
+            encodes: 0,
+        },
+    );
+
+    let chosen = dir.join("video-export (2)");
+    let Submitted::Queued(new_id) = submit_reexport(
+        &scheduler,
+        store.as_ref(),
+        old_id,
+        Reexport::Folder(chosen.clone()),
+        false,
+    )
+    .unwrap() else {
+        panic!("expected a queued export");
+    };
+    assert_ne!(new_id, old_id);
+    let payload = ExportJobPayload::from_json(&store.get(new_id).unwrap().payload).unwrap();
+    assert_eq!(payload.out_dir, chosen);
+    assert!(chosen.is_dir());
+}

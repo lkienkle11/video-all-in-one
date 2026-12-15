@@ -147,7 +147,12 @@ impl ExportPanel {
                 let on_keyframe: Vec<bool> = segments
                     .iter()
                     .map(|segment| {
-                        starts_on_keyframe(Duration::from_millis(segment.start().0), keys)
+                        starts_on_keyframe(
+                            source,
+                            Duration::from_millis(segment.start().0),
+                            Duration::from_millis(segment.end().0),
+                            keys,
+                        )
                     })
                     .collect();
                 let flags = reencode_flags(source, self.mode, &on_keyframe);

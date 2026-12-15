@@ -166,7 +166,12 @@ impl ExportRunner for FfmpegExportRunner {
                 let on_keyframe: Vec<bool> = segments
                     .iter()
                     .map(|segment| {
-                        starts_on_keyframe(Duration::from_millis(segment.start().0), &keys)
+                        starts_on_keyframe(
+                            &payload.source,
+                            Duration::from_millis(segment.start().0),
+                            Duration::from_millis(segment.end().0),
+                            &keys,
+                        )
                     })
                     .collect();
                 reencode_flags(&payload.source, payload.export, &on_keyframe)

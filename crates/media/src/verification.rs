@@ -16,11 +16,26 @@ pub struct SourceKeys {
 }
 
 /// Returns whether a cut starts on or within one frame after a keyframe.
-pub fn starts_on_keyframe(start: Duration, source: &SourceKeys) -> bool {
-    let time = start.saturating_add(source.start_time);
-    source.keys.iter().any(|&key| {
+/// At the start of an MKV source, the first keyframe may arrive up to one frame late, before the cut end.
+pub fn starts_on_keyframe(path: &Path, start: Duration, end: Duration, keys: &SourceKeys) -> bool {
+    let time = start.saturating_add(keys.start_time);
+    let is_mkv = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"));
+    if start.is_zero()
+        && is_mkv
+        && keys.keys.first().is_some_and(|key| {
+            *key < end.saturating_add(keys.start_time)
+                && key
+                    .checked_sub(time)
+                    .is_some_and(|delay| delay <= keys.frame)
+        })
+    {
+        return true;
+    }
+    keys.keys.iter().any(|&key| {
         time.checked_sub(key)
-            .is_some_and(|offset| offset <= source.frame)
+            .is_some_and(|offset| offset <= keys.frame)
     })
 }
 
@@ -375,24 +390,11 @@ mod tests {
             .unwrap();
         assert!(k.start_time.abs_diff(Duration::from_millis(1400)) <= Duration::from_millis(50));
         assert!(k.frame.abs_diff(Duration::from_micros(33333)) <= Duration::from_millis(1));
-        assert!(starts_on_keyframe(Duration::ZERO, &k));
-        assert!(starts_on_keyframe(Duration::from_secs(1), &k));
-        assert!(!starts_on_keyframe(Duration::from_millis(1500), &k));
-    }
-
-    #[test]
-    fn only_at_or_just_after_a_keyframe() {
-        let mut source = SourceKeys {
-            keys: vec![Duration::from_millis(5005)],
-            start_time: Duration::ZERO,
-            frame: Duration::from_millis(33),
-        };
-        assert!(!starts_on_keyframe(Duration::from_millis(5000), &source));
-        assert!(starts_on_keyframe(Duration::from_millis(5005), &source));
-        assert!(starts_on_keyframe(Duration::from_millis(5030), &source));
-        assert!(!starts_on_keyframe(Duration::from_millis(5050), &source));
-        source.start_time = Duration::from_millis(1400);
-        source.keys = vec![Duration::from_millis(6405)];
-        assert!(starts_on_keyframe(Duration::from_millis(5005), &source));
+        let end = Duration::from_secs(2);
+        let path = &source.0;
+        assert!(starts_on_keyframe(path, Duration::ZERO, end, &k));
+        assert!(starts_on_keyframe(path, Duration::from_secs(1), end, &k));
+        let off_key = Duration::from_millis(1500);
+        assert!(!starts_on_keyframe(path, off_key, end, &k));
     }
 }

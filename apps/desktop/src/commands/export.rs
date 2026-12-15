@@ -236,11 +236,15 @@ pub(crate) fn submit_checked(
     store: Option<&dyn JobStore>,
     payload: &ExportJobPayload,
     again: bool,
+    exact_folder: bool,
     prepare_and_build: impl FnOnce() -> Result<NewJob, ExportCommandError>,
 ) -> Result<Submitted, ExportCommandError> {
     let refused = |error: String| ExportCommandError::Submit(error);
     let _guard = submission_lock();
-    let jobs = stored_exports(scheduler, store).map_err(|error| refused(error.to_string()))?;
+    let mut jobs = stored_exports(scheduler, store).map_err(|error| refused(error.to_string()))?;
+    if exact_folder {
+        jobs.retain(|(_, _, stored)| stored.out_dir == payload.out_dir);
+    }
     match repeat_action(payload, &jobs) {
         RepeatAction::Busy => return Ok(Submitted::Busy),
         RepeatAction::Retry(id) => {
@@ -279,7 +283,7 @@ pub fn submit_export(
     check_source_file(source).map_err(ExportCommandError::SourceInvalid)?;
     let planned = plan_export_job(source, info, rows, options)?;
     let payload = planned.payload().clone();
-    submit_checked(scheduler, store, &payload, again, || {
+    submit_checked(scheduler, store, &payload, again, false, || {
         planned.create_out_dir()?;
         Ok(planned.into_job())
     })

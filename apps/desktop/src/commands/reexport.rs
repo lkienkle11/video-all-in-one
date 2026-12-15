@@ -45,6 +45,7 @@ pub fn submit_reexport(
         .map_err(|error| ExportCommandError::Submit(error.to_string()))?;
     let old = ExportJobPayload::from_json(&stored.payload)
         .map_err(|error| ExportCommandError::Payload(error.to_string()))?;
+    let exact_folder = matches!(change, Reexport::Folder(_));
     let payload = reexport_payload(&old, change);
     let json = payload
         .to_json()
@@ -53,11 +54,18 @@ pub fn submit_reexport(
         ExportMode::Merged => JobKind::Merge,
         ExportMode::Separate => JobKind::Cut,
     };
-    submit_checked(scheduler, Some(store), &payload, again, || {
-        ensure_output_dir(&payload.out_dir)?;
-        Ok(NewJob {
-            kind,
-            payload: json,
-        })
-    })
+    submit_checked(
+        scheduler,
+        Some(store),
+        &payload,
+        again,
+        exact_folder,
+        || {
+            ensure_output_dir(&payload.out_dir)?;
+            Ok(NewJob {
+                kind,
+                payload: json,
+            })
+        },
+    )
 }
