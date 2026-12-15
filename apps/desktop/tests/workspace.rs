@@ -1,3 +1,5 @@
+#[path = "workspace/export_fit.rs"]
+mod export_fit;
 #[path = "workspace/failure.rs"]
 mod failure;
 mod watchdog;

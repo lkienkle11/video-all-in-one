@@ -36,7 +36,8 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
+    px, AppContext, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription,
+    Task, Window,
 };
 use keyframes::ProbeGuard;
 use std::{
@@ -83,6 +84,8 @@ pub(super) struct ExportPanel {
     default_folder_task: Option<Task<()>>,
     pub(super) keys: HashMap<PathBuf, Result<SourceKeys, VerifyFailure>>,
     source_revisions: HashMap<PathBuf, u64>,
+    /// One per radio (fast, precise, separate, merged), to scroll the focused one into view.
+    radio_focus: [FocusHandle; 4],
     probe_generation: u64,
     probe_task: Option<(PathBuf, ProbeGuard, Task<()>)>,
     _subscriptions: Vec<Subscription>,
@@ -106,7 +109,8 @@ impl ExportPanel {
                 cx,
             )
         });
-        let subscriptions = vec![
+        let radio_focus: [FocusHandle; 4] = std::array::from_fn(|_| cx.focus_handle());
+        let mut subscriptions = vec![
             cx.subscribe_in(
                 &format_select,
                 window,
@@ -148,6 +152,12 @@ impl ExportPanel {
                 cx.notify();
             }),
         ];
+        for focus in &radio_focus {
+            subscriptions.push(cx.on_focus_in(focus, window, |this, _, cx| {
+                this.editor.read(cx).reveal_scroll().request_focus_reveal();
+                cx.notify();
+            }));
+        }
         let mut panel = Self {
             state,
             settings,
@@ -167,6 +177,7 @@ impl ExportPanel {
             default_folder_task: None,
             keys: HashMap::new(),
             source_revisions: HashMap::new(),
+            radio_focus,
             probe_generation: 0,
             probe_task: None,
             _subscriptions: subscriptions,
