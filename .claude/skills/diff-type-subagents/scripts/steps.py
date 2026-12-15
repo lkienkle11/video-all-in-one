@@ -369,8 +369,13 @@ def split(topic, raw, base, again=False, ask_first=True):
         found = allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family))
         if t.get("review_model"):
             found = [c for c in found if c["key"] == t["review_model"]]
+            if not found:       # the user named this reviewer: the writer's vendor is allowed, and warned about
+                found = [c for c in allowed(candidates(base, "review", t["weight"], caps=caps))
+                         if c["key"] == t["review_model"]]
+                if found:
+                    t["independence"] = "low"
             if not found:
-                problems[t["id"]] = f"{t['review_model']} cannot review {t['reviews']} (another vendor than the writer, confirmed" \
+                problems[t["id"]] = f"{t['review_model']} cannot review {t['reviews']} (confirmed, strong enough" \
                                     + (", with its own code review command)" if own else ")")
                 continue
         if not found:

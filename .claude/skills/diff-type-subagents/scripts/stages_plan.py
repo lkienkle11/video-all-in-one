@@ -69,6 +69,9 @@ def warnings(plan):
     """What approving also says yes to: work that cannot be undone, writing straight into the user's branch."""
     out = [f"CANNOT BE UNDONE: {t['id']}: {t['irreversible']}. Approving is a yes to this; ask for a backup or dry run."
            for t in producing(plan) if t.get("irreversible")]
+    out += [f"SAME VENDOR: {t['id']} is reviewed by {t['rows'][0]['cli']} / {t['rows'][0]['model']}, the vendor that "
+            "wrote the work: it may miss what the writer missed." for t in plan["tasks"]
+            if t.get("review_model") and t.get("independence") == "low"]
     base = plan.get("base")
     if str(plan.get("strategy", "")).startswith("worktree") or not any(dta.repo_writer(t) for t in producing(plan)):
         return out
