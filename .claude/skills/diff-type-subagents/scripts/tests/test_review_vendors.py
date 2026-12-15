@@ -74,6 +74,41 @@ class FinalReviewThatRan(unittest.TestCase):
             self.assertNotIn("rows", rf)
 
 
+class ChangeFiles(unittest.TestCase):
+    """A review of the whole change reads it from files the script wrote, so no vendor needs a shell or git."""
+
+    def test_the_script_writes_the_whole_change_for_any_reviewer(self):
+        with helpers.Project() as p:
+            topic = p.task_list()
+            first = dta.git_text(p.base, "rev-parse", "HEAD")
+            (p.base / "src" / "feature.txt").write_text("brand new line\n")
+            (p.base / ".claude").mkdir()
+            (p.base / ".claude" / "skip.txt").write_text("skill noise\n")
+            for args in (["add", "-A"], ["commit", "-q", "-m", "add the feature"]):
+                subprocess.run(["git", "-C", str(p.base), *args], check=True, capture_output=True)
+            task = {"id": "RF", "kind": "review", "work": "review", "reviews": "branch"}
+            plan = {"base": str(p.base), "start": dta.git_text(p.base, "rev-parse", "HEAD"), "review_from": first,
+                    "tasks": [task]}
+            text = dta.context(plan, topic, task)
+            folder = topic / "RF"
+            self.assertIn("feature.txt", (folder / "change.stat").read_text())
+            self.assertIn("add the feature", (folder / "change.log").read_text())
+            patch = (folder / "change.patch").read_text()
+            self.assertIn("+brand new line", patch)
+            self.assertNotIn("skill noise", patch)
+            for name in ("change.stat", "change.log", "change.patch"):
+                self.assertIn(str(folder / name), text)
+            self.assertIn("no shell", text)
+
+    def test_a_review_of_one_task_gets_no_change_files(self):
+        with helpers.Project() as p:
+            topic = p.task_list()
+            task = {"id": "RT1", "kind": "review", "work": "review", "reviews": "T1"}
+            plan = {"base": str(p.base), "start": dta.git_text(p.base, "rev-parse", "HEAD"), "tasks": [task]}
+            self.assertNotIn("change.patch", dta.context(plan, topic, task))
+            self.assertFalse((topic / "RT1" / "change.patch").exists())
+
+
 class ReviewFrom(unittest.TestCase):
     """review_from names where the whole change began: the code review and the final review read from there."""
 
@@ -90,6 +125,18 @@ class ReviewFrom(unittest.TestCase):
             plan = {"base": str(p.base), "start": start, "review_from": first}
             self.assertEqual(dta.review_target(plan, "codex"), (True, first))
             self.assertEqual(dta.review_target({"base": str(p.base), "start": start}, "codex"), (True, None))
+
+    def test_every_vendor_with_its_own_review_command_reads_from_review_from(self):
+        with helpers.Project() as p:
+            first = dta.git_text(p.base, "rev-parse", "HEAD")
+            self.commit(p)
+            plan = {"base": str(p.base), "start": dta.git_text(p.base, "rev-parse", "HEAD"), "review_from": first}
+            for cli in ("codex", "claude"):
+                self.assertEqual(dta.review_target(plan, cli), (True, first), cli)
+            self.assertEqual(dta.review_target(plan, "agy"), (True, None))      # no review command of its own
+            (p.base / "src" / "loose.txt").write_text("loose\n")
+            for cli in ("codex", "claude"):      # a base cannot be combined with the loose files: read the brief instead
+                self.assertEqual(dta.review_target(plan, cli), (False, None), cli)
 
     def test_review_from_is_declared_and_must_be_a_commit(self):
         with helpers.Project() as p:

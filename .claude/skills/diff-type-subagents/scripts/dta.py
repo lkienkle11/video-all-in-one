@@ -1515,11 +1515,33 @@ def unmerged_code(plan, topic, drafts):
             "(read only)." for w, ids in sorted(found.items())]
 
 
+CHANGE_FILES = (("change.stat", ("diff", "--stat")), ("change.log", ("log", "--oneline")), ("change.patch", ("diff", "-U3")))
+
+
+def change_files(plan, topic, task):
+    """A review of the whole change reads it from files the script writes, so no vendor needs a shell or git:
+    the changed files, the commits and the full patch, from review_from (or where the run began) to HEAD."""
+    start = plan.get("review_from") or plan.get("start")
+    if task.get("reviews") != "branch" or not start:
+        return None
+    folder = topic / task["id"]
+    folder.mkdir(parents=True, exist_ok=True)
+    skip = (":(exclude).claude", ":(exclude).superpowers")
+    for name, args in CHANGE_FILES:
+        (folder / name).write_bytes(git(plan["base"], *args, f"{start}..HEAD", "--", ".", *skip))
+    return (f"THE CHANGE UNDER REVIEW is written as files, from {start} to HEAD. Read them with your file tools, "
+            f"no shell or git is needed: {folder / 'change.stat'} (the changed files), {folder / 'change.log'} "
+            f"(the commits) and {folder / 'change.patch'} (the whole diff: read it in parts).")
+
+
 def context(plan, topic, task):
     """What the script adds to the brief: the checklist of this kind of work and where drafts live."""
     out = []
     by_id = {t["id"]: t for t in plan["tasks"]}
     if task["kind"] == "review":
+        written = change_files(plan, topic, task)
+        if written:
+            out.append(written)
         noted = sorted({n for t in by_id if task["reviews"] in ("branch", t)
                         for n in (last_run(topic, t).get("outside", []) if t != task["id"] else [])})
         if noted:
@@ -1580,9 +1602,11 @@ def compose(plan, topic, task, previous, limit=None):
 
 def review_target(plan, cli):
     """(can the vendor's own review see the whole change, the base to give it) without worktrees.
-    codex reads either the uncommitted files or the commits since a base: with both, it reads the brief instead."""
+    a vendor's own review (codex, claude) reads either the uncommitted files or the commits since a base: with both,
+    it reads the brief instead."""
     start = plan.get("review_from") or plan.get("start")     # review_from: where the whole change began, for all tasks
-    if cli != "codex" or not start or git_text(plan["base"], "rev-parse", "HEAD") == git_text(plan["base"], "rev-parse", start):
+    if not steps.has_review(cli) or not start \
+            or git_text(plan["base"], "rev-parse", "HEAD") == git_text(plan["base"], "rev-parse", start):
         return True, None
     return (False, None) if dirty(plan["base"]) else (True, start)
 
