@@ -56,8 +56,10 @@ def short_table(ctx, rendered, *headings):
         if t.get("skills"):
             out.append(f"{t['id']} gives the worker these skills: {', '.join(map(str, t['skills']))}")
     out += warnings(plan)
-    out += [f"{'Code review' if t['id'] == 'CR' else 'Final review'} of the whole change ({dta.budget(plan, t)} min): "
-            f"{who(t)}" for t in plan["tasks"] if t.get("reviews") == "branch"]
+    out += [f"{'Code review' if t['id'] == 'CR' else 'Final review'} of the whole change, from "
+            f"{plan.get('review_from') or plan.get('start') or 'the start of this run'} ({dta.budget(plan, t)} min): "
+            f"{who(t)}" + (f", {dta.method_of(t['rows'][0])}" if t.get("rows") and t["rows"][0]["cli"] not in ("host", "self") else "")
+            for t in plan["tasks"] if t.get("reviews") == "branch"]
     for heading in headings:
         out += section(rendered, heading)
     out += [x for x in rendered.split("\n") if x.startswith("Default flags:") and "none" not in x]

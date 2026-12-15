@@ -1581,8 +1581,8 @@ def compose(plan, topic, task, previous, limit=None):
 def review_target(plan, cli):
     """(can the vendor's own review see the whole change, the base to give it) without worktrees.
     codex reads either the uncommitted files or the commits since a base: with both, it reads the brief instead."""
-    start = plan.get("start")
-    if cli != "codex" or not start or git_text(plan["base"], "rev-parse", "HEAD") == start:
+    start = plan.get("review_from") or plan.get("start")     # review_from: where the whole change began, for all tasks
+    if cli != "codex" or not start or git_text(plan["base"], "rev-parse", "HEAD") == git_text(plan["base"], "rev-parse", start):
         return True, None
     return (False, None) if dirty(plan["base"]) else (True, start)
 

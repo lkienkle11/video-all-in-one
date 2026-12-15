@@ -15,7 +15,7 @@ KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setu
 # what the task list may say about the whole plan
 DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit", "final_review_effort",
             "final_review_min", "final_review_model", "code_review_min",
-            "code_review_model", "code_review_effort",
+            "code_review_model", "code_review_effort", "review_from",
             "append_only")
 
 
@@ -142,6 +142,8 @@ def shapes(tasks_doc):
     for key in ("final_review_model", "code_review_model"):
         if not isinstance(tasks_doc.get(key, ""), str):
             raise Refused(f"'{key}' is a text, cli:model")
+    if "review_from" in tasks_doc and not (isinstance(tasks_doc["review_from"], str) and tasks_doc["review_from"]):
+        raise Refused("'review_from' is a git commit or branch where the whole change began")
     for t in tasks_doc["tasks"]:
         if not isinstance(t, dict) or not isinstance(t.get("id"), str):
             raise Refused(f"every task is an object with a text 'id': {t!r}")
@@ -156,6 +158,9 @@ def shapes(tasks_doc):
 
 def build_plan(tasks_doc, old_plan, base):
     shapes(tasks_doc)
+    ref = tasks_doc.get("review_from")
+    if ref and not dta.git_ok(base, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
+        raise Refused(f"'review_from' {ref!r} is not a commit or branch of this project")
     given = tasks_doc["tasks"]
     tasks = [planned(t) for t in given]
     found = edges(given, tasks_doc.get("append_only") or ())
@@ -182,8 +187,6 @@ def build_plan(tasks_doc, old_plan, base):
 
     def current(review):
         rid, target = review["id"], review.get("reviews")
-        if rid == "CR" and not plan.get("code_review_min"):
-            return False
         if target == "branch" and any(t["id"] not in same for t in tasks):
             return False        # a writer may change, and the reviewer must be another vendor
         want = steps.review_settings(plan, rid, target, by_id.get(target, {}))
@@ -206,6 +209,11 @@ def apply(topic):
             continue
         if before.get("work", before.get("kind")) == "review":
             if tid not in now:          # a review that ran stays
+                if before.get("reviews") == "branch":      # one of the whole change takes the plan's settings again
+                    fresh = steps.review_settings(plan, tid, "branch", {})
+                    if before.get("review_model") != fresh.get("review_model") or before.get("effort") != fresh.get("effort"):
+                        before = {k: v for k, v in before.items() if k != "rows"}
+                    before = {**{k: v for k, v in before.items() if k not in steps.REVIEW_KEYS}, **fresh}
                 plan["tasks"].append(before)
             continue
         after = plan["tasks"][now[tid]] if tid in now else None

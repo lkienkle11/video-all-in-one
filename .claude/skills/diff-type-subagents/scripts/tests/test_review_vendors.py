@@ -1,4 +1,5 @@
 """The code review step and the final review can use different vendors."""
+import json
 import subprocess
 import unittest
 
@@ -30,15 +31,75 @@ class Settings(unittest.TestCase):
                 graph.build_plan({"tasks": [task], **top}, None, "b")
 
 
-class BuiltinOnly(unittest.TestCase):
-    def test_a_code_review_nobody_can_run_is_reported_not_downgraded(self):
+class CodeReviewForEveryAgent(unittest.TestCase):
+    """The code review always runs: the vendor's own command when one exists, a manual read of the whole change otherwise."""
+
+    def test_the_code_review_is_planned_without_being_declared(self):
+        task = {"id": "T1", "title": "t", "work": "code", "weight": "Heavy", "allowed_paths": ["a"],
+                "review_min": 15, "by": "self", "rows": []}
+        made = {r["id"]: r for r in steps.wanted_reviews({"final_review_min": 20}, [task])}
+        self.assertEqual(list(made), ["RT1", "CR", "RF"])
+        self.assertEqual(made["CR"]["estimate_min"], 20)
+        self.assertEqual(made["RF"]["depends_on"], ["CR"])
+
+    def test_a_vendor_without_a_review_command_still_runs_the_code_review(self):
         with helpers.Project() as p:
             topic = p.task_list()
-            doc = (topic / "tasks.json").read_text().rstrip()[:-1] + ', "code_review_min": 10}'
-            (topic / "tasks.json").write_text(doc)
             p.orch()
             out = p.orch("answer", "--choice", "delegate", "--quote", "delegate")
-            self.assertIn("No model can take CR", out)
+            self.assertNotIn("No model can take CR", out)
+            cr = next(t for t in p.plan_json(topic)["tasks"] if t["id"] == "CR")
+            self.assertTrue(cr["rows"])
+            self.assertEqual(dta.method_of(cr["rows"][0]), "manual")
+
+
+class FinalReviewThatRan(unittest.TestCase):
+    def test_it_takes_the_new_settings_and_waits_for_the_code_review(self):
+        with helpers.Project() as p:
+            topic = p.task_list()
+            old = graph.build_plan(json.loads((topic / "tasks.json").read_text()), None, str(p.base))
+            old["tasks"].append({"id": "RF", "work": "review", "kind": "review", "reviews": "branch",
+                                 "review_model": "codex:old", "rows": [{"cli": "codex", "model": "old"}]})
+            (topic / "plan.json").write_text(json.dumps(old))
+            real = dta.ledger
+            dta.ledger = lambda t, tid: {"runs": [{}]} if tid == "RF" else real(t, tid)
+            try:
+                graph.apply(topic)
+            finally:
+                dta.ledger = real
+            plan = json.loads((topic / "plan.json").read_text())
+            rf = next(t for t in plan["tasks"] if t["id"] == "RF")
+            self.assertEqual(rf["depends_on"], ["CR"])
+            self.assertNotIn("review_model", rf)
+            self.assertNotIn("rows", rf)
+
+
+class ReviewFrom(unittest.TestCase):
+    """review_from names where the whole change began: the code review and the final review read from there."""
+
+    def commit(self, p):
+        (p.base / "src" / "more.txt").write_text("more\n")
+        for args in (["add", "-A"], ["commit", "-q", "-m", "more"]):
+            subprocess.run(["git", "-C", str(p.base), *args], check=True, capture_output=True)
+
+    def test_codex_reads_from_review_from_not_from_the_start_of_this_run(self):
+        with helpers.Project() as p:
+            first = dta.git_text(p.base, "rev-parse", "HEAD")
+            self.commit(p)
+            start = dta.git_text(p.base, "rev-parse", "HEAD")
+            plan = {"base": str(p.base), "start": start, "review_from": first}
+            self.assertEqual(dta.review_target(plan, "codex"), (True, first))
+            self.assertEqual(dta.review_target({"base": str(p.base), "start": start}, "codex"), (True, None))
+
+    def test_review_from_is_declared_and_must_be_a_commit(self):
+        with helpers.Project() as p:
+            task = {"id": "T1", "title": "t", "work": "research"}
+            head = dta.git_text(p.base, "rev-parse", "HEAD")
+            plan = graph.build_plan({"tasks": [task], "review_from": head}, None, str(p.base))
+            self.assertEqual(plan["review_from"], head)
+            for bad in ("no-such-ref", 3, ""):
+                with self.assertRaises(graph.Refused, msg=bad):
+                    graph.build_plan({"tasks": [task], "review_from": bad}, None, str(p.base))
 
 
 class CodexBase(unittest.TestCase):

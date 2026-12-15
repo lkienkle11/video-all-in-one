@@ -236,10 +236,10 @@ def review_settings(plan, rid, target, task):
     """The declared minutes, effort and model of one review. A code review step comes before the final review."""
     if target == "branch":
         cr = rid == "CR"      # the code review may name its own model and effort
-        out = {"estimate_min": plan.get("code_review_min" if cr else "final_review_min"),
+        out = {"estimate_min": cr and plan.get("code_review_min") or plan.get("final_review_min"),
                "effort": cr and plan.get("code_review_effort") or plan.get("final_review_effort"),
                "review_model": cr and plan.get("code_review_model") or plan.get("final_review_model"),
-               "depends_on": ["CR"] if rid == "RF" and plan.get("code_review_min") else None}
+               "depends_on": ["CR"] if rid == "RF" else None}
     else:
         out = {"estimate_min": task.get("review_min"), "effort": task.get("review_effort"),
                "review_model": task.get("review_model")}
@@ -255,7 +255,7 @@ def wanted_reviews(plan, producing):
     writes = [t for t in producing if WORK[t["work"]]["kind"] == "write"]
     wanted = [(f"R{t['id']}", t["id"], t) for t in writes if not t.get("no_review_reason")]
     if writes and not plan.get("no_final_review_reason"):
-        wanted += [(rid, "branch", {}) for rid in (("CR", "RF") if plan.get("code_review_min") else ("RF",))]
+        wanted += [(rid, "branch", {}) for rid in ("CR", "RF")]       # both always: the code review is never left out
     return [{"id": rid, "work": "review", "reviews": target, **review_settings(plan, rid, target, task)}
             for rid, target, task in wanted]
 
@@ -363,10 +363,10 @@ def split(topic, raw, base, again=False, ask_first=True):
             continue
         caps = ["read"] + (["read_outside"] if any(WORK[w["work"]]["output"] == "draft" for w in targets) else [])
         limit = named_limit(topic, targets)
-        own = t["id"] == "CR"       # the code review is the vendor's own command, never a plain read instead
-        allowed = lambda found: [c for c in found if (not limit or c["key"] in limit)
-                                 and (not own or has_review(c["key"].split(":", 1)[0]))]
-        found = allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family))
+        own = t["id"] == "CR"       # the code review prefers the vendor's own command; a vendor without one reads instead
+        allowed = lambda found: [c for c in found if not limit or c["key"] in limit]
+        own_first = lambda found: [c for c in found if has_review(c["key"].split(":", 1)[0])] or found if own else found
+        found = own_first(allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family)))
         if t.get("review_model"):
             found = [c for c in found if c["key"] == t["review_model"]]
             if not found:       # the user named this reviewer: the writer's vendor is allowed, and warned about
@@ -375,14 +375,12 @@ def split(topic, raw, base, again=False, ask_first=True):
                 if found:
                     t["independence"] = "low"
             if not found:
-                problems[t["id"]] = f"{t['review_model']} cannot review {t['reviews']} (confirmed, strong enough" \
-                                    + (", with its own code review command)" if own else ")")
+                problems[t["id"]] = f"{t['review_model']} cannot review {t['reviews']} (confirmed, strong enough)"
                 continue
         if not found:
-            found = allowed(candidates(base, "review", t["weight"], caps=caps))
+            found = own_first(allowed(candidates(base, "review", t["weight"], caps=caps)))
             if not found:
-                problems[t["id"]] = f"no confirmed model can review at {t['weight']}" \
-                                    + (" with its own code review command" if own else "")
+                problems[t["id"]] = f"no confirmed model can review at {t['weight']}"
                 continue
             t["independence"] = "low"
         first = pick(found, reviewing, spread)
@@ -392,6 +390,8 @@ def split(topic, raw, base, again=False, ask_first=True):
                 row["review_method"] = "manual"
         count(reviewing, t["rows"][0])
         t.setdefault("why", "split by script: another vendor than the writer")
+        if own and not has_review(t["rows"][0]["cli"]):
+            t["why"] += f"; {t['rows'][0]['cli']} has no review command of its own, so it reads the whole change as a manual review"
     return plan, problems
 
 

@@ -358,7 +358,12 @@ def final_review(ctx, plan):
     tid = "RF" if "RF" in whole else next(iter(whole), None)
     if not tid or state.get("final_review", {}).get("tasks_sha", False) == state.get("tasks_sha"):
         return None
-    return Block("DO", f"The final review {tid} is done. Verify every finding in {ctx.topic / tid / 'run.log'} (rules: "
+    how = ", ".join(f"{t['id']} by {dta.method_of(t['rows'][0])}" for t in plan["tasks"]
+                    if t.get("reviews") == "branch" and t.get("rows") and t["rows"][0]["cli"] not in ("host", "self"))
+    start = plan.get("review_from") or plan.get("start") or "the start of this run"
+    return Block("DO", f"The final review {tid} is done. It read the change from {start} to HEAD ({how or 'no worker'}); "
+                       f"if the owner wants more than that range reviewed, say so now: set review_from in tasks.json. "
+                       f"Verify every finding in {ctx.topic / tid / 'run.log'} (rules: "
                        f"{dta.SKILL_DIR / 'references' / 'review.md'}). A Critical or Important finding becomes a new "
                        "task in tasks.json; otherwise record what you checked and what stays open.",
                  ctx.on("final-review", "--note \"...\""))

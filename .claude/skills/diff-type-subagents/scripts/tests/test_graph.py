@@ -52,21 +52,24 @@ class ReviewSettings(unittest.TestCase):
     def old(self):
         plan = graph.build_plan(self.doc(), None, "base")
         plan["tasks"] += [{"id": "RT1", "work": "review", "reviews": "T1", "rows": [1]},
-                          {"id": "RF", "work": "review", "reviews": "branch", "rows": [1]}]
+                          {"id": "CR", "work": "review", "reviews": "branch", "rows": [1]},
+                          {"id": "RF", "work": "review", "reviews": "branch", "rows": [1], "depends_on": ["CR"]}]
         return plan
 
     def test_unchanged_reviews_are_kept(self):
-        self.assertEqual(self.reviews(graph.build_plan(self.doc(), self.old(), "base")), ["RT1", "RF"])
+        self.assertEqual(self.reviews(graph.build_plan(self.doc(), self.old(), "base")), ["RT1", "CR", "RF"])
 
     def test_a_changed_review_time_or_effort_is_assigned_again(self):
         for key, value in (("review_min", 15), ("review_effort", "xhigh")):
             doc = self.doc()
             doc["tasks"][0][key] = value
-            self.assertEqual(self.reviews(graph.build_plan(doc, self.old(), "base")), ["RF"], key)
+            self.assertEqual(self.reviews(graph.build_plan(doc, self.old(), "base")), ["CR", "RF"], key)
 
     def test_a_changed_final_review_is_assigned_again(self):
-        for top in ({"final_review_min": 20}, {"code_review_min": 10}, {"final_review_model": "c:m"}):
+        for top in ({"final_review_min": 20}, {"final_review_model": "c:m"}):
             self.assertEqual(self.reviews(graph.build_plan(self.doc(**top), self.old(), "base")), ["RT1"], top)
+        plan = graph.build_plan(self.doc(code_review_min=10), self.old(), "base")
+        self.assertEqual(self.reviews(plan), ["RT1", "RF"])      # only the code review is assigned again
 
     def test_a_changed_task_effort_drops_its_rows(self):
         old = self.old()
@@ -112,7 +115,7 @@ class ReviewSettings(unittest.TestCase):
 
     def test_dropped_reviews_are_reported_missing(self):
         import steps
-        doc = self.doc(code_review_min=10)
+        doc = self.doc(final_review_min=20)
         plan = graph.build_plan(doc, self.old(), "base")
         self.assertEqual([r["id"] for r in steps.missing_reviews(plan)], ["CR", "RF"])
 
