@@ -29,7 +29,7 @@ RESUME_MAX = 2         # resumes of the same row after a timeout, then ask
 SERVER_WAIT_S = 120    # wait before retrying the same row after a server error
 PER_MODEL_LIMIT = 2    # active runs of one (cli, model), to avoid 429
 LAUNCH_FAIL_S = 60     # a failure faster than this, with no change, is a launch error
-REASONS = ["rate-limit", "quota", "server", "timeout", "stuck", "auth", "model", "launch", "error", "wrong-mode"]
+REASONS = ["rate-limit", "quota", "server", "timeout", "stuck", "auth", "model", "launch", "error"]
 
 
 def sha(data):
@@ -1619,9 +1619,7 @@ def worker_command(plan, topic, task, slot, prompt, info):
                 return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
         if method.startswith("skill:"):
             prompt = f"Use your skill '{method[6:]}' to perform this review.\n\n{prompt}"
-    run = "run" in needs(task) or "run_read" in needs(task) or task["kind"] == "review"
-    return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, run=run,
-                         web="web" in needs(task))
+    return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, web="web" in needs(task))
 
 
 def preflight(topic, plan, args, host=None):

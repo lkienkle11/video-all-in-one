@@ -206,7 +206,7 @@ def extras(spec, model):
     return list(spec.get("extra", [])) + list(spec.get("model_extra", {}).get(model, []))
 
 
-def build(cli, model, effort, mode, prompt, run=False, web=False):
+def build(cli, model, effort, mode, prompt, web=False):
     """The exact argv of a worker. Nobody types flags by hand. Workers have free permissions: no tool list."""
     spec = adapter(cli)
     binary = registry()["scan"].get(cli, {}).get("path") or spec["binary"]
@@ -547,7 +547,7 @@ def probe_one(key, web, timeout):
     def attempt(mode, prompt, use_web=False):
         folder, token = scratch(None)
         argv = build(cli, model, "low" if "low" in adapter(cli).get("efforts", []) else "", mode, prompt,
-                     run=True, web=use_web)
+                     web=use_web)
         code, out, err = call(argv, cwd=folder, timeout=timeout)
         kind = None if code == 0 else ("timeout" if code == 124 else classify_text(out + "\n" + err) or "error")
         return folder, token, code, out, err, kind

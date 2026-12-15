@@ -24,7 +24,7 @@ class FreeWorkers(unittest.TestCase):
 
     def test_claude_and_codex_workers_run_with_free_permissions(self):
         for mode in ("read", "write"):
-            argv = machine.build("claude", "sonnet", "high", mode, "p", run=True)
+            argv = machine.build("claude", "sonnet", "high", mode, "p")
             self.assertIn("bypassPermissions", argv)
             self.assertNotIn("--allowedTools", argv)
             self.assertIn("danger-full-access", machine.build("codex", "gpt-6.2-sol", "high", mode, "p"))
