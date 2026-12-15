@@ -75,6 +75,19 @@ class ReviewSettings(unittest.TestCase):
         doc["tasks"][0]["effort"] = "low"
         self.assertNotIn("rows", graph.build_plan(doc, old, "base")["tasks"][0])
 
+    def test_a_task_effort_reaches_the_first_model_only(self):
+        import steps
+        info, policy = steps.machine.model_info, steps.machine.policy
+        steps.machine.model_info = lambda key: {"efforts": ["low", "medium", "high", "xhigh"]}
+        steps.machine.policy = lambda: {"banned_efforts": []}
+        try:
+            pool = [{"key": k, "family": k.split(":")[0], "rank": (0, 0, 0)} for k in ("a:one", "a:two", "b:one")]
+            task = {"effort": "xhigh"}
+            steps.set_chain(task, pool[0], pool, "Medium")
+        finally:
+            steps.machine.model_info, steps.machine.policy = info, policy
+        self.assertEqual([r["effort"] for r in task["rows"]], ["xhigh", "medium", "medium"])
+
     def test_minutes_are_checked(self):
         for top in ({"final_review_min": 90}, {"code_review_min": "10"}, {"final_review_model": 3}):
             with self.assertRaises(graph.Refused, msg=top):

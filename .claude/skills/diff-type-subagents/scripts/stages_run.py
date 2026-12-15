@@ -260,6 +260,9 @@ def start(ctx, plan):
                 if run.get("reason"):
                     news = (f"Tell the user first: {tid} did not finish on {dta.row_text(t['rows'][run.get('slot', 0)])} "
                             f"({why}). Next: {dta.row_text(t['rows'][slot])}.\n")
+            old, new = ((r["cli"], r["model"], r["effort"]) for r in (run, t["rows"][slot]))
+            if not news and old != new:
+                news = f"Tell the user first: {tid} switches from {' / '.join(old)} to {' / '.join(new)}.\n"
         brief = ctx.topic / tid / "brief.md"
         size = sum(1 for x in brief.read_text(encoding="utf-8").splitlines() if x.strip())
         if size > BRIEF_LINES:

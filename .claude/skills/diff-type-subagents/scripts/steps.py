@@ -219,14 +219,12 @@ def set_chain(task, first, pool, weight):
             rows.append(row_of(found[0], weight, role))
         else:
             task[f"no_{role}_reason"] = "no other model on this machine fits"
-    # the task's own 'effort' wins over the one from its weight; a model that lacks that level keeps its own
+    # the task's own 'effort' was said for the first model, so backups keep the one from the weight;
+    # a model that lacks that level keeps its own too
     want = task.get("effort")
-    if want:
-        banned = machine.policy()["banned_efforts"]
-        for r in rows:
-            have = machine.model_info(f"{r['cli']}:{r['model']}").get("efforts") or []
-            if want in have and want not in banned:
-                r["effort"] = want
+    if want and want not in machine.policy()["banned_efforts"]:
+        if want in (machine.model_info(first["key"]).get("efforts") or []):
+            rows[0]["effort"] = want
     task["rows"] = rows
 
 
