@@ -3,7 +3,7 @@ mod output_fields;
 
 use super::*;
 use crate::ui::icons::AppIcon;
-use gpui_kit::{Focusable, Pixels};
+use gpui_kit::{Div, Focusable, Pixels};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct FormatOption {
@@ -38,6 +38,28 @@ pub(super) fn format_options(language: Language) -> SearchableVec<FormatOption> 
             label: tr(language, Text::ExportFormatWav),
         },
     ])
+}
+
+/// A radio whose label has its own id, so tests can check that the text stays inside the panel.
+fn radio(
+    id: &'static str,
+    label_id: &'static str,
+    text: &'static str,
+    disabled: bool,
+    cx: &gpui_kit::App,
+) -> Radio {
+    Radio::new(id)
+        .accessibility_label(text)
+        .disabled(disabled)
+        .child(
+            div()
+                .id(label_id)
+                .test_support()
+                .when(disabled, |this| {
+                    this.text_color(cx.theme().muted_foreground)
+                })
+                .child(text),
+        )
 }
 
 impl ExportPanel {
@@ -80,6 +102,16 @@ impl ExportPanel {
     }
 }
 
+impl ExportPanel {
+    /// Wraps radio `index` so that keyboard focus scrolls it into the inspector's view.
+    fn revealed(&self, index: usize, radio: Radio, window: &Window, cx: &Context<Self>) -> Div {
+        let focus = &self.radio_focus[index];
+        let wrapper = div().v_flex().min_w_0().track_focus(focus).child(radio);
+        let scroll = self.editor.read(cx).reveal_scroll();
+        scroll.reveal_focused(wrapper, focus, window, cx)
+    }
+}
+
 impl Render for ExportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.settings.read(cx).language();
@@ -111,7 +143,7 @@ impl Render for ExportPanel {
                     .v_flex()
                     .min_w_0()
                     .gap_1()
-                    .child(div().text_sm().child(format_label))
+                    .child(text_node("export-format-label", format_label).text_sm())
                     .child(
                         Select::new(&self.format_select)
                             .id("export-format")
@@ -121,83 +153,125 @@ impl Render for ExportPanel {
                     ),
             )
             .child(
-                if compact {
-                    div().v_flex()
-                } else {
-                    div().h_flex()
-                }
-                .min_w_0()
-                .gap_2()
-                .items_start()
-                .child(
-                    div()
-                        .v_flex()
-                        .when(!compact, |this| this.flex_1())
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            Radio::new("export-cut-fast")
-                                .label(tr(language, Text::ExportCutFast))
-                                .checked(self.cut == CutMode::Fast)
-                                .disabled(wav)
-                                .on_change(cx.listener(|this, _, window, cx| {
-                                    this.apply_cut(CutMode::Fast, window, cx);
-                                })),
-                        )
-                        .child(
-                            Radio::new("export-cut-precise")
-                                .label(tr(language, Text::ExportCutPrecise))
-                                .checked(self.cut == CutMode::Precise)
-                                .disabled(wav)
-                                .on_change(cx.listener(|this, _, window, cx| {
-                                    this.apply_cut(CutMode::Precise, window, cx);
-                                })),
-                        )
-                        .when(wav, |this| {
-                            this.child(
-                                text_node(
-                                    "export-wav-note",
-                                    tr(language, Text::ExportWavAudioOnly),
-                                )
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground),
+                // One column: side by side, the default inspector is too narrow for the labels.
+                div()
+                    .v_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        div()
+                            .v_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                self.revealed(
+                                    0,
+                                    radio(
+                                        "export-cut-fast",
+                                        "export-cut-fast-label",
+                                        tr(language, Text::ExportCutFast),
+                                        wav,
+                                        cx,
+                                    )
+                                    .checked(self.cut == CutMode::Fast)
+                                    .on_change(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.apply_cut(CutMode::Fast, window, cx);
+                                        },
+                                    )),
+                                    window,
+                                    cx,
+                                ),
                             )
-                        })
-                        .when(!wav && !compact, |this| {
-                            this.child(
-                                text_node("export-cut-hint", tr(language, hint))
+                            .child(
+                                self.revealed(
+                                    1,
+                                    radio(
+                                        "export-cut-precise",
+                                        "export-cut-precise-label",
+                                        tr(language, Text::ExportCutPrecise),
+                                        wav,
+                                        cx,
+                                    )
+                                    .checked(self.cut == CutMode::Precise)
+                                    .on_change(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.apply_cut(CutMode::Precise, window, cx);
+                                        },
+                                    )),
+                                    window,
+                                    cx,
+                                ),
+                            )
+                            .when(wav, |this| {
+                                this.child(
+                                    text_node(
+                                        "export-wav-note",
+                                        tr(language, Text::ExportWavAudioOnly),
+                                    )
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground),
+                                )
+                            })
+                            .when(!wav && !compact, |this| {
+                                this.child(
+                                    text_node("export-cut-hint", tr(language, hint))
+                                        .text_sm()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                self.revealed(
+                                    2,
+                                    radio(
+                                        "export-mode-separate",
+                                        "export-mode-separate-label",
+                                        tr(language, Text::ExportModeSeparate),
+                                        false,
+                                        cx,
+                                    )
+                                    .checked(self.mode == ExportMode::Separate)
+                                    .on_change(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.mode = ExportMode::Separate;
+                                            this.save_options(cx);
+                                            cx.notify();
+                                        },
+                                    )),
+                                    window,
+                                    cx,
+                                ),
                             )
-                        }),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .when(!compact, |this| this.flex_1())
-                        .min_w_0()
-                        .gap_1()
-                        .child(
-                            Radio::new("export-mode-separate")
-                                .label(tr(language, Text::ExportModeSeparate))
-                                .checked(self.mode == ExportMode::Separate)
-                                .on_change(cx.listener(|this, _, _, cx| {
-                                    this.mode = ExportMode::Separate;
-                                    this.save_options(cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Radio::new("export-mode-merged")
-                                .label(tr(language, Text::ExportModeMerged))
-                                .checked(self.mode == ExportMode::Merged)
-                                .on_change(cx.listener(|this, _, _, cx| {
-                                    this.mode = ExportMode::Merged;
-                                    this.save_options(cx);
-                                    cx.notify();
-                                })),
-                        ),
-                ),
+                            .child(
+                                self.revealed(
+                                    3,
+                                    radio(
+                                        "export-mode-merged",
+                                        "export-mode-merged-label",
+                                        tr(language, Text::ExportModeMerged),
+                                        false,
+                                        cx,
+                                    )
+                                    .checked(self.mode == ExportMode::Merged)
+                                    .on_change(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.mode = ExportMode::Merged;
+                                            this.save_options(cx);
+                                            cx.notify();
+                                        },
+                                    )),
+                                    window,
+                                    cx,
+                                ),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -211,9 +285,11 @@ impl Render for ExportPanel {
                             .min_w_0()
                             .gap_1()
                             .child(
-                                div()
-                                    .text_sm()
-                                    .child(tr(language, Text::ExportOutputFolder)),
+                                text_node(
+                                    "export-folder-label",
+                                    tr(language, Text::ExportOutputFolder),
+                                )
+                                .text_sm(),
                             )
                             .child(
                                 div()
@@ -274,7 +350,10 @@ impl Render for ExportPanel {
                             .v_flex()
                             .min_w_0()
                             .gap_1()
-                            .child(div().text_sm().child(tr(language, Text::ExportNameStem)))
+                            .child(
+                                text_node("export-stem-label", tr(language, Text::ExportNameStem))
+                                    .text_sm(),
+                            )
                             .child(stem_field)
                             .when(reencoded, |this| {
                                 this.child(
