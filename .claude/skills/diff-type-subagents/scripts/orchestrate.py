@@ -6,6 +6,7 @@ Standard library only. Exit 0 = a block was printed, exit 1 = refused.
 """
 import argparse
 import subprocess
+import re
 import shlex
 import json
 import sys
@@ -129,13 +130,36 @@ def cmd_new(root, args):
     return next_block(ctx.root)
 
 
+def redecide(ctx, task, by, models, quote, no_review=False):
+    """Who does one task, changed by the user's word: the decision is recorded and the task (and its reviewers) is
+    split again, so the plan is shown for the user's approval. Other tasks keep their decision and their rows."""
+    blocks.call(dta.cmd_decide, topic=ctx.topic, task=task, work=None, by=by, model=models, quote=quote,
+                no_review=no_review)
+    if (ctx.topic / "plan.json").exists():
+        plan = dta.read_json(ctx.topic / "plan.json")
+        for t in plan["tasks"]:
+            if t["id"] == task or t.get("reviews") in (task, "branch"):             # reviewers follow the writer
+                t.pop("rows", None)
+                t.pop("independence", None)
+            if t["id"] == task:
+                t.pop("by", None)                                                     # the split sets it from the decision
+        dta.write_json(ctx.topic / "plan.json", plan)
+
+
 def cmd_order(root, args):
     """The user ordered something by mouth. The agent says what it means; the script keeps it and shows it every time."""
     try:
-        number = orders.record(root, args.quote, args.meaning, args.task)
+        number = orders.record(root, args.quote, args.meaning, args.task, args.scope)
     except ValueError as exc:
         raise Refused(str(exc))
     ctx = blocks.Ctx(root)
+    if args.by:                                       # the user says who does the task: the script switches it
+        ctx.topic = stages_setup.current_topic(ctx.root)
+        if not (ctx.topic and args.task):
+            orders.drop(root, number)
+            raise Refused("--by needs --task and an open topic")
+        redecide(ctx, args.task, "self" if args.by.startswith("self") else "delegate",
+                 [args.model] if args.model else [], args.quote.strip(), no_review=args.by == "self-no-review")
     body = (f"USER ORDER {number} IS RECORDED in {orders.path(ctx.root)}. It is supreme: do not argue with it and do not "
             "wait for the script's workflow. Do what it says yourself, now, with your own tools: change the files, "
             "settings, tasks, limits or rules it names, or run a task with its words (run --user-says \"<their words>\"). "
@@ -145,6 +169,14 @@ def cmd_order(root, args):
             "meaning into your own memory yourself.")
     return blocks.Block("DO", body, ctx.cmd("order-memory", "--order", number, "--choice <yes|no>",
                                             "--quote \"<the user's words>\""))
+
+
+def cmd_order_drop(root, args):
+    try:
+        orders.drop(root, args.order)
+    except ValueError as exc:
+        raise Refused(str(exc))
+    return next_block(root)
 
 
 def cmd_order_memory(root, args):
@@ -200,14 +232,12 @@ def cmd_user(root, args):
     if not args.task:
         raise Refused("--task says which task")
     if args.action == "model":
-        blocks.call(dta.cmd_decide, topic=ctx.topic, task=args.task, work=None, by="delegate", model=[args.choice],
-                    quote=quote, no_review=False)
-        plan = dta.read_json(ctx.topic / "plan.json")
-        for t in plan["tasks"]:
-            if t["id"] == args.task or t.get("reviews") in (args.task, "branch"):   # reviewers follow the writer
-                t.pop("rows", None)
-                t.pop("independence", None)
-        dta.write_json(ctx.topic / "plan.json", plan)
+        redecide(ctx, args.task, "delegate", [args.choice], quote)
+    elif args.action == "who":
+        if args.choice not in ("self", "self-no-review", "delegate"):
+            raise Refused("--choice is self, self-no-review or delegate")
+        redecide(ctx, args.task, "self" if args.choice.startswith("self") else "delegate", [], quote,
+                 no_review=args.choice == "self-no-review")
     elif args.action == "slot":
         run_ = dta.last_run(ctx.topic, args.task)
         if not run_ or not (args.choice or "").isdigit():
@@ -245,7 +275,7 @@ def parser():
     p.add_argument("--family", required=True)
     p.add_argument("--model", action="append", default=[])
     p = sub.add_parser("user")
-    p.add_argument("action", choices=["strategy", "model", "stop", "setup", "vendors", "slot", "lang", "scan",
+    p.add_argument("action", choices=["strategy", "model", "who", "stop", "setup", "vendors", "slot", "lang", "scan",
                                       "web"])
     p.add_argument("--url")
     p.add_argument("--question")
@@ -258,6 +288,11 @@ def parser():
     p.add_argument("--quote", required=True)
     p.add_argument("--meaning", required=True)
     p.add_argument("--task")
+    p.add_argument("--scope", choices=["task", "session"])
+    p.add_argument("--by", choices=["self", "self-no-review", "delegate"])
+    p.add_argument("--model")
+    p = sub.add_parser("order-drop")
+    p.add_argument("--order", type=int, required=True)
     p = sub.add_parser("order-memory")
     p.add_argument("--order", type=int, required=True)
     p.add_argument("--choice", choices=["yes", "no"], required=True)
@@ -291,6 +326,8 @@ def run(args):
         return cmd_order(root, args)
     if args.cmd == "order-memory":
         return cmd_order_memory(root, args)
+    if args.cmd == "order-drop":
+        return cmd_order_drop(root, args)
     if args.cmd == "host":
         blocks.call(machine.cmd_host, name=args.name, family=args.family, model=args.model)
         topic = stages_setup.current_topic(blocks.Ctx(root).root)
@@ -336,7 +373,8 @@ def main(argv=None):
     try:
         block = run(args)
         text = blocks.render(block)
-        reminder = orders.block(Path(args.root).resolve())
+        about = re.findall(r"--task (\S+)", block.then or "")     # the orders of a task show only where it is the subject
+        reminder = orders.block(Path(args.root).resolve(), about)
         if reminder:                                   # every block starts again from what the user ordered
             first, _, rest = text.partition("\n")
             text = f"{first}\n{reminder}\n{rest}"

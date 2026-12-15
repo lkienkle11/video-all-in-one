@@ -3,6 +3,7 @@ import argparse
 import datetime as dt
 import os
 import re
+import shlex
 import signal
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import ci
 import dta
 import machine
+import orders
 import steps
 import store
 import timing
@@ -536,6 +538,10 @@ HANDLERS = {"stopped": answer_stopped, "violation": answer_violation, "taste": a
 
 # ---------------------------------------------------------------- commands the blocks name
 def cmd_run(ctx, args):
+    if args.extra_flags:                                 # flags for the worker of this task, until it passes review
+        state = store.topic_state(ctx.topic)
+        state.setdefault("extra_flags", {})[args.task] = shlex.split(args.extra_flags)
+        store.save_topic(ctx.topic, state)
     if args.user_says:                                   # the user ordered this run: it overrides the script's stops
         run = last(ctx, args.task)
         slot = args.slot if args.slot is not None else (run.get("slot", 0) if run else 0)
@@ -597,6 +603,11 @@ def cmd_host_done(ctx, args):
 def cmd_review(ctx, args):
     call(dta.cmd_review, topic=ctx.topic, task=args.task, result=args.result, note=args.note, user_says=None,
          user_accepts=args.user_accepts)
+    if args.result == "passed":                          # what the user ordered for this task ends with it
+        orders.close_task(ctx.root, args.task)
+        state = store.topic_state(ctx.topic)
+        if state.get("extra_flags", {}).pop(args.task, None) is not None:
+            store.save_topic(ctx.topic, state)
     return None
 
 
@@ -634,7 +645,7 @@ def cmd_released(ctx, args):
 
 TASK = (("--task", {"required": True}),)
 COMMANDS = {
-    "run": (cmd_run, TASK + (("--slot", {"type": int}), ("--user-says", {}))), "timer": (cmd_timer, TASK), "done": (cmd_done, TASK),
+    "run": (cmd_run, TASK + (("--slot", {"type": int}), ("--user-says", {}), ("--extra-flags", {}))), "timer": (cmd_timer, TASK), "done": (cmd_done, TASK),
     "handoff": (cmd_handoff, TASK + (("--file", {"required": True}),)),
     "host-done": (cmd_host_done, TASK + (("--exit", {"type": int, "required": True}), ("--log", {}))),
     "review": (cmd_review, TASK + (("--result", {"choices": ["passed", "failed", "correction"], "required": True}),

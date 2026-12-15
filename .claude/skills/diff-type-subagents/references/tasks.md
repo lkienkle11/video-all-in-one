@@ -14,6 +14,7 @@ Shape: [templates/tasks.json](templates/tasks.json). You describe; the script de
 | `review_min`, `review_effort`, `review_model` | optional: minutes (5 to 65), effort and `cli:model` of this task's review |
 | `sensitive`, `needs_design`, `exact_steps: false` | raise the weight |
 | `web`, `deep`, `run` | research needs the web or running commands |
+| `extra_flags` | optional: flags added to this task's worker command only |
 | `skills`, `no_skill_reason`, `ripple_classes` | shown in the table |
 | `irreversible` | what cannot be undone (data, a shipped contract, deleting, production); the user approves it by name |
 

@@ -1576,7 +1576,7 @@ def compose(plan, topic, task, previous, limit=None):
     if not brief.exists():
         raise Refused(f"no brief.md in {brief.parent}")
     text = brief.read_text(encoding="utf-8").strip()
-    parts = [orders.block(topic.parent), context(plan, topic, task), text]
+    parts = [orders.block(topic.parent, [task["id"]]), context(plan, topic, task), text]
     if task["id"] == "RF" and any(t["id"] == "CR" for t in plan["tasks"]):
         parts.append(f"A code review of the whole change ran before you: {topic / 'CR' / 'run.log'}. "
                      "Read it and confirm or reject each of its findings, with your evidence.")
@@ -1619,7 +1619,10 @@ def worker_command(plan, topic, task, slot, prompt, info):
                 return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
         if method.startswith("skill:"):
             prompt = f"Use your skill '{method[6:]}' to perform this review.\n\n{prompt}"
-    return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, web="web" in needs(task))
+    flags = list(task.get("extra_flags", [])) + read_json(topic / "orchestrate.json", default={}).get(
+        "extra_flags", {}).get(task["id"], [])
+    return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, web="web" in needs(task),
+                         extra=flags)
 
 
 def preflight(topic, plan, args, host=None):

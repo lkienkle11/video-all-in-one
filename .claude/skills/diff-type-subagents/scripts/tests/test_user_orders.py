@@ -1,13 +1,19 @@
+import argparse
 import json
 import unittest
+from unittest import mock
 
 from . import helpers
+from .test_orchestrate_plan import TWO
 
+import blocks
 import dta
+import graph
 import machine
 import orchestrate
 import orders
 import stages_run
+from machine import Refused
 
 
 class FreeWorkers(unittest.TestCase):
@@ -79,6 +85,131 @@ class UserOrders(unittest.TestCase):
             self.assertTrue(text.startswith("USER ORDERS (supreme"))
             self.assertIn("chạy luôn", text)
             self.assertNotIn("WORKER RULES", text)
+
+
+class OrderScope(unittest.TestCase):
+    """An order about one task counts for that task only, ends with it, and can be dropped."""
+
+    def test_a_task_order_shows_only_for_its_task(self):
+        with helpers.Project() as p:
+            orders.record(p.root, "task seven only", "T7 runs on codex", task="T7")
+            orders.record(p.root, "the whole session", "everything is quick", scope="session")
+            self.assertNotIn("task seven only", orders.block(p.root))
+            self.assertNotIn("task seven only", orders.block(p.root, ["T8"]))
+            self.assertIn("task seven only", orders.block(p.root, ["T7"]))
+            for tasks in ([], ["T7"], ["T8"]):
+                self.assertIn("the whole session", orders.block(p.root, tasks))
+
+    def test_a_task_order_ends_when_the_task_passes_review(self):
+        with helpers.Project() as p:
+            orders.record(p.root, "t7", "only T7", task="T7")
+            orders.record(p.root, "t8", "only T8", task="T8")
+            self.assertEqual(orders.close_task(p.root, "T7"), 1)
+            self.assertEqual(orders.block(p.root, ["T7"]), "")
+            self.assertIn("t8", orders.block(p.root, ["T8"]))
+
+    def test_an_order_can_be_dropped_and_needs_a_task_for_task_scope(self):
+        with helpers.Project() as p:
+            n = orders.record(p.root, "q", "m", scope="session")
+            orders.drop(p.root, n)
+            self.assertEqual(orders.block(p.root), "")
+            with self.assertRaises(ValueError):
+                orders.record(p.root, "q", "m", scope="task")
+            with self.assertRaises(ValueError):
+                orders.drop(p.root, 99)
+
+    def test_the_commands_scope_and_drop(self):
+        with helpers.Project() as p:
+            p.orch("order", "--quote", "only here", "--meaning", "m", "--task", "T7")
+            self.assertEqual(orders.load(p.root)[0]["scope"], "task")
+            p.orch("order", "--quote", "all session", "--meaning", "m")
+            self.assertEqual(orders.load(p.root)[1]["scope"], "session")
+            self.assertNotIn("only here", p.orch())
+            self.assertIn("all session", p.orch())
+            p.orch("order-drop", "--order", "2")
+            self.assertNotIn("all session", p.orch())
+
+    def test_a_worker_prompt_has_the_orders_of_its_own_task_only(self):
+        with helpers.Project() as p:
+            topic = p.task_list()
+            orders.record(p.root, "only for T1", "t1 thing", task="T1")
+            orders.record(p.root, "only for T2", "t2 thing", task="T2")
+            plan = {"base": str(p.base), "start": dta.git_text(p.base, "rev-parse", "HEAD"), "tasks": [
+                {"id": "T1", "title": "a", "work": "code", "kind": "work", "writes": ["src/a.txt"]}]}
+            (topic / "T1").mkdir(exist_ok=True)
+            (topic / "T1" / "brief.md").write_text("Do it.\n")
+            text, _ = dta.compose(plan, topic, plan["tasks"][0], [], 10)
+            self.assertIn("only for T1", text)
+            self.assertNotIn("only for T2", text)
+
+
+class ExtraFlags(unittest.TestCase):
+    def test_build_adds_the_flags_of_one_task(self):
+        argv = machine.build("claude", "sonnet", "high", "read", "p", extra=["--foo", "bar"])
+        self.assertEqual(argv[argv.index("--foo"):argv.index("--foo") + 2], ["--foo", "bar"])
+        self.assertNotIn("--foo", machine.build("claude", "sonnet", "high", "read", "p"))
+
+    def test_a_task_may_carry_extra_flags_and_they_must_be_texts(self):
+        task = {"id": "T1", "title": "a", "work": "docs", "writes": ["x"], "extra_flags": ["--a", "b"]}
+        self.assertEqual(graph.planned(task)["extra_flags"], ["--a", "b"])
+        with self.assertRaises(Refused):
+            graph.planned({**task, "extra_flags": "--a"})
+
+    def test_the_worker_command_of_a_task_gets_its_flags_from_tasks_json_and_the_run_order(self):
+        with helpers.Project() as p:
+            topic = p.task_list()
+            (topic / "orchestrate.json").write_text(json.dumps({"extra_flags": {"T1": ["--run-flag"]}}))
+            task = {"id": "T1", "kind": "write", "work": "code", "extra_flags": ["--task-flag"],
+                    "rows": [{"cli": "claude", "model": "sonnet", "effort": "high", "mode": "write"}]}
+            with mock.patch.object(machine, "build", return_value=["x"]) as build:
+                dta.worker_command({"base": str(p.base)}, topic, task, 0, "prompt", {})
+            self.assertEqual(build.call_args.kwargs["extra"], ["--task-flag", "--run-flag"])
+
+    def test_run_takes_extra_flags_and_review_passed_clears_them_and_the_orders(self):
+        self.assertEqual(orchestrate.parser().parse_args(
+            ["run", "--topic", "t", "--task", "T1", "--extra-flags", "--a b"]).extra_flags, "--a b")
+        with helpers.Project() as p:
+            topic = p.task_list()
+            (topic / "orchestrate.json").write_text(json.dumps({"extra_flags": {"T1": ["--a"], "T2": ["--b"]}}))
+            orders.record(p.root, "q", "m", task="T1")
+            ctx = blocks.Ctx(p.root)
+            ctx.topic = topic
+            with mock.patch.object(dta, "cmd_review"):
+                stages_run.cmd_review(ctx, argparse.Namespace(task="T1", result="passed", note="n", user_accepts=None))
+            self.assertEqual(json.loads((topic / "orchestrate.json").read_text())["extra_flags"], {"T2": ["--b"]})
+            self.assertEqual(orders.block(p.root, ["T1"]), "")
+
+
+class WhoByMouth(unittest.TestCase):
+    """The user changes who does one task: the script switches that task and leaves the others alone."""
+
+    def test_user_who_switches_one_task_to_the_agent(self):
+        with helpers.Project() as p:
+            topic = p.task_list("2026-01-01-test", *TWO)
+            p.orch()
+            p.orch("answer", "--choice", "delegate", "--quote", "other AIs do it")
+            out = p.orch("user", "who", "--task", "T1", "--choice", "self", "--quote", "T1 mày làm")
+            self.assertNotIn("REFUSED", out)
+            data = json.loads((topic / "decisions.json").read_text())
+            self.assertEqual(data["task"]["T1"]["by"], "self")
+            self.assertNotEqual(data["task"].get("T2", {}).get("by"), "self")
+
+    def test_order_by_self_records_the_order_and_switches_the_task(self):
+        with helpers.Project() as p:
+            topic = p.task_list("2026-01-01-test", *TWO)
+            p.orch()
+            p.orch("answer", "--choice", "delegate", "--quote", "other AIs do it")
+            out = p.orch("order", "--task", "T1", "--by", "self", "--quote", "T1 mày làm",
+                         "--meaning", "the agent does T1 itself, the script keeps the rest")
+            self.assertNotIn("REFUSED", out)
+            self.assertEqual(orders.load(p.root)[0]["scope"], "task")
+            self.assertEqual(json.loads((topic / "decisions.json").read_text())["task"]["T1"]["by"], "self")
+
+    def test_order_by_needs_a_task(self):
+        with helpers.Project() as p:
+            p.task_list("2026-01-01-test", *TWO)
+            self.assertIn("REFUSED", p.orch("order", "--by", "self", "--quote", "x", "--meaning", "y"))
+            self.assertEqual(orders.block(p.root), "")
 
 
 class RunByOrder(unittest.TestCase):

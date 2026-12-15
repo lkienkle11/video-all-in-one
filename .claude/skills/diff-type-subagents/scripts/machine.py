@@ -206,7 +206,7 @@ def extras(spec, model):
     return list(spec.get("extra", [])) + list(spec.get("model_extra", {}).get(model, []))
 
 
-def build(cli, model, effort, mode, prompt, web=False):
+def build(cli, model, effort, mode, prompt, web=False, extra=None):
     """The exact argv of a worker. Nobody types flags by hand. Workers have free permissions: no tool list."""
     spec = adapter(cli)
     binary = registry()["scan"].get(cli, {}).get("path") or spec["binary"]
@@ -217,7 +217,7 @@ def build(cli, model, effort, mode, prompt, web=False):
         "global": list(spec.get("global", [])) + (spec.get("web", {}).get("global", []) if web else []),
         "web": spec.get("web", {}).get("args", []) if web else [],
         "effort": effort_args(spec, model, eff),
-        "special": extras(spec, model) + [f for f in default_flags(cli) if f not in spec["modes"][mode]],
+        "special": extras(spec, model) + [f for f in default_flags(cli) if f not in spec["modes"][mode]] + list(extra or []),
     }
     argv = fill(spec["argv"], values)
     return argv

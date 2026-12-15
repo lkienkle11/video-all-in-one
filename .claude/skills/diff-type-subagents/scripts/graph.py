@@ -7,7 +7,7 @@ import timing
 from machine import TIERS, Refused
 
 CARRIED = ("rows", "by", "why", "no_sibling_reason", "no_cross_reason", "no_review_reason", "independence")
-OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of", "effort", "review_model", "review_effort", "review_min")
+OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of", "effort", "review_model", "review_effort", "review_min", "extra_flags")
 KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setup_command", "skill_resolution",
         "delivery", "server_route", "server_wait_s", "no_final_review_reason", "lang")
 
@@ -118,6 +118,9 @@ def planned(task):
         if task.get(key) is not None and task[key] not in steps.EFFORTS:
             raise Refused(f"{tid}: '{key}' must be one of {steps.EFFORTS}")
     minutes(tid, "review_min", task.get("review_min"))
+    if task.get("extra_flags") is not None and not (isinstance(task["extra_flags"], list)
+                                                    and all(isinstance(f, str) for f in task["extra_flags"])):
+        raise Refused(f"{tid}: 'extra_flags' is a list of texts, the flags added to this task's worker command")
     out.update({k: task[k] for k in OPTIONAL if task.get(k)})
     return out
 
