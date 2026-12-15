@@ -665,6 +665,7 @@ def cmd_probe(a):
         if data["models"][key].get("version") != result["version"]:
             data["models"][key]["passed"] = []
         data["models"][key].update(result, confirmed=False)
+        data["models"][key].pop("vouched", None)
         if result["status"] == "auth":
             data["scan"][cli]["login"] = "no"
             dead.add(cli)
@@ -673,6 +674,28 @@ def cmd_probe(a):
         print(f"  {result['status']}: read={c['read']} write={c['write']} run={c['run']} web={c['web']}"
               + (f"  ({result['detail']})" if result["detail"] else ""))
     print("NEXT: machine.py report")
+
+
+def cmd_vouch(a):
+    """The user takes responsibility: the waiting CLI models are used without a test."""
+    if not a.quote or len(a.quote.strip()) < 2:
+        raise Refused("using untested models is the user's decision: pass --quote \"<their words>\"")
+    data = registry()
+    for key in [k for k in pending(data) if not k.startswith("host:")]:
+        cli = key.split(":")[0]
+        _, seen, _ = refresh(data, cli)
+        if not seen["installed"] or seen["login"] == "no":
+            print(f"{key}: skipped, {cli} is not logged in")
+            continue
+        model = data["models"][key]
+        caps = model.get("caps") or {}
+        if not caps or model["status"] in ("untested", "unknown", "auth"):    # nothing was proven either way
+            caps = {"read": "yes", "read_outside": "untested", "run_read": "yes", "write": "yes", "run": "yes",
+                    "web": "untested"}
+        model.update(status="usable", caps=caps, version=seen["version"], flags=default_flags(cli), detail="",
+                     confirmed=bool(model.get("confirm_quote")), vouched={"quote": a.quote, "at": now()})
+        print(f"{key}: used without a test, on the user's word")
+    save_data("machine.json", data)
 
 
 def cmd_host_probe(a):
@@ -746,7 +769,7 @@ def cmd_report(a):
                                      "auth": f"sign in again: {hint}", "stale": "updated, test again",
                                      "untested": "not tested yet", "unusable": "cannot read or write"}[info["status"]])
             continue
-        note = []
+        note = ["not tested (the user vouched)"] if m.get("vouched") else []
         if default_flags(cli):
             same = sorted(m.get("flags", [])) == sorted(default_flags(cli))
             note.append("⚠ runs with: " + " ".join(default_flags(cli)) if same else "test again: flags changed")
