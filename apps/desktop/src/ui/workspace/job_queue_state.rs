@@ -1,5 +1,6 @@
 use super::AppState;
 use crate::commands::repeat::effective_state;
+use crate::diagnostics::LatestFailure;
 use gpui_kit::Context;
 use std::{
     collections::{HashMap, HashSet},
@@ -351,13 +352,20 @@ impl AppState {
             }
         }
         if let Some((report, report_for_existing_failed)) = failed_report {
-            let row = self.ensure_job_row(id);
-            if report_for_existing_failed {
-                row.failure_seq = row.failure_seq.saturating_add(1);
-                row.error = None;
-                row.failure_kind = None;
+            if !report.rejected_command {
+                self.latest_failure = Some(LatestFailure {
+                    kind: report.kind,
+                    stage: report.stage,
+                    duration: report.duration,
+                });
+                let row = self.ensure_job_row(id);
+                if report_for_existing_failed {
+                    row.failure_seq = row.failure_seq.saturating_add(1);
+                    row.error = None;
+                    row.failure_kind = None;
+                }
+                row.failure = Some(report);
             }
-            row.failure = Some(report);
         }
     }
 

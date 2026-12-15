@@ -96,6 +96,9 @@ impl WorkspaceView {
         let export =
             cx.new(|cx| export_panel::ExportPanel::new(s, set, editor.clone(), window, cx));
         let focus = timeline::delete::init(&timeline, window, cx);
+        settings.update(cx, |settings, _| {
+            settings.diagnostics_state = Some(state.downgrade());
+        });
         ToastCenter::set_language(window, settings.read(cx).language(), cx);
         let subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {

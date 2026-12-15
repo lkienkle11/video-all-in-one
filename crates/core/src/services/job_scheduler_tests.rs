@@ -220,6 +220,7 @@ async fn failed_event_carries_stage_and_numbers() {
                 kind: FailureKind::DurationMismatch,
                 stage: FailureStage::Verification,
                 duration,
+                rejected_command: false,
             }
         ))
     );

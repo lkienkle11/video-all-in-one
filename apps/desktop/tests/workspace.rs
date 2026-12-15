@@ -357,6 +357,7 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
                 kind: FailureKind::DiskFull,
                 stage: FailureStage::Execution,
                 duration: None,
+                rejected_command: false,
             },
         ),
     ] {
