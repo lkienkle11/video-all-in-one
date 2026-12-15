@@ -198,7 +198,12 @@ impl JobScheduler {
                     })),
                 }
             })()
-            .map_err(|error| FailureReport::unknown(error.to_string()))
+            .map_err(|error| match error {
+                StoreError::InvalidTransition(_) => {
+                    FailureReport::rejected_command(error.to_string())
+                }
+                other => FailureReport::unknown(other.to_string()),
+            })
         });
     }
 }
@@ -360,5 +365,6 @@ fn report_from_failure(error: RunFailure) -> FailureReport {
         kind: error.kind,
         stage: error.stage,
         duration: error.duration,
+        rejected_command: false,
     }
 }

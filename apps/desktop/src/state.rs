@@ -8,6 +8,7 @@ use crate::{
         batch::BatchInput,
         export::{error_key, submit_reexport, Reexport, Submitted},
     },
+    diagnostics::{LatestFailure, SourceSummary},
     ui::{
         toast::{notify_titled, ToastLevel},
         workspace::ask_export_again,
@@ -26,6 +27,7 @@ use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
 use vaio_core::i18n::{tr, Language, Text};
 use vaio_core::{
     domain::{
+        export::OutputFormat,
         job::{JobId, JobState},
         media::MediaInfo,
         time::TimeUnit,
@@ -86,6 +88,7 @@ pub struct AppState {
     job_store: Option<Arc<dyn JobStore>>,
     drafts: HashMap<PathBuf, SourceDraft>,
     import_revision: u64,
+    latest_failure: Option<LatestFailure>,
 }
 impl AppState {
     pub fn new(
@@ -110,6 +113,7 @@ impl AppState {
             job_store: None,
             drafts: HashMap::new(),
             import_revision: 0,
+            latest_failure: None,
         }
     }
     pub fn runtime(&self) -> &Handle {
@@ -140,6 +144,9 @@ impl AppState {
     pub fn jobs(&self) -> &[JobRow] {
         &self.jobs
     }
+    pub fn latest_failure(&self) -> Option<LatestFailure> {
+        self.latest_failure
+    }
     /// Exports that are queued or currently running.
     pub fn running_job_count(&self) -> usize {
         self.jobs
@@ -168,6 +175,32 @@ impl AppState {
         self.sources
             .iter()
             .find(|source| Some(&source.path) == self.selected.as_ref())
+    }
+    pub(crate) fn support_source(&self) -> Option<SourceSummary> {
+        let source = self.selected()?;
+        let info = source.info();
+        let default = SourceDraft::default();
+        let draft = self.draft(source.path()).unwrap_or(&default);
+        // FFprobe reports container aliases. Prefer the extension only if it matches an alias.
+        let extension = source.path().extension().and_then(|value| value.to_str());
+        let container = info
+            .container
+            .split(',')
+            .find(|alias| extension.is_some_and(|value| alias.eq_ignore_ascii_case(value)))
+            .unwrap_or_else(|| info.container.split(',').next().unwrap_or_default());
+        let video = info.video.as_ref();
+        Some(SourceSummary {
+            container: container.to_owned(),
+            duration_ms: info.duration.0,
+            video_codec: video.map(|video| video.codec.clone()),
+            width: video.map(|video| video.width),
+            height: video.map(|video| video.height),
+            frame_rate: video.and_then(|video| video.frame_rate),
+            audio_codec: info.audio.first().map(|audio| audio.codec.clone()),
+            format: draft.format,
+            cut: (draft.format != OutputFormat::Wav).then_some(draft.cut),
+            export: draft.mode,
+        })
     }
     pub fn with_scheduler(mut self, scheduler: Arc<JobScheduler>) -> Self {
         self.scheduler = Some(scheduler);
@@ -312,4 +345,55 @@ pub(crate) fn spawn_reexport(
             });
         })
         .detach();
+}
+
+#[tokio::test]
+async fn scheduler_failure_reaches_diagnostics() {
+    use crate::diagnostics::{diagnostics_text, Diagnostics};
+    use vaio_core::{
+        domain::job::{DurationEvidence, FailureKind, FailureStage},
+        ports::events::FailureReport,
+    };
+
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(tokio::runtime::Handle::current(), None, rx);
+    state.apply_event(JobEvent::Failed(
+        JobId(1),
+        FailureReport {
+            kind: FailureKind::KeyframeUnavailable,
+            stage: FailureStage::Planning,
+            ..FailureReport::unknown("first failure".into())
+        },
+    ));
+    assert_eq!(
+        state.latest_failure().unwrap().kind,
+        FailureKind::KeyframeUnavailable
+    );
+    state.apply_event(JobEvent::Failed(
+        JobId(2),
+        FailureReport {
+            kind: FailureKind::DurationMismatch,
+            stage: FailureStage::Verification,
+            duration: Some(DurationEvidence {
+                expected_ms: 2000,
+                measured_ms: 3400,
+                lower_ms: 1860,
+                upper_ms: 2140,
+            }),
+            ..FailureReport::unknown("ffmpeg -i /Users/x/secret.mp4: raw tool error".into())
+        },
+    ));
+    let text = diagnostics_text(&Diagnostics {
+        version: "0.5.1",
+        os: "macos",
+        os_version: None,
+        arch: "aarch64",
+        source: None,
+        audio: None,
+        failure: state.latest_failure(),
+    });
+    assert_eq!(text, concat!(
+        "Video All-in-One 0.5.1\nSystem: macos\nArchitecture: aarch64\nSound: no video loaded\n",
+        "stage: verification\nreason: duration_mismatch\nexpected_ms: 2000\nmeasured_ms: 3400\nlower_ms: 1860\nupper_ms: 2140\n",
+    ));
 }

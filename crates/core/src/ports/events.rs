@@ -9,16 +9,27 @@ pub struct FailureReport {
     pub kind: FailureKind,
     pub stage: FailureStage,
     pub duration: Option<DurationEvidence>,
+    /// True when the scheduler rejected an invalid command rather than reporting a job or store failure.
+    pub rejected_command: bool,
 }
 
 impl FailureReport {
-    /// A storage or command failure with no adapter-specific evidence.
+    /// A storage or execution failure with no adapter-specific evidence.
     pub fn unknown(message: String) -> Self {
         Self {
             message,
             kind: FailureKind::Unknown,
             stage: FailureStage::Unknown,
             duration: None,
+            rejected_command: false,
+        }
+    }
+
+    /// A command rejected because the job state did not permit it.
+    pub fn rejected_command(message: String) -> Self {
+        Self {
+            rejected_command: true,
+            ..Self::unknown(message)
         }
     }
 }

@@ -2,7 +2,8 @@
 
 use super::settings::{label, SettingsView};
 use crate::{
-    diagnostics::{diagnostics_text, last_audio},
+    diagnostics::{diagnostics_text, last_audio, os_version, Diagnostics},
+    state::AppState,
     ui::{
         theme,
         toast::{notify, ToastLevel},
@@ -276,22 +277,43 @@ pub(crate) fn apply_error_scroll(
 }
 
 /// Renders the support diagnostics copy button.
-pub(crate) fn diagnostics_button(language: Language) -> impl IntoElement {
+pub(crate) fn diagnostics_button(
+    language: Language,
+    state: Option<gpui_kit::WeakEntity<AppState>>,
+) -> impl IntoElement {
     Button::new("settings-copy-diagnostics")
         .label(tr(language, Text::SettingsCopyDiagnostics))
         .on_click(move |_, window, cx| {
-            let text = diagnostics_text(
-                env!("CARGO_PKG_VERSION"),
-                std::env::consts::OS,
-                last_audio().as_ref(),
-            );
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            notify(
-                window,
-                cx,
-                ToastLevel::Success,
-                tr(language, Text::SettingsDiagnosticsCopied),
-            );
+            let state = state.as_ref().and_then(|state| state.upgrade());
+            let source = state.as_ref().and_then(|s| s.read(cx).support_source());
+            let failure = state.as_ref().and_then(|s| s.read(cx).latest_failure());
+            let audio = last_audio();
+            let version = cx.background_executor().spawn(async {
+                static OS_VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+                OS_VERSION.get_or_init(os_version).clone()
+            });
+            window
+                .spawn(cx, async move |cx| {
+                    let text = diagnostics_text(&Diagnostics {
+                        version: env!("CARGO_PKG_VERSION"),
+                        os: std::env::consts::OS,
+                        os_version: version.await,
+                        arch: std::env::consts::ARCH,
+                        source,
+                        audio: audio.as_ref(),
+                        failure,
+                    });
+                    let _ = cx.update(|window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        notify(
+                            window,
+                            cx,
+                            ToastLevel::Success,
+                            tr(language, Text::SettingsDiagnosticsCopied),
+                        );
+                    });
+                })
+                .detach();
         })
 }
 

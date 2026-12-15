@@ -783,6 +783,7 @@ fn fifty_failed_jobs_are_summarized_in_one_toast(cx: &mut TestAppContext) {
                     kind: FailureKind::DiskFull,
                     stage: FailureStage::Execution,
                     duration: None,
+                    rejected_command: false,
                 },
             ),
         ] {
@@ -910,6 +911,7 @@ fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_sch
                 kind: FailureKind::DiskFull,
                 stage: FailureStage::Execution,
                 duration: None,
+                rejected_command: false,
             },
         ))
         .unwrap();

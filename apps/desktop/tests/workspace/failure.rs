@@ -333,6 +333,7 @@ async fn row_percent_is_absent_while_failure_evidence_is_retained() {
             lower_ms: 14_866,
             upper_ms: 15_133,
         }),
+        rejected_command: false,
     };
     state.apply_event(JobEvent::Progress(id, 0.999999));
     state.apply_event(JobEvent::StateChanged(id, JobState::Failed));
@@ -1147,6 +1148,7 @@ async fn failed_report_without_state_change_notifies_and_updates_already_failed_
             kind: FailureKind::DiskFull,
             stage: FailureStage::Execution,
             duration: None,
+            rejected_command: false,
         },
     ))
     .unwrap();
@@ -1178,6 +1180,7 @@ async fn failed_report_without_state_change_notifies_and_updates_already_failed_
             kind: FailureKind::NoPermission,
             stage: FailureStage::Finalization,
             duration: None,
+            rejected_command: false,
         },
     ))
     .unwrap();
@@ -1469,4 +1472,280 @@ async fn failed_retry_from_row_toast_and_repeat_export_notify_and_stay_retryable
     }
     assert_eq!(store.get(id).unwrap().job.state(), JobState::Succeeded);
     assert_eq!(store.list().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn rejected_command_failed_event_does_not_overwrite_latest_failure() {
+    use vaio_core::{
+        domain::job::{DurationEvidence, FailureStage},
+        ports::events::FailureReport,
+        services::job_scheduler::NewJob,
+    };
+
+    let dir = directory("rejected-command-diagnostics");
+    let store = Arc::new(SqliteJobStore::new(
+        Database::open(&dir.join("jobs.db")).unwrap(),
+    ));
+    let gate = Arc::new(Semaphore::new(0));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let scheduler = JobScheduler::new(
+        store.clone(),
+        Arc::new(ControlledRunner {
+            gate,
+            faults: Arc::new(ControlledFaults::default()),
+        }),
+        EventSender(tx),
+        Limits {
+            downloads: 0,
+            encodes: 0,
+        },
+    );
+    let (_state_tx, state_rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(tokio::runtime::Handle::current(), None, state_rx)
+        .with_job_store(store.clone());
+
+    let failed_id = store
+        .insert(JobKind::Cut, &export_payload_json("/tmp/failed.mp4"))
+        .unwrap();
+    store
+        .transition(failed_id, JobState::Running, None)
+        .unwrap();
+    store
+        .transition_with_failure_kind(
+            failed_id,
+            JobState::Failed,
+            Some("export duration differs from expected"),
+            Some(FailureKind::DurationMismatch),
+        )
+        .unwrap();
+    let evidence = DurationEvidence {
+        expected_ms: 15_000,
+        measured_ms: 16_074,
+        lower_ms: 14_866,
+        upper_ms: 15_133,
+    };
+    state.apply_event(JobEvent::StateChanged(failed_id, JobState::Failed));
+    state.apply_event(JobEvent::Failed(
+        failed_id,
+        FailureReport {
+            message: "export duration differs from expected".into(),
+            kind: FailureKind::DurationMismatch,
+            stage: FailureStage::Verification,
+            duration: Some(evidence),
+            rejected_command: false,
+        },
+    ));
+
+    let queued_id = scheduler
+        .submit(NewJob {
+            kind: JobKind::Cut,
+            payload: export_payload_json("/tmp/queued.mp4"),
+        })
+        .unwrap();
+    // Retry on a Queued row and Cancel on a Failed row are both rejected commands.
+    scheduler.retry(queued_id);
+    scheduler.cancel(failed_id);
+
+    let mut failed_events = 0;
+    while failed_events < 2 {
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if matches!(event, JobEvent::Failed(_, _)) {
+            failed_events += 1;
+        }
+        state.apply_event(event);
+    }
+
+    let latest = state.latest_failure().unwrap();
+    assert_eq!(latest.kind, FailureKind::DurationMismatch);
+    assert_eq!(latest.stage, FailureStage::Verification);
+    assert_eq!(latest.duration, Some(evidence));
+    let queued_row = state
+        .jobs()
+        .iter()
+        .find(|row| row.id() == queued_id)
+        .unwrap();
+    assert_eq!(queued_row.state(), Some(JobState::Queued));
+    assert_eq!(queued_row.failure(), None);
+}
+
+#[tokio::test]
+async fn unknown_export_failure_on_failed_job_is_still_recorded() {
+    use vaio_core::{domain::job::FailureStage, ports::events::FailureReport};
+
+    let (_, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(tokio::runtime::Handle::current(), None, rx);
+
+    state.apply_event(JobEvent::StateChanged(JobId(203), JobState::Failed));
+    state.apply_event(JobEvent::Failed(
+        JobId(203),
+        FailureReport {
+            message: "verification failed".into(),
+            kind: FailureKind::DurationMismatch,
+            stage: FailureStage::Verification,
+            duration: None,
+            rejected_command: false,
+        },
+    ));
+
+    state.apply_event(JobEvent::StateChanged(JobId(204), JobState::Failed));
+    state.apply_event(JobEvent::Failed(
+        JobId(204),
+        FailureReport::unknown("unexpected export error".into()),
+    ));
+
+    let latest = state.latest_failure().unwrap();
+    assert_eq!(latest.kind, FailureKind::Unknown);
+    assert_eq!(latest.stage, FailureStage::Unknown);
+    assert_eq!(latest.duration, None);
+}
+
+struct FailingClosingWriteStore {
+    inner: Arc<SqliteJobStore>,
+    fail_closing: AtomicBool,
+}
+
+impl JobStore for FailingClosingWriteStore {
+    fn insert(&self, kind: JobKind, payload: &str) -> Result<JobId, vaio_core::ports::StoreError> {
+        self.inner.insert(kind, payload)
+    }
+    fn get(&self, id: JobId) -> Result<StoredJob, vaio_core::ports::StoreError> {
+        self.inner.get(id)
+    }
+    fn list(&self) -> Result<Vec<StoredJob>, vaio_core::ports::StoreError> {
+        self.inner.list()
+    }
+    fn transition_with_failure_kind(
+        &self,
+        id: JobId,
+        to: JobState,
+        error: Option<&str>,
+        failure_kind: Option<FailureKind>,
+    ) -> Result<(), vaio_core::ports::StoreError> {
+        if self.fail_closing.load(Ordering::SeqCst)
+            && matches!(
+                to,
+                JobState::Succeeded | JobState::Failed | JobState::Cancelled
+            )
+        {
+            return Err(vaio_core::ports::StoreError::Backend(
+                "closing write failed".into(),
+            ));
+        }
+        self.inner
+            .transition_with_failure_kind(id, to, error, failure_kind)
+    }
+    fn recover_interrupted(&self) -> Result<Vec<JobId>, vaio_core::ports::StoreError> {
+        self.inner.recover_interrupted()
+    }
+    fn claim_next(&self) -> Result<Option<StoredJob>, vaio_core::ports::StoreError> {
+        self.inner.claim_next()
+    }
+    fn list_by_state(
+        &self,
+        state: JobState,
+    ) -> Result<Vec<StoredJob>, vaio_core::ports::StoreError> {
+        self.inner.list_by_state(state)
+    }
+}
+
+#[tokio::test]
+async fn schedule_store_write_failure_on_running_job_reaches_support_text() {
+    use vaio_desktop::diagnostics::{diagnostics_text, Diagnostics};
+
+    let dir = directory("schedule-closing-write-fail");
+    let inner = Arc::new(SqliteJobStore::new(
+        Database::open(&dir.join("jobs.db")).unwrap(),
+    ));
+    let store = Arc::new(FailingClosingWriteStore {
+        inner,
+        fail_closing: AtomicBool::new(false),
+    });
+    let gate = Arc::new(Semaphore::new(0));
+    let faults = Arc::new(ControlledFaults::default());
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let scheduler = JobScheduler::new(
+        store.clone(),
+        Arc::new(ControlledRunner {
+            gate: gate.clone(),
+            faults,
+        }),
+        EventSender(tx),
+        Limits {
+            downloads: 1,
+            encodes: 1,
+        },
+    );
+    let (_state_tx, state_rx) = mpsc::unbounded_channel();
+    let mut state = AppState::new(tokio::runtime::Handle::current(), None, state_rx)
+        .with_job_store(store.clone());
+
+    let id = scheduler
+        .submit(vaio_core::services::job_scheduler::NewJob {
+            kind: JobKind::Cut,
+            payload: export_payload_json("/tmp/running.mp4"),
+        })
+        .unwrap();
+
+    // Wait until the job is Running and apply those events so the row is Running.
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let is_running =
+            matches!(event, JobEvent::StateChanged(eid, JobState::Running) if eid == id);
+        state.apply_event(event);
+        if is_running {
+            break;
+        }
+    }
+
+    // Also place a prior failure first so we prove the closing write failure overwrites it.
+    let prior_id = JobId(999);
+    state.apply_event(JobEvent::StateChanged(prior_id, JobState::Failed));
+    state.apply_event(JobEvent::Failed(
+        prior_id,
+        vaio_core::ports::events::FailureReport {
+            message: "prior".into(),
+            kind: FailureKind::DurationMismatch,
+            stage: vaio_core::domain::job::FailureStage::Verification,
+            duration: None,
+            rejected_command: false,
+        },
+    ));
+
+    store.fail_closing.store(true, Ordering::SeqCst);
+    gate.add_permits(1);
+
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let is_failed = matches!(event, JobEvent::Failed(eid, _) if eid == id);
+        state.apply_event(event);
+        if is_failed {
+            break;
+        }
+    }
+
+    let row = state.jobs().iter().find(|row| row.id() == id).unwrap();
+    assert_eq!(row.state(), Some(JobState::Running));
+    assert!(
+        row.failure().is_some(),
+        "real schedule() failure must be kept on Running row"
+    );
+    let text = diagnostics_text(&Diagnostics {
+        version: "0.5.1",
+        os: "macos",
+        os_version: None,
+        arch: "aarch64",
+        source: None,
+        audio: None,
+        failure: state.latest_failure(),
+    });
+    assert!(text.contains("stage: unknown\nreason: unknown\n"), "{text}");
 }

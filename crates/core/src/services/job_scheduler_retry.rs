@@ -37,10 +37,12 @@ impl JobScheduler {
         self.inner.command(id, move |queue| {
             let result = (|| -> Result<(), FailureReport> {
                 let unknown = |error: StoreError| FailureReport::unknown(error.to_string());
+                let rejected =
+                    |error: StoreError| FailureReport::rejected_command(error.to_string());
                 let mut active = queue.lock().map_err(unknown)?;
                 let mut job = queue.store.get(id).map_err(unknown)?.job;
                 if job.state() != JobState::Failed {
-                    return Err(unknown(StoreError::InvalidTransition(InvalidTransition {
+                    return Err(rejected(StoreError::InvalidTransition(InvalidTransition {
                         from: job.state(),
                         to: JobState::Queued,
                     })));
@@ -54,7 +56,7 @@ impl JobScheduler {
                     .transition(id, JobState::Queued, None)
                     .map_err(unknown)?;
                 job.transition(JobState::Queued, None)
-                    .map_err(|error| unknown(StoreError::InvalidTransition(error)))?;
+                    .map_err(|error| rejected(StoreError::InvalidTransition(error)))?;
                 // Stored as Queued: unlist before the job can run or report anything.
                 drop(pending);
                 queue
@@ -182,11 +184,43 @@ mod tests {
                     assert_eq!(report.kind, FailureKind::NoPermission);
                     assert_eq!(report.stage, FailureStage::Finalization);
                     assert_eq!(report.message, "could not read export output folder");
+                    assert!(!report.rejected_command);
                     break;
                 }
             }
         }
         assert!(h.scheduler.retrying().is_empty());
         assert_eq!(h.store.get(id).unwrap().job.state(), JobState::Failed);
+    }
+
+    #[tokio::test]
+    async fn rejected_commands_mark_failure_report_as_rejected() {
+        use crate::ports::events::JobEvent;
+
+        let mut h = Harness::new();
+        let queued_id = h.scheduler.submit(work(JobKind::Cut)).unwrap();
+        let run = h.started().await;
+        h.scheduler.retry(queued_id);
+        let report = loop {
+            if let JobEvent::Failed(eid, report) = bounded(h.events.recv()).await.unwrap() {
+                if eid == queued_id {
+                    break report;
+                }
+            }
+        };
+        assert!(report.rejected_command);
+
+        run.finish.send(Outcome::Error).ok().unwrap();
+        h.state(queued_id, JobState::Failed).await;
+        h.failed(queued_id).await;
+        h.scheduler.cancel(queued_id);
+        let report = loop {
+            if let JobEvent::Failed(eid, report) = bounded(h.events.recv()).await.unwrap() {
+                if eid == queued_id {
+                    break report;
+                }
+            }
+        };
+        assert!(report.rejected_command);
     }
 }

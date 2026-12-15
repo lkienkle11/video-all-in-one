@@ -83,6 +83,13 @@ impl MpvPlayer {
                 if !audio {
                     init.set_option("ao", "null")?;
                 }
+                #[cfg(debug_assertions)]
+                if let Some(device) = std::env::var("VAIO_AUDIO_DEVICE")
+                    .ok()
+                    .filter(|device| audio && !device.is_empty())
+                {
+                    init.set_option("audio-device", device.as_str())?;
+                }
                 if let Some(path) = log_file {
                     if let Some(text) = path.to_str() {
                         init.set_option("log-file", text)?;
@@ -293,11 +300,19 @@ impl VideoPlayer for MpvPlayer {
     fn audio_report(&self) -> Option<AudioReport> {
         self.info.as_ref()?;
         let text = |name: &str| self.mpv.get_property::<String>(name).ok();
+        let number = |name: &str| u32::try_from(self.mpv.get_property::<i64>(name).ok()?).ok();
+        let rate = number("audio-params/samplerate");
+        let channels = number("audio-params/channel-count");
+        let params = (rate.is_some() || channels.is_some()).then(|| {
+            format!(
+                "{} Hz {}",
+                rate.unwrap_or_default(),
+                channels.unwrap_or_default()
+            )
+        });
         Some(AudioReport {
             codec: text("audio-codec-name"),
-            params: text("audio-params/samplerate")
-                .zip(text("audio-params/hr-channels"))
-                .map(|(rate, layout)| format!("{rate} Hz {layout}")),
+            params,
             output: text("current-ao"),
             device: text("audio-device"),
         })
