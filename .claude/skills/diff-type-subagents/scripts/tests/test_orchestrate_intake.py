@@ -74,6 +74,35 @@ class Untested(unittest.TestCase):
             p.orch()
             self.assertEqual(p.pending()["id"], "confirm")
 
+    def test_skipping_holds_for_the_topic_it_was_said_in_and_no_longer(self):
+        with helpers.Project() as p:
+            p.orch("new", "--topic", "2026-01-01-a")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            outdate(p, "fake:m1", status="stale", version="fake 0.9.0", confirm_quote="ok")
+            p.orch()
+            p.orch("answer", "--choice", "skip", "--quote", "only for this one")
+            self.assertNotIn("Models to test", p.orch())
+            self.assertEqual(registry(p)["models"]["fake:m1"]["status"], "usable")
+            p.orch("new", "--topic", "2026-01-02-b")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            self.assertIn("Models to test", p.orch())
+            model = registry(p)["models"]["fake:m1"]
+            self.assertEqual((model["status"], model["version"], model["confirmed"]), ("stale", "fake 0.9.0", False))
+            self.assertNotIn("vouched", model)
+
+    def test_skipping_before_any_topic_goes_to_the_first_topic_only(self):
+        with helpers.Project() as p:
+            outdate(p, "fake:m1", status="untested", caps={}, tier="Small")
+            p.orch()
+            p.orch("answer", "--choice", "skip", "--quote", "trust me")
+            p.orch("new", "--topic", "2026-01-01-a")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            self.assertNotIn("Models to test", p.orch())
+            p.orch("new", "--topic", "2026-01-02-b")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            self.assertIn("Models to test", p.orch())
+            self.assertEqual(registry(p)["models"]["fake:m1"]["status"], "untested")
+
     def test_refusing_the_test_names_the_skip_choice(self):
         with helpers.Project() as p:
             outdate(p, "fake:m1", status="stale")

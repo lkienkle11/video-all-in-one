@@ -676,8 +676,11 @@ def cmd_probe(a):
     print("NEXT: machine.py report")
 
 
+VOUCH_KEPT = ("status", "caps", "version", "flags", "detail", "confirmed")
+
+
 def cmd_vouch(a):
-    """The user takes responsibility: the waiting CLI models are used without a test."""
+    """The user takes responsibility: the waiting CLI models are used without a test, for one topic."""
     if not a.quote or len(a.quote.strip()) < 2:
         raise Refused("using untested models is the user's decision: pass --quote \"<their words>\"")
     data = registry()
@@ -688,14 +691,32 @@ def cmd_vouch(a):
             print(f"{key}: skipped, {cli} is not logged in")
             continue
         model = data["models"][key]
+        before = {k: model.get(k) for k in VOUCH_KEPT}
         caps = model.get("caps") or {}
         if not caps or model["status"] in ("untested", "unknown", "auth"):    # nothing was proven either way
             caps = {"read": "yes", "read_outside": "untested", "run_read": "yes", "write": "yes", "run": "yes",
                     "web": "untested"}
         model.update(status="usable", caps=caps, version=seen["version"], flags=default_flags(cli), detail="",
-                     confirmed=bool(model.get("confirm_quote")), vouched={"quote": a.quote, "at": now()})
+                     confirmed=bool(model.get("confirm_quote")),
+                     vouched={"quote": a.quote, "at": now(), "topic": a.topic, "before": before})
         print(f"{key}: used without a test, on the user's word")
     save_data("machine.json", data)
+
+
+def expire_vouched(topic):
+    """A skipped test counts for one topic only: under another one the model is what it was before."""
+    data, changed = registry(), False
+    for model in data["models"].values():
+        vouched = model.get("vouched")
+        if not vouched or vouched["topic"] == topic:
+            continue
+        if vouched["topic"] is None:          # said before any topic was open: the first one gets it
+            vouched["topic"] = topic
+        else:
+            model.update(model.pop("vouched")["before"])
+        changed = True
+    if changed:
+        save_data("machine.json", data)
 
 
 def cmd_host_probe(a):
