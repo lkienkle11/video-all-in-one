@@ -17,6 +17,10 @@ impl Drop for ProbeGuard {
     }
 }
 
+fn needs_keyframes(source: &Path, mode: ExportMode) -> bool {
+    reencode_flags(source, mode, &[false]) != reencode_flags(source, mode, &[true])
+}
+
 impl ExportPanel {
     pub(super) fn clear_probe_task(&mut self) {
         if self.probe_task.take().is_some() {
@@ -57,6 +61,12 @@ impl ExportPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let current_ffprobe = self.state.read(cx).tools().map(|t| t.ffprobe.clone());
+        if current_ffprobe != self.last_ffprobe {
+            self.last_ffprobe = current_ffprobe;
+            self.keys.retain(|_, res| res.is_ok());
+            self.clear_probe_task();
+        }
         if self.format == OutputFormat::Wav || self.cut != CutMode::Fast {
             self.clear_probe_task();
             return;
@@ -65,6 +75,10 @@ impl ExportPanel {
             self.clear_probe_task();
             return;
         };
+        if !needs_keyframes(&source, self.mode) {
+            self.clear_probe_task();
+            return;
+        }
         if self.keys.contains_key(&source) {
             self.clear_probe_task();
             return;
@@ -131,6 +145,9 @@ impl ExportPanel {
         let Some(source) = self.source.as_deref() else {
             return (false, false);
         };
+        if !needs_keyframes(source, self.mode) {
+            return (false, false);
+        }
         match self.keys.get(source) {
             None => (false, false),
             Some(Err(_)) => (false, true),
@@ -176,3 +193,7 @@ impl ExportPanel {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "export_panel_keyframe_tests.rs"]
+mod tests;

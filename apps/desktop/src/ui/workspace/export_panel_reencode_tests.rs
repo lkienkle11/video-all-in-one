@@ -158,7 +158,7 @@ async fn probe_error_keeps_export_enabled(cx: &mut gpui_kit::TestAppContext) {
     configure_source(
         cx,
         &h,
-        "clip.mp4",
+        "clip.mkv",
         CutMode::Fast,
         ExportMode::Separate,
         &[(6_000, 21_000)],

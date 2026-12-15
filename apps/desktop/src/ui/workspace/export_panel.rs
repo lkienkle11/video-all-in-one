@@ -88,6 +88,7 @@ pub(super) struct ExportPanel {
     radio_focus: [FocusHandle; 4],
     probe_generation: u64,
     probe_task: Option<(PathBuf, ProbeGuard, Task<()>)>,
+    last_ffprobe: Option<PathBuf>,
     _subscriptions: Vec<Subscription>,
 }
 impl ExportPanel {
@@ -149,6 +150,7 @@ impl ExportPanel {
             cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.observe_in(&settings, window, |this, _, window, cx| {
                 this.sync_format_labels(window, cx);
+                this.ensure_keyframe_probe(window, cx);
                 cx.notify();
             }),
         ];
@@ -158,6 +160,7 @@ impl ExportPanel {
                 cx.notify();
             }));
         }
+        let last_ffprobe = state.read(cx).tools().map(|t| t.ffprobe.clone());
         let mut panel = Self {
             state,
             settings,
@@ -180,6 +183,7 @@ impl ExportPanel {
             radio_focus,
             probe_generation: 0,
             probe_task: None,
+            last_ffprobe,
             _subscriptions: subscriptions,
         };
         panel.follow_source(window, cx);

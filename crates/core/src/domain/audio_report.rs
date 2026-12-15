@@ -7,7 +7,73 @@ pub const KNOWN_AUDIO_CODECS: &[&str] = &[
     "aac",
     "aac_latm",
     "ac3",
+    "adpcm_4xm",
+    "adpcm_adx",
+    "adpcm_afc",
+    "adpcm_agm",
+    "adpcm_aica",
+    "adpcm_argo",
+    "adpcm_circus",
+    "adpcm_ct",
+    "adpcm_dtk",
+    "adpcm_ea",
+    "adpcm_ea_maxis_xa",
+    "adpcm_ea_r1",
+    "adpcm_ea_r2",
+    "adpcm_ea_r3",
+    "adpcm_ea_xas",
+    "adpcm_g722",
+    "adpcm_g726",
+    "adpcm_g726le",
+    "adpcm_ima_acorn",
+    "adpcm_ima_alp",
+    "adpcm_ima_amv",
+    "adpcm_ima_apc",
+    "adpcm_ima_apm",
+    "adpcm_ima_cunning",
+    "adpcm_ima_dat4",
+    "adpcm_ima_dk3",
+    "adpcm_ima_dk4",
+    "adpcm_ima_ea_eacs",
+    "adpcm_ima_ea_sead",
+    "adpcm_ima_escape",
+    "adpcm_ima_hvqm2",
+    "adpcm_ima_hvqm4",
+    "adpcm_ima_iss",
+    "adpcm_ima_magix",
+    "adpcm_ima_moflex",
+    "adpcm_ima_mtf",
+    "adpcm_ima_oki",
+    "adpcm_ima_pda",
+    "adpcm_ima_qt",
+    "adpcm_ima_rad",
+    "adpcm_ima_smjpeg",
+    "adpcm_ima_ssi",
+    "adpcm_ima_wav",
+    "adpcm_ima_ws",
+    "adpcm_ima_xbox",
+    "adpcm_ms",
+    "adpcm_mtaf",
+    "adpcm_n64",
+    "adpcm_psx",
+    "adpcm_psxc",
+    "adpcm_sanyo",
+    "adpcm_sbpro_2",
+    "adpcm_sbpro_3",
+    "adpcm_sbpro_4",
+    "adpcm_swf",
+    "adpcm_thp",
+    "adpcm_thp_le",
+    "adpcm_vima",
+    "adpcm_xa",
+    "adpcm_xmd",
+    "adpcm_yamaha",
+    "adpcm_zork",
     "alac",
+    "amr_nb",
+    "amr_wb",
+    "amrnb",
+    "amrwb",
     "dts",
     "eac3",
     "flac",
@@ -16,12 +82,14 @@ pub const KNOWN_AUDIO_CODECS: &[&str] = &[
     "mp3float",
     "opus",
     "pcm_f32le",
+    "pcm_mulaw",
     "pcm_s16be",
     "pcm_s16le",
     "pcm_s24le",
     "pcm_s32le",
     "truehd",
     "vorbis",
+    "wmapro",
     "wmav2",
 ];
 
@@ -198,5 +266,27 @@ mod tests {
         }
         .write_support_text(&mut text);
         assert_eq!(text, "audio_output: avfoundation\n");
+    }
+
+    #[test]
+    fn support_text_keeps_legacy_and_adpcm_audio_codecs() {
+        for codec in [
+            "wmapro",
+            "amr_nb",
+            "amrnb",
+            "amrwb",
+            "pcm_mulaw",
+            "adpcm_ms",
+            "adpcm_ima_wav",
+            "adpcm_swf",
+        ] {
+            let mut text = String::new();
+            AudioReport {
+                codec: Some(codec.into()),
+                ..AudioReport::default()
+            }
+            .write_support_text(&mut text);
+            assert_eq!(text, format!("audio_decoder: {codec}\n"));
+        }
     }
 }

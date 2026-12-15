@@ -47,6 +47,7 @@ const VIDEO_CODECS: &[&str] = &[
     "av1",
     "dvvideo",
     "ffv1",
+    "flv1",
     "h263",
     "h264",
     "hevc",
@@ -54,10 +55,12 @@ const VIDEO_CODECS: &[&str] = &[
     "mpeg1video",
     "mpeg2video",
     "mpeg4",
+    "msmpeg4v3",
     "prores",
     "theora",
     "vc1",
     "vp6",
+    "vp6f",
     "vp8",
     "vp9",
     "vvc",
@@ -81,11 +84,10 @@ pub fn last_audio() -> Option<AudioReport> {
 /// Formats the allowlisted fields for the support clipboard action.
 pub fn diagnostics_text(d: &Diagnostics<'_>) -> String {
     let mut text = format!("Video All-in-One {}\nSystem: {}\n", d.version, d.os);
-    if let Some(version) = d.os_version.as_deref().filter(|value| {
-        value.len() <= 32
-            && value
-                .split('.')
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    if let Some(version) = d.os_version.as_deref().filter(|v| {
+        v.len() <= 32
+            && v.split('.')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
     }) {
         let _ = writeln!(text, "OS version: {version}");
     }
@@ -104,34 +106,24 @@ pub fn diagnostics_text(d: &Diagnostics<'_>) -> String {
     text
 }
 
-fn write_identifier(text: &mut String, key: &str, value: Option<&str>, allowed: &[&str]) {
+fn write_id(text: &mut String, key: &str, value: Option<&str>, allowed: &[&str]) {
     if let Some(value) = value.filter(|value| allowed.contains(value)) {
         let _ = writeln!(text, "{key}: {value}");
     }
 }
 
 fn write_source(text: &mut String, source: &SourceSummary) {
-    write_identifier(text, "container", Some(&source.container), CONTAINERS);
+    let (vc, ac) = (source.video_codec.as_deref(), source.audio_codec.as_deref());
+    write_id(text, "container", Some(&source.container), CONTAINERS);
     let _ = writeln!(text, "duration_ms: {}", source.duration_ms);
-    write_identifier(
-        text,
-        "video_codec",
-        source.video_codec.as_deref(),
-        VIDEO_CODECS,
-    );
+    write_id(text, "video_codec", vc, VIDEO_CODECS);
     if let (Some(width @ 1..), Some(height @ 1..)) = (source.width, source.height) {
         let _ = writeln!(text, "resolution: {width}x{height}");
     }
-    if let Some((numerator @ 1.., denominator @ 1..)) = source.frame_rate {
-        let rate = f64::from(numerator) / f64::from(denominator);
-        let _ = writeln!(text, "frame_rate: {rate:.2}");
+    if let Some((num @ 1.., den @ 1..)) = source.frame_rate {
+        let _ = writeln!(text, "frame_rate: {:.2}", f64::from(num) / f64::from(den));
     }
-    write_identifier(
-        text,
-        "audio_codec",
-        source.audio_codec.as_deref(),
-        KNOWN_AUDIO_CODECS,
-    );
+    write_id(text, "audio_codec", ac, KNOWN_AUDIO_CODECS);
     let format = match source.format {
         OutputFormat::Source => "source",
         OutputFormat::Mp4 => "mp4",
@@ -176,14 +168,13 @@ pub(crate) fn os_version() -> Option<String> {
     use std::process::Command;
     match std::env::consts::OS {
         "macos" => {
-            let output = Command::new("/usr/bin/sw_vers")
+            let out = Command::new("/usr/bin/sw_vers")
                 .arg("-productVersion")
                 .output()
                 .ok()?;
-            output
-                .status
+            out.status
                 .success()
-                .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         }
         "linux" => std::fs::read_to_string("/etc/os-release")
             .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
@@ -384,5 +375,26 @@ mod tests {
             ..AudioReport::default()
         });
         assert_eq!(last_audio().unwrap().codec.as_deref(), Some("aac"));
+    }
+
+    #[test]
+    fn diagnostics_includes_flv1_adpcm_and_legacy_codecs() {
+        let pairs =
+            "flv1:adpcm_ms vp6f:wmapro msmpeg4v3:amr_nb flv1:amrnb vp6f:amrwb msmpeg4v3:pcm_mulaw";
+        for pair in pairs.split(' ') {
+            let (v, a) = pair.split_once(':').unwrap();
+            let mut src = source_summary();
+            (src.container, src.video_codec, src.audio_codec) =
+                ("flv".into(), Some(v.into()), Some(a.into()));
+            let text = diagnostics_text(&Diagnostics {
+                source: Some(src),
+                ..support_input()
+            });
+            assert!(
+                text.contains(&format!("video_codec: {v}\n"))
+                    && text.contains(&format!("audio_codec: {a}\n")),
+                "{text}"
+            );
+        }
     }
 }

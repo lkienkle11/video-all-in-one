@@ -317,7 +317,7 @@ async fn export_panel_fits_default_window(cx: &mut TestAppContext) {
 async fn export_panel_fits_keyframe_error_with_long_name(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     cx.executor().allow_parking();
-    let clip = make_named_clip("export-fit-keyframe", LONG_NAME_VI, 25).await;
+    let clip = make_named_clip("export-fit-keyframe", LONG_NAME_MKV, 25).await;
     // The real ffprobe, except that listing frames (the keyframe probe) fails.
     let probe = clip.with_file_name("ffprobe-without-keyframes");
     let script = "#!/bin/sh\ncase \"$*\" in *-show_frames*) exit 1 ;; esac\nexec ffprobe \"$@\"\n";
