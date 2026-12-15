@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::domain::tool::Tool;
 
@@ -13,6 +13,54 @@ pub enum CutMode {
     Fast,
     /// Re-encode to H.264 and AAC for exact boundaries.
     Precise,
+}
+
+/// What container/codec format the user chose for an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputFormat {
+    /// Stream copy keeping the source container (re-encodes to MP4 when needed in Fast mode).
+    #[default]
+    Source,
+    /// Re-encoded MP4 video + AAC audio.
+    Mp4,
+    /// Audio-only PCM s16le WAV export.
+    Wav,
+}
+
+/// Returns the cut mode implied by `format`, or `None` for audio-only formats outside Fast/Precise.
+pub fn sync_format(format: OutputFormat) -> Option<CutMode> {
+    match format {
+        OutputFormat::Source => Some(CutMode::Fast),
+        OutputFormat::Mp4 => Some(CutMode::Precise),
+        OutputFormat::Wav => None,
+    }
+}
+
+/// Keeps `format` synced when the user selects `cut`; WAV stays WAV.
+pub fn format_for_cut(format: OutputFormat, cut: CutMode) -> OutputFormat {
+    match (format, cut) {
+        (OutputFormat::Wav, _) => OutputFormat::Wav,
+        (_, CutMode::Fast) => OutputFormat::Source,
+        (_, CutMode::Precise) => OutputFormat::Mp4,
+    }
+}
+
+impl OutputFormat {
+    /// Returns the output file extension (without a leading dot) for this format and cut settings.
+    pub fn extension(self, source: &Path, cut: CutMode, reencode: bool) -> String {
+        if self == Self::Wav {
+            return "wav".to_string();
+        }
+        if self == Self::Mp4 || cut == CutMode::Precise || reencode {
+            "mp4".to_string()
+        } else {
+            source
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| "mkv".to_string())
+        }
+    }
 }
 
 /// An H.264 encoder that an FFmpeg build can offer for a precise cut.
@@ -218,5 +266,36 @@ mod tests {
         assert_eq!(H264Encoder::X264.ffmpeg_name(), "libx264");
         assert_eq!(H264Encoder::MediaFoundation.ffmpeg_name(), "h264_mf");
         assert_eq!(H264Encoder::VideoToolbox.ffmpeg_name(), "h264_videotoolbox");
+    }
+
+    #[test]
+    fn output_format_and_cut_mode_sync_in_both_directions() {
+        assert_eq!(sync_format(OutputFormat::Source), Some(CutMode::Fast));
+        assert_eq!(sync_format(OutputFormat::Mp4), Some(CutMode::Precise));
+        assert_eq!(sync_format(OutputFormat::Wav), None);
+        assert_eq!(
+            format_for_cut(OutputFormat::Mp4, CutMode::Fast),
+            OutputFormat::Source
+        );
+        assert_eq!(
+            format_for_cut(OutputFormat::Source, CutMode::Precise),
+            OutputFormat::Mp4
+        );
+        assert_eq!(
+            format_for_cut(OutputFormat::Wav, CutMode::Fast),
+            OutputFormat::Wav
+        );
+        assert_eq!(
+            format_for_cut(OutputFormat::Wav, CutMode::Precise),
+            OutputFormat::Wav
+        );
+        assert_eq!(
+            format_for_cut(OutputFormat::Source, CutMode::Fast),
+            OutputFormat::Source
+        );
+        assert_eq!(
+            format_for_cut(OutputFormat::Mp4, CutMode::Precise),
+            OutputFormat::Mp4
+        );
     }
 }

@@ -313,6 +313,10 @@ fn copy_diagnostics_button_puts_the_text_on_the_clipboard_and_shows_a_toast(
             Some("Copy information for support")
         );
         window.click("settings-copy-diagnostics", cx);
+        assert!(
+            cx.read_from_clipboard().is_none(),
+            "OS version lookup and copy should run off the UI click handler"
+        );
     })
     .unwrap();
     cx.run_until_parked();
@@ -323,6 +327,9 @@ fn copy_diagnostics_button_puts_the_text_on_the_clipboard_and_shows_a_toast(
             .unwrap_or_default();
         assert!(copied.contains(env!("CARGO_PKG_VERSION")), "{copied}");
         assert!(copied.contains("no video loaded"), "{copied}");
+        if cfg!(target_os = "macos") {
+            assert!(copied.contains("OS version: "), "{copied}");
+        }
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -897,5 +904,98 @@ fn a_stored_dark_theme_is_applied_at_start_up(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(cx.theme().mode, ThemeMode::Dark);
         assert!(cx.theme().overlay.a >= 0.6, "{}", cx.theme().overlay.a);
+    });
+}
+
+#[gpui_kit::test]
+fn copy_diagnostics_includes_state_latest_failure(cx: &mut TestAppContext) {
+    use vaio_core::{
+        domain::job::{DurationEvidence, FailureKind, FailureStage, JobId, JobState},
+        ports::events::{FailureReport, JobEvent},
+    };
+
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let runtime = RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+    cx.update(gpui_kit::init);
+    let dir = directory();
+    SettingsStore::new(&dir)
+        .save(&Settings {
+            language: Some(Language::English),
+            ..Default::default()
+        })
+        .unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut rx = Some(rx);
+    let handle = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(800.), px(600.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let state = cx.new(|_| {
+                    vaio_desktop::state::AppState::new(
+                        runtime.handle().clone(),
+                        None,
+                        rx.take().unwrap(),
+                    )
+                });
+                cx.new(|cx| {
+                    AppView::with_store(
+                        SettingsStore::new(&dir),
+                        Channel::Development,
+                        state,
+                        window,
+                        cx,
+                    )
+                })
+            },
+        )
+        .unwrap()
+        .0
+    });
+    tx.send(JobEvent::StateChanged(JobId(1), JobState::Failed))
+        .unwrap();
+    tx.send(JobEvent::Failed(
+        JobId(1),
+        FailureReport {
+            message: "export duration differs".into(),
+            kind: FailureKind::DurationMismatch,
+            stage: FailureStage::Verification,
+            duration: Some(DurationEvidence {
+                expected_ms: 15_000,
+                measured_ms: 16_074,
+                lower_ms: 14_866,
+                upper_ms: 15_133,
+            }),
+            rejected_command: false,
+        },
+    ))
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-settings", cx);
+        window.render_frame(cx);
+        window.click("settings-copy-diagnostics", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(
+            copied.contains(concat!(
+                "stage: verification\nreason: duration_mismatch\n",
+                "expected_ms: 15000\nmeasured_ms: 16074\nlower_ms: 14866\nupper_ms: 15133\n",
+            )),
+            "{copied}"
+        );
     });
 }

@@ -36,7 +36,7 @@ struct ToastState {
     focus: FocusHandle,
     hovered: bool,
     focused: bool,
-    action: Option<ActionCallback>,
+    actions: Vec<ActionCallback>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -100,7 +100,7 @@ impl ToastCenter {
     pub(super) fn push(
         &mut self,
         spec: ToastSpec,
-        action: Option<ActionCallback>,
+        actions: Vec<ActionCallback>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToastId {
@@ -111,9 +111,9 @@ impl ToastCenter {
         let evicted = self.queue.take_removed();
         self.forget(evicted);
         match self.states.get_mut(&id) {
-            Some(state) => state.action = action,
+            Some(state) => state.actions = actions,
             None => {
-                let state = self.new_state(id, action, window, cx);
+                let state = self.new_state(id, actions, window, cx);
                 self.states.insert(id, state);
             }
         }
@@ -133,7 +133,7 @@ impl ToastCenter {
     fn new_state(
         &self,
         id: ToastId,
-        action: Option<ActionCallback>,
+        actions: Vec<ActionCallback>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> ToastState {
@@ -148,7 +148,7 @@ impl ToastCenter {
             focus,
             hovered: false,
             focused: false,
-            action,
+            actions,
             _subscriptions: [focus_in, focus_out],
         }
     }
@@ -218,11 +218,30 @@ impl ToastCenter {
         let focus = self.states.get(&id).map(|state| state.focus.clone());
         let element = |part: &str| format!("toast-{}-{part}", id.0);
         let close = tr(self.language, Text::Close);
-        let action = self
+        let actions = self
             .states
             .get(&id)
-            .and_then(|state| state.action.clone())
-            .zip(spec.action.clone());
+            .into_iter()
+            .flat_map(|state| &state.actions)
+            .zip(&spec.actions)
+            .enumerate()
+            .map(|(index, (callback, label))| {
+                let button = if index == 0 {
+                    element("action")
+                } else {
+                    element(&format!("action-{index}"))
+                };
+                let callback = callback.clone();
+                Button::new(button)
+                    .xsmall()
+                    .label(label.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dismiss(id, cx);
+                        // Run after this update, so the action may show a toast.
+                        let callback = callback.clone();
+                        window.defer(cx, move |window, cx| callback(window, cx));
+                    }))
+            });
         div()
             .id(format!("toast-{}", id.0))
             .test_support()
@@ -280,20 +299,7 @@ impl ToastCenter {
                                     .line_clamp(4)
                                     .child(spec.message.clone()),
                             )
-                            .when_some(action, |this, (callback, label)| {
-                                this.child(
-                                    Button::new(element("action"))
-                                        .xsmall()
-                                        .label(label)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.dismiss(id, cx);
-                                            // Run after this update, so the action may show a toast.
-                                            let callback = callback.clone();
-                                            window
-                                                .defer(cx, move |window, cx| callback(window, cx));
-                                        })),
-                                )
-                            }),
+                            .children(actions),
                     )
                     .child(
                         Button::new(element("close"))

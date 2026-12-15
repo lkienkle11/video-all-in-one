@@ -4,8 +4,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::domain::export::{
-    CutMode, ExportMode, ExportPlan, H264Encoder, PlanError, PlanStep, SupportFile,
+    CutMode, ExportMode, ExportPlan, H264Encoder, OutputFormat, PlanError, PlanStep, SupportFile,
 };
+use crate::domain::job::JobId;
 use crate::domain::media::MediaInfo;
 use crate::domain::segment::Segment;
 use crate::domain::time::TimeMs;
@@ -23,12 +24,48 @@ pub struct ExportRequest<'a> {
     pub cut: CutMode,
     /// One file per segment or one merged file.
     pub export: ExportMode,
+    /// Output format; overrides `cut` for WAV.
+    pub format: OutputFormat,
     /// The absolute folder the outputs are written to.
     pub out_dir: &'a Path,
     /// The file name without extension.
     pub stem: &'a str,
-    /// The H.264 encoder a precise cut uses; a fast cut ignores it.
+    /// The H.264 encoder a precise cut uses; a fast cut ignores it unless a segment re-encodes.
     pub precise_encoder: H264Encoder,
+    /// Per-segment re-encode flags for fast cuts; empty means no segment re-encodes.
+    pub reencode: &'a [bool],
+    /// Optional job identifier used to tag temporary and concat-list file names.
+    pub job_id: Option<JobId>,
+}
+
+/// Returns the filename tag that identifies temporary files owned by `job_id`.
+pub fn job_temp_tag(job_id: JobId) -> String {
+    format!(".vaio-job{}.", job_id.0)
+}
+
+fn temp_tag(job_id: Option<JobId>) -> String {
+    job_id.map_or_else(|| ".".to_string(), job_temp_tag)
+}
+
+fn is_edit_list_container(source: &Path) -> bool {
+    source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4") || ext.eq_ignore_ascii_case("mov"))
+}
+
+/// Decides which segments must re-encode in Fast mode given whether each starts on a keyframe.
+pub fn reencode_flags(source: &Path, export: ExportMode, on_keyframe: &[bool]) -> Vec<bool> {
+    match export {
+        ExportMode::Separate if is_edit_list_container(source) => {
+            vec![false; on_keyframe.len()]
+        }
+        ExportMode::Separate => on_keyframe.iter().map(|&on_key| !on_key).collect(),
+        ExportMode::Merged => {
+            let all_on_key = on_keyframe.iter().all(|&on_key| on_key);
+            vec![!all_on_key; on_keyframe.len()]
+        }
+    }
 }
 
 /// The video bitrate for encoders without a quality setting: three bits per pixel
@@ -46,36 +83,28 @@ pub fn plan_export(
     exists: &dyn Fn(&Path) -> bool,
 ) -> Result<ExportPlan, PlanError> {
     validate(request)?;
-    let ext = extension_for(request);
     let out_dir = request.out_dir;
-
-    let bases: Vec<String> = match request.export {
-        ExportMode::Separate => (1..=request.segments.len())
-            .map(|i| format!("{}-{i:02}", request.stem))
-            .collect(),
-        ExportMode::Merged => vec![request.stem.to_string()],
-    };
-    let piece_count = match request.export {
-        ExportMode::Separate => 0,
-        ExportMode::Merged => request.segments.len(),
-    };
-    let names: Vec<String> = bases
-        .iter()
-        .map(|base| free_name(out_dir, base, &ext, piece_count, request.source, exists))
-        .collect::<Result<_, _>>()?;
+    let tag = temp_tag(request.job_id);
 
     let mut steps = Vec::new();
     let mut support_files = Vec::new();
     let mut outputs = Vec::new();
-
     match request.export {
         ExportMode::Separate => {
-            for (segment, name) in request.segments.iter().zip(&names) {
+            for (i, segment) in request.segments.iter().enumerate() {
+                let reencode = request.format == OutputFormat::Source
+                    && request.cut == CutMode::Fast
+                    && request.reencode.get(i).copied().unwrap_or(false);
+                let ext = request
+                    .format
+                    .extension(request.source, request.cut, reencode);
+                let base = format!("{}-{:02}", request.stem, i + 1);
+                let name = free_name(out_dir, &base, &ext, 0, &tag, request.source, exists)?;
                 let final_output = out_dir.join(format!("{name}.{ext}"));
-                let temp_output = out_dir.join(format!("{name}.partial.{ext}"));
+                let temp_output = out_dir.join(format!("{name}{tag}partial.{ext}"));
                 steps.push(PlanStep {
                     program: Tool::Ffmpeg,
-                    args: segment_args(request, segment, &temp_output),
+                    args: segment_args(request, segment, reencode, &temp_output),
                     temp_output,
                     final_output: final_output.clone(),
                 });
@@ -83,28 +112,44 @@ pub fn plan_export(
             }
         }
         ExportMode::Merged => {
-            let name = &names[0];
+            let any_reencode = request.format == OutputFormat::Source
+                && request.cut == CutMode::Fast
+                && request.reencode.iter().any(|&flag| flag);
+            let ext = request
+                .format
+                .extension(request.source, request.cut, any_reencode);
+            let name = free_name(
+                out_dir,
+                request.stem,
+                &ext,
+                request.segments.len(),
+                &tag,
+                request.source,
+                exists,
+            )?;
             let mut pieces: Vec<PathBuf> = Vec::new();
             for (i, segment) in request.segments.iter().enumerate() {
-                let piece = out_dir.join(format!("{name}.piece-{:02}.partial.{ext}", i + 1));
+                let piece = out_dir.join(format!("{name}{tag}piece-{:02}.partial.{ext}", i + 1));
                 steps.push(PlanStep {
                     program: Tool::Ffmpeg,
-                    args: segment_args(request, segment, &piece),
+                    args: segment_args(request, segment, any_reencode, &piece),
                     temp_output: piece.clone(),
                     final_output: piece.clone(),
                 });
                 pieces.push(piece);
             }
 
-            let list_path = out_dir.join(format!("{name}.concat.txt"));
+            let list_path = out_dir.join(format!("{name}{tag}concat.txt"));
             let final_output = out_dir.join(format!("{name}.{ext}"));
-            let temp_output = out_dir.join(format!("{name}.partial.{ext}"));
+            let temp_output = out_dir.join(format!("{name}{tag}partial.{ext}"));
             let mut args = common_args();
             args.extend(["-f", "concat", "-safe", "0", "-i"].map(OsString::from));
             args.push(list_path.clone().into_os_string());
             args.extend(["-c", "copy"].map(OsString::from));
             if ext == "mp4" {
                 args.extend(["-movflags", "+faststart"].map(OsString::from));
+            } else if request.format == OutputFormat::Wav {
+                args.extend(["-rf64", "auto"].map(OsString::from));
             }
             args.push(temp_output.clone().into_os_string());
             steps.push(PlanStep {
@@ -169,17 +214,20 @@ fn valid_stem(stem: &str) -> bool {
             .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
 }
 
-/// The output extension: the lowercased source extension for a fast cut, `mp4` for a precise one.
-fn extension_for(request: &ExportRequest<'_>) -> String {
-    match request.cut {
-        CutMode::Precise => "mp4".to_string(),
-        CutMode::Fast => request
-            .source
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .filter(|e| !e.is_empty())
-            .unwrap_or_else(|| "mkv".to_string()),
-    }
+/// Whether the default merged output for this cut mode would overwrite the source.
+pub fn merged_output_matches_source(
+    source: &Path,
+    out_dir: &Path,
+    stem: &str,
+    cut: CutMode,
+) -> bool {
+    let format = if cut == CutMode::Precise {
+        OutputFormat::Mp4
+    } else {
+        OutputFormat::Source
+    };
+    let ext = format.extension(source, cut, false);
+    same_path(&out_dir.join(format!("{stem}.{ext}")), source)
 }
 
 /// Returns `base` or `base (n)` for the first candidate whose derived paths are all free.
@@ -188,6 +236,7 @@ fn free_name(
     base: &str,
     ext: &str,
     piece_count: usize,
+    tag: &str,
     source: &Path,
     exists: &dyn Fn(&Path) -> bool,
 ) -> Result<String, PlanError> {
@@ -201,7 +250,7 @@ fn free_name(
         } else {
             format!("{base} ({number})")
         };
-        let free = derived_paths(out_dir, &name, ext, piece_count)
+        let free = derived_paths(out_dir, &name, ext, piece_count, tag)
             .iter()
             .all(|path| !same_path(path, source) && !exists(path));
         if free {
@@ -212,16 +261,23 @@ fn free_name(
 }
 
 /// Every path a candidate name creates: the output, its temp file and, for a merge, each piece and the concat list.
-fn derived_paths(out_dir: &Path, name: &str, ext: &str, piece_count: usize) -> Vec<PathBuf> {
+fn derived_paths(
+    out_dir: &Path,
+    name: &str,
+    ext: &str,
+    piece_count: usize,
+    tag: &str,
+) -> Vec<PathBuf> {
     let mut paths = vec![
         out_dir.join(format!("{name}.{ext}")),
-        out_dir.join(format!("{name}.partial.{ext}")),
+        out_dir.join(format!("{name}{tag}partial.{ext}")),
     ];
     if piece_count > 0 {
         paths.extend(
-            (1..=piece_count).map(|i| out_dir.join(format!("{name}.piece-{i:02}.partial.{ext}"))),
+            (1..=piece_count)
+                .map(|i| out_dir.join(format!("{name}{tag}piece-{i:02}.partial.{ext}"))),
         );
-        paths.push(out_dir.join(format!("{name}.concat.txt")));
+        paths.push(out_dir.join(format!("{name}{tag}concat.txt")));
     }
     paths
 }
@@ -253,49 +309,73 @@ fn seconds(time: TimeMs) -> OsString {
 }
 
 /// The FFmpeg arguments that cut one segment into `output`.
-fn segment_args(request: &ExportRequest<'_>, segment: &Segment, output: &Path) -> Vec<OsString> {
+fn segment_args(
+    request: &ExportRequest<'_>,
+    segment: &Segment,
+    reencode: bool,
+    output: &Path,
+) -> Vec<OsString> {
     let info = request.info;
+    let audio = info.audio.first();
     let mut args = common_args();
-    args.extend(["-ss"].map(OsString::from));
-    args.push(seconds(segment.start()));
-    args.extend(["-to"].map(OsString::from));
-    args.push(seconds(segment.end()));
-    args.extend(["-i"].map(OsString::from));
-    args.push(request.source.as_os_str().to_os_string());
-    match request.cut {
-        CutMode::Fast => {
-            args.extend(
-                ["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"].map(OsString::from),
-            );
+    let input = ["-i".into(), request.source.as_os_str().to_owned()];
+    if request.format == OutputFormat::Wav {
+        if audio.is_some() {
+            // Leave a second of audio to decode before trimming at the requested start.
+            let coarse_start = segment.start().0.saturating_sub(1_000);
+            if coarse_start > 0 {
+                args.extend(["-ss".into(), seconds(TimeMs(coarse_start))]);
+            }
+            args.extend(input);
+            let offset = TimeMs(segment.start().0 - coarse_start);
+            args.extend(["-ss".into(), seconds(offset)]);
+        } else {
+            args.extend(["-filter_complex", "anullsrc=r=48000:cl=stereo[a]"].map(OsString::from));
         }
-        CutMode::Precise => {
-            if let Some(video) = &info.video {
-                args.extend(["-map", "0:v:0", "-map", "0:a?"].map(OsString::from));
-                args.extend(["-c:v"].map(OsString::from));
-                args.push(request.precise_encoder.ffmpeg_name().into());
-                match request.precise_encoder {
-                    H264Encoder::X264 => {
-                        args.extend(["-preset", "veryfast", "-crf", "18"].map(OsString::from));
-                    }
-                    H264Encoder::OpenH264
-                    | H264Encoder::MediaFoundation
-                    | H264Encoder::VideoToolbox => {
-                        args.extend(["-b:v"].map(OsString::from));
-                        args.push(
-                            video_bitrate_bps(video.width, video.height)
-                                .to_string()
-                                .into(),
-                        );
-                    }
+        args.extend(["-t".into(), seconds(TimeMs(segment.len_ms()))]);
+    } else {
+        args.extend(["-ss".into(), seconds(segment.start())]);
+        args.extend(["-to".into(), seconds(segment.end())]);
+        args.extend(input);
+    }
+    if request.format == OutputFormat::Wav {
+        let rate = audio
+            .and_then(|stream| stream.sample_rate.filter(|&rate| rate > 0))
+            .unwrap_or(48_000);
+        let channels = audio.map(|a| a.channels).filter(|&n| n > 0).unwrap_or(2);
+        let audio_map = if audio.is_some() { "0:a:0" } else { "[a]" };
+        args.extend(["-map", audio_map, "-vn", "-c:a", "pcm_s16le", "-ar"].map(OsString::from));
+        args.push(rate.to_string().into());
+        args.extend(["-ac".into(), channels.to_string().into()]);
+        args.extend(["-rf64", "auto"].map(OsString::from));
+    } else if request.format == OutputFormat::Mp4 || request.cut == CutMode::Precise || reencode {
+        if let Some(video) = &info.video {
+            args.extend(["-map", "0:v:0", "-map", "0:a?"].map(OsString::from));
+            args.extend(["-c:v"].map(OsString::from));
+            args.push(request.precise_encoder.ffmpeg_name().into());
+            match request.precise_encoder {
+                H264Encoder::X264 => {
+                    args.extend(["-preset", "veryfast", "-crf", "18"].map(OsString::from));
                 }
-                args.extend(["-pix_fmt", "yuv420p"].map(OsString::from));
-            } else {
-                args.extend(["-map", "0:a"].map(OsString::from));
+                H264Encoder::OpenH264
+                | H264Encoder::MediaFoundation
+                | H264Encoder::VideoToolbox => {
+                    let bitrate = video_bitrate_bps(video.width, video.height);
+                    args.extend(["-b:v".into(), bitrate.to_string().into()]);
+                }
             }
-            if !info.audio.is_empty() {
-                args.extend(["-c:a", "aac", "-b:a", "192k"].map(OsString::from));
-            }
-            args.extend(["-movflags", "+faststart"].map(OsString::from));
+            args.extend(["-pix_fmt", "yuv420p"].map(OsString::from));
+        } else {
+            args.extend(["-map", "0:a"].map(OsString::from));
+        }
+        if !info.audio.is_empty() {
+            args.extend(["-c:a", "aac", "-b:a", "192k"].map(OsString::from));
+        }
+        args.extend(["-movflags", "+faststart"].map(OsString::from));
+    } else {
+        args.extend(["-map", "0", "-c", "copy"].map(OsString::from));
+        if !(request.export == ExportMode::Separate && is_edit_list_container(request.source)) {
+            args.extend(["-avoid_negative_ts", "make_zero"].map(OsString::from));
         }
     }
     args.push(output.as_os_str().to_os_string());

@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             segments: vec![(0, 55_000), (60_000, 120_000)],
             cut: CutMode::Precise,
             export: ExportMode::Merged,
+            format: None,
             out_dir,
             stem: "crash".into(),
         }

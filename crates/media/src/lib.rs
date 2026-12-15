@@ -7,3 +7,5 @@ pub mod player;
 pub mod process_runner;
 pub mod progress_parser;
 pub mod verification;
+
+pub use verification::{source_keyframes, starts_on_keyframe, SourceKeys};

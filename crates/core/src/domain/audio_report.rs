@@ -1,11 +1,54 @@
 //! What the player knows about sound for the loaded video, and whether that is a fault.
 
+use std::fmt::Write;
+
+/// Codec identifiers safe to include in support text.
+pub const KNOWN_AUDIO_CODECS: &[&str] = &[
+    "aac",
+    "aac_latm",
+    "ac3",
+    "alac",
+    "dts",
+    "eac3",
+    "flac",
+    "mp2",
+    "mp3",
+    "mp3float",
+    "opus",
+    "pcm_f32le",
+    "pcm_s16be",
+    "pcm_s16le",
+    "pcm_s24le",
+    "pcm_s32le",
+    "truehd",
+    "vorbis",
+    "wmav2",
+];
+
+/// Player audio backends safe to include in support text.
+const KNOWN_AUDIO_OUTPUTS: &[&str] = &[
+    "alsa",
+    "audiounit",
+    "avfoundation",
+    "coreaudio",
+    "coreaudio_exclusive",
+    "jack",
+    "null",
+    "opensles",
+    "oss",
+    "pipewire",
+    "pulse",
+    "sdl",
+    "sndio",
+    "wasapi",
+];
+
 /// What the player reported about the audio of the loaded video.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioReport {
     /// The decoder in use, for example `aac`; `None` when no audio decoder started.
     pub codec: Option<String>,
-    /// Sample rate and channel layout as the player describes them.
+    /// Sample rate and channel count, formatted as `48000 Hz 2` by the player.
     pub params: Option<String>,
     /// The audio output in use, for example `coreaudio` or `null`.
     pub output: Option<String>,
@@ -39,7 +82,39 @@ impl AudioReport {
         }
     }
 
-    /// One line for a support message; every missing part reads `none`.
+    /// Whether the player uses its default device or an explicit device selection.
+    pub fn device_selection(&self) -> Option<&'static str> {
+        match self.device.as_deref()? {
+            "" => None,
+            "auto" => Some("auto"),
+            _ => Some("explicit"),
+        }
+    }
+
+    /// Appends only recognized identifiers, numeric audio parameters and device selection.
+    pub fn write_support_text(&self, text: &mut String) {
+        for (key, value, allowed) in [
+            ("audio_decoder", self.codec.as_deref(), KNOWN_AUDIO_CODECS),
+            ("audio_output", self.output.as_deref(), KNOWN_AUDIO_OUTPUTS),
+        ] {
+            if let Some(value) = value.filter(|value| allowed.contains(value)) {
+                let _ = writeln!(text, "{key}: {value}");
+            }
+        }
+        if let Some((rate, channels)) = self.params.as_deref().and_then(|p| p.split_once(" Hz ")) {
+            if let Ok(rate @ 1..) = rate.parse::<u32>() {
+                let _ = writeln!(text, "sample_rate_hz: {rate}");
+            }
+            if let Ok(channels @ 1..) = channels.parse::<u32>() {
+                let _ = writeln!(text, "channels: {channels}");
+            }
+        }
+        if let Some(selection) = self.device_selection() {
+            let _ = writeln!(text, "device: {selection}");
+        }
+    }
+
+    /// One line for the libmpv build check; every missing part reads `none`.
     pub fn summary(&self) -> String {
         let part = |value: &Option<String>| value.clone().unwrap_or_else(|| "none".to_owned());
         format!(
@@ -47,7 +122,7 @@ impl AudioReport {
             part(&self.codec),
             part(&self.params),
             part(&self.output),
-            part(&self.device)
+            self.device_selection().unwrap_or("none")
         )
     }
 }
@@ -112,5 +187,16 @@ mod tests {
         let text = full.summary();
         assert!(text.contains("aac") && text.contains("coreaudio") && text.contains("auto"));
         assert!(!AudioReport::default().summary().is_empty());
+    }
+
+    #[test]
+    fn support_text_keeps_avfoundation_audio_output() {
+        let mut text = String::new();
+        AudioReport {
+            output: Some("avfoundation".into()),
+            ..AudioReport::default()
+        }
+        .write_support_text(&mut text);
+        assert_eq!(text, "audio_output: avfoundation\n");
     }
 }

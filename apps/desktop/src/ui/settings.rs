@@ -41,6 +41,7 @@ pub struct SettingsView {
     updates_unavailable: bool,
     update_waiting: bool,
     uninstall: Option<UninstallHandler>,
+    pub(crate) diagnostics_state: Option<gpui_kit::WeakEntity<crate::state::AppState>>,
     scroll: ScrollHandle,
     last_focused: Option<FocusHandle>,
 }
@@ -65,6 +66,7 @@ impl SettingsView {
             updates_unavailable: false,
             update_waiting: false,
             uninstall: None,
+            diagnostics_state: None,
             scroll: ScrollHandle::new(),
             last_focused: None,
         }
@@ -325,7 +327,26 @@ impl Render for SettingsView {
         }
         rows.push(focus_row(
             "settings-diagnostics-row",
-            diagnostics_button(language),
+            diagnostics_button(language, self.diagnostics_state.clone()),
+            window,
+            cx,
+        ));
+        let history_focus = window
+            .use_keyed_state("settings-release-history-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let focus_on_open = history_focus.clone();
+        rows.push(focus_row(
+            "settings-release-history-row",
+            Button::new("settings-release-history")
+                .label(tr(language, Text::SettingsReleaseHistory))
+                .track_focus(&history_focus)
+                .on_click(move |_, window, cx| {
+                    focus_on_open.focus(window, cx);
+                    super::release_history::open(language, window, cx);
+                }),
             window,
             cx,
         ));

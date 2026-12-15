@@ -1,7 +1,7 @@
 //! In-memory segment and export drafts for each source in the workspace.
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode},
+        export::{CutMode, ExportMode, OutputFormat},
         time::{TimeMs, TimeUnit},
     },
     draft::{
@@ -17,6 +17,7 @@ pub struct SourceDraft {
     pub times: SourceTimes,
     pub cut: CutMode,
     pub mode: ExportMode,
+    pub format: OutputFormat,
     /// Empty means the default output folder of the source.
     pub folder: String,
     /// Empty means the source's file name without its extension.
@@ -30,6 +31,7 @@ impl Default for SourceDraft {
             times: SourceTimes::default(),
             cut: CutMode::Fast,
             mode: ExportMode::Separate,
+            format: OutputFormat::Source,
             folder: String::new(),
             stem: String::new(),
             selected: None,

@@ -69,8 +69,8 @@ impl From<Level> for ToastLevel {
     }
 }
 
-/// What an action toast runs when its button is pressed.
-pub(crate) type ActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+/// What an action toast runs when a button is pressed.
+pub type ActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Shows `message` as a toast of `level`.
 pub fn notify(
@@ -79,7 +79,7 @@ pub fn notify(
     level: ToastLevel,
     message: impl Into<SharedString>,
 ) {
-    push(window, cx, level, None, message.into(), None, None);
+    push(window, cx, level, None, message.into(), None, Vec::new());
 }
 
 /// Shows a toast with a title that names what failed or finished, and a description below it.
@@ -97,7 +97,7 @@ pub fn notify_titled(
         Some(title.into()),
         message.into(),
         None,
-        None,
+        Vec::new(),
     );
 }
 
@@ -117,7 +117,7 @@ pub fn notify_grouped<T: 'static>(
         Some(title.into()),
         message.into(),
         Some(std::any::type_name::<T>()),
-        None,
+        Vec::new(),
     );
 }
 
@@ -132,6 +132,25 @@ pub fn notify_action(
     action_label: impl Into<SharedString>,
     on_action: impl Fn(&mut Window, &mut App) + 'static,
 ) -> ToastId {
+    notify_actions(
+        window,
+        cx,
+        level,
+        title,
+        message,
+        vec![(action_label.into(), Rc::new(on_action))],
+    )
+}
+
+/// Shows buttons in order. Pressing one closes the toast and runs its callback.
+pub fn notify_actions(
+    window: &mut Window,
+    cx: &mut App,
+    level: ToastLevel,
+    title: impl Into<SharedString>,
+    message: impl Into<SharedString>,
+    actions: Vec<(SharedString, ActionCallback)>,
+) -> ToastId {
     push(
         window,
         cx,
@@ -139,7 +158,7 @@ pub fn notify_action(
         Some(title.into()),
         message.into(),
         None,
-        Some((action_label.into(), Rc::new(on_action))),
+        actions,
     )
 }
 
@@ -150,21 +169,21 @@ fn push(
     title: Option<SharedString>,
     message: SharedString,
     group: Option<&'static str>,
-    action: Option<(SharedString, ActionCallback)>,
+    actions: Vec<(SharedString, ActionCallback)>,
 ) -> ToastId {
-    let (label, callback) = match action {
-        Some((label, callback)) => (Some(label.to_string()), Some(callback)),
-        None => (None, None),
-    };
+    let (labels, callbacks) = actions
+        .into_iter()
+        .map(|(label, callback)| (label.to_string(), callback))
+        .unzip();
     let spec = ToastSpec {
         level: level.into(),
         title: title.map(|title| title.to_string()),
         message: message.to_string(),
         group,
-        action: label,
+        actions: labels,
     };
     ToastCenter::for_window(window, cx)
-        .update(cx, |center, cx| center.push(spec, callback, window, cx))
+        .update(cx, |center, cx| center.push(spec, callbacks, window, cx))
 }
 
 /// Marks the one toast that summarizes failed exports.

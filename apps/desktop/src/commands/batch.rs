@@ -4,6 +4,7 @@ use crate::{
         check_source_file, default_output_dir, default_stem, error_key, plan_export_job,
         ExportCommandError, ExportOptions,
     },
+    commands::repeat::{repeat_action, stored_exports, submission_lock, RepeatAction},
     state::SourceDraft,
 };
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ use vaio_core::{
     domain::{export::PlanError, job::JobId, media::MediaInfo},
     draft::list::{Edge, SegmentId},
     i18n::{tr, tr_fmt, Language, Text},
+    ports::JobStore,
     services::job_scheduler::JobScheduler,
 };
 
@@ -31,6 +33,10 @@ pub struct BatchOutcome {
     pub skipped: usize,
     /// Sources left out because their file is gone or cannot be read, in source order.
     pub unavailable: Vec<PathBuf>,
+    /// Sources whose identical export is still queued or running.
+    pub busy: usize,
+    /// Sources whose identical export already succeeded.
+    pub done: usize,
 }
 
 /// Why nothing was queued.
@@ -68,8 +74,16 @@ pub fn first_invalid(inputs: &[BatchInput]) -> Option<InvalidField> {
 /// This does file-system and database work: call it from a blocking worker.
 pub fn process_all(
     scheduler: &JobScheduler,
+    store: Option<&dyn JobStore>,
     inputs: &[BatchInput],
 ) -> Result<BatchOutcome, BatchError> {
+    let refused = |error: String| BatchError {
+        source: None,
+        error: ExportCommandError::Submit(error),
+    };
+    let _guard = submission_lock();
+    let existing = stored_exports(scheduler, store).map_err(|error| refused(error.to_string()))?;
+    let (mut retries, mut busy, mut done) = (Vec::new(), 0, 0);
     let mut planned = Vec::new();
     let mut skipped = 0;
     let mut unavailable = Vec::new();
@@ -109,11 +123,14 @@ pub fn process_all(
             "" => default_stem(&input.path),
             text => text.to_owned(),
         };
-        let options = ExportOptions::new(draft.cut, draft.mode, out_dir, stem);
-        planned.push((
-            input.path.clone(),
-            plan_export_job(&input.path, &input.info, &rows, &options).map_err(named)?,
-        ));
+        let options = ExportOptions::new(draft.cut, draft.mode, draft.format, out_dir, stem);
+        let export = plan_export_job(&input.path, &input.info, &rows, &options).map_err(named)?;
+        match repeat_action(export.payload(), &existing) {
+            RepeatAction::NewJob => planned.push((input.path.clone(), export)),
+            RepeatAction::Busy => busy += 1,
+            RepeatAction::Retry(id) => retries.push(id),
+            RepeatAction::AskAgain(_) => done += 1,
+        }
     }
     for (path, export) in &planned {
         export.create_out_dir().map_err(|error| BatchError {
@@ -121,16 +138,19 @@ pub fn process_all(
             error,
         })?;
     }
-    let jobs = scheduler
+    let mut jobs = scheduler
         .submit_many(planned.into_iter().map(|(_, e)| e.into_job()).collect())
-        .map_err(|error| BatchError {
-            source: None,
-            error: ExportCommandError::Submit(error.to_string()),
-        })?;
+        .map_err(|error| refused(error.to_string()))?;
+    for &id in &retries {
+        scheduler.retry(id);
+    }
+    jobs.extend(retries);
     Ok(BatchOutcome {
         jobs,
         skipped,
         unavailable,
+        busy,
+        done,
     })
 }
 
@@ -160,6 +180,12 @@ pub fn outcome_message(language: Language, outcome: &BatchOutcome) -> String {
             Text::ProcessAllUnavailable,
             &[&names.join(", ")],
         ));
+    }
+    if outcome.busy > 0 {
+        parts.push(tr(language, Text::ExportBusy).to_owned());
+    }
+    if outcome.done > 0 {
+        parts.push(tr(language, Text::ExportAgainTitle).to_owned());
     }
     parts.join(" ")
 }

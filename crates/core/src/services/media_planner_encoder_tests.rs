@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::domain::export::{CutMode, ExportMode, H264Encoder};
+use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat};
 use crate::services::media_planner::{plan_export, video_bitrate_bps, ExportRequest};
 use crate::services::media_planner_fixtures::{full_info, never, seg};
 
@@ -19,9 +19,12 @@ fn precise_args(encoder: H264Encoder, width: u32, height: u32) -> Vec<OsString> 
         segments: &segments,
         cut: CutMode::Precise,
         export: ExportMode::Separate,
+        format: OutputFormat::Mp4,
         out_dir: Path::new("/out"),
         stem: "clip",
         precise_encoder: encoder,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, &never).unwrap().steps[0].args.clone()
 }

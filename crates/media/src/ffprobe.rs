@@ -70,6 +70,13 @@ pub fn ffprobe_args(source: &Path) -> Result<Vec<OsString>, AnalyzeError> {
 /// Turns the JSON that FFprobe prints into a [`MediaInfo`].
 pub fn parse_ffprobe_json(json: &str) -> Result<MediaInfo, AnalyzeError> {
     let root: Value = serde_json::from_str(json).map_err(|_| AnalyzeError::NotJson)?;
+    parse_media_info(&root, false)
+}
+
+pub(crate) fn parse_media_info(
+    root: &Value,
+    allow_missing_duration: bool,
+) -> Result<MediaInfo, AnalyzeError> {
     if !root.is_object() {
         return Err(AnalyzeError::NotJson);
     }
@@ -112,7 +119,10 @@ pub fn parse_ffprobe_json(json: &str) -> Result<MediaInfo, AnalyzeError> {
 
     let mut used: Vec<&Value> = audio_streams;
     used.extend(video_stream);
-    let duration = duration_of(format, &used)?;
+    let duration = match duration_of(format, &used) {
+        Err(AnalyzeError::MissingDuration) if allow_missing_duration => TimeMs(0),
+        result => result?,
+    };
 
     Ok(MediaInfo {
         duration,

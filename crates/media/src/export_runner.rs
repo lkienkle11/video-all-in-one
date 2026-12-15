@@ -1,74 +1,44 @@
 //! Connects durable export jobs to the FFmpeg pipeline.
 use crate::{
-    ffmpeg::{self, list_h264_encoders, FfmpegPaths},
+    ffmpeg::{self, ExecError, FfmpegPaths},
     ffprobe::{ffprobe_args, parse_ffprobe_json},
-    folder_check::{check_output_folder, FolderCheck},
-    process_runner::{run, ProcessSpec, Stream},
+    folder_check::check_output_folder,
+    process_runner::{run, ProcessSpec, RunError, Stream},
+    verification::{source_keyframes, starts_on_keyframe, VerifyFailure},
 };
-use serde::{Deserialize, Serialize};
+#[cfg(debug_assertions)]
+use failure::injected_failure;
+use failure::{failure, folder_failure, probe_error, probe_failure};
+use planning::{needs_keyframe_probe, normalize_segments, PlanInput};
 use std::{
-    io,
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        export::{pick_h264_encoder, CutMode, ExportMode, ExportPlan, H264Encoder},
-        job::{FailureKind, Job, JobId},
-        media::MediaInfo,
-        segment::{normalize, Segment},
-        time::TimeMs,
+        export::{ExportMode, H264Encoder, OutputFormat, PlanStep},
+        job::{FailureKind, FailureStage, Job, JobId},
     },
     ports::{
         export_runner::{ExportRunner, RunFailure, RunFuture},
         JobStore,
     },
-    services::media_planner::{plan_export, ExportRequest},
+    services::media_planner::reencode_flags,
 };
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "CutMode")]
-enum CutModeJson {
-    Fast,
-    Precise,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "ExportMode")]
-enum ExportModeJson {
-    Separate,
-    Merged,
-}
+#[path = "ffmpeg/runner_cleanup.rs"]
+mod cleanup;
+#[path = "ffmpeg/runner_failure.rs"]
+mod failure;
+#[path = "ffmpeg/runner_payload.rs"]
+mod payload;
+#[path = "ffmpeg/runner_planning.rs"]
+mod planning;
 
-/// Serializable inputs retained by the job store across restarts.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ExportJobPayload {
-    /// Absolute source path.
-    pub source: PathBuf,
-    /// Requested intervals in milliseconds, normalized before planning.
-    pub segments: Vec<(u64, u64)>,
-    /// Stream copy or precise re-encoding.
-    #[serde(with = "CutModeJson")]
-    pub cut: CutMode,
-    /// Separate outputs or a concatenated output.
-    #[serde(with = "ExportModeJson")]
-    pub export: ExportMode,
-    /// Absolute output directory.
-    pub out_dir: PathBuf,
-    /// User-selected output name without an extension.
-    pub stem: String,
-}
-impl ExportJobPayload {
-    /// Encodes the payload for durable storage.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
-    }
-    /// Decodes stored inputs without panicking on malformed JSON.
-    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json)
-    }
-}
+pub use failure::{classify_ffmpeg_stderr, classify_io_error, execution_failure};
+pub use payload::ExportJobPayload;
 
 /// Executable paths that the host can replace while the runner is alive.
 /// Clones share one value, so a change made through any clone reaches every reader.
@@ -110,30 +80,13 @@ impl FfmpegExportRunner {
         }
     }
 
-    /// The H.264 encoder of the FFmpeg in use, probed once per FFmpeg path.
-    async fn encoder_for(
-        &self,
-        ffmpeg: &Path,
-        cancel: CancellationToken,
-    ) -> Result<Option<H264Encoder>, RunFailure> {
-        {
-            let cached = self.encoder.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((path, encoder)) = cached.as_ref() {
-                if path == ffmpeg {
-                    return Ok(*encoder);
-                }
-            }
-        }
-        let available = list_h264_encoders(ffmpeg, cancel).await.map_err(failure)?;
-        let picked = pick_h264_encoder(&available, std::env::consts::OS);
-        *self.encoder.lock().unwrap_or_else(|e| e.into_inner()) = Some((ffmpeg.to_owned(), picked));
-        Ok(picked)
-    }
-
     fn payload(store: &dyn JobStore, id: JobId) -> Result<ExportJobPayload, RunFailure> {
-        let stored = store.get(id).map_err(failure)?;
+        let stored = store
+            .get(id)
+            .map_err(|error| RunFailure::new(FailureKind::Unknown, error.to_string()))?;
         ExportJobPayload::from_json(&stored.payload).map_err(|error| {
-            RunFailure::new(
+            failure(
+                FailureStage::Planning,
                 FailureKind::Unknown,
                 format!("invalid export job payload: {error}"),
             )
@@ -158,8 +111,10 @@ impl ExportRunner for FfmpegExportRunner {
                 Ok::<_, RunFailure>(payload)
             })
             .await
-            .map_err(failure)??;
-            let args = ffprobe_args(&payload.source).map_err(failure)?;
+            .map_err(|error| {
+                failure(FailureStage::OutputPreparation, FailureKind::Unknown, error)
+            })??;
+            let args = ffprobe_args(&payload.source).map_err(probe_error)?;
             let mut json = String::new();
             let mut diagnostics = false;
             let status = run(
@@ -180,7 +135,7 @@ impl ExportRunner for FfmpegExportRunner {
                 cancel.clone(),
             )
             .await
-            .map_err(failure)?;
+            .map_err(probe_error)?;
             if status.code != Some(0) || diagnostics || json.len() > 1_048_576 {
                 let error = tokio::task::spawn_blocking(move || {
                     probe_failure(
@@ -189,178 +144,228 @@ impl ExportRunner for FfmpegExportRunner {
                     )
                 })
                 .await
-                .map_err(failure)?;
+                .map_err(probe_error)?;
                 return Err(error);
             }
-            let info = parse_ffprobe_json(&json).map_err(failure)?;
-            // A fast cut copies streams, so it needs no encoder and does not probe.
-            let encoder = if payload.cut == CutMode::Precise {
-                self.encoder_for(&tools.ffmpeg, cancel.clone())
-                    .await?
-                    .ok_or_else(|| failure("this FFmpeg has no H.264 encoder"))?
+            let info = parse_ffprobe_json(&json).map_err(probe_error)?;
+            let segments = normalize_segments(&payload, &info)?;
+            let reencode = if needs_keyframe_probe(&payload, &info) {
+                let keys = source_keyframes(&payload.source, &tools, cancel.clone())
+                    .await
+                    .map_err(|error| match error {
+                        VerifyFailure::Process(RunError::Cancelled) => {
+                            execution_failure(ExecError::Cancelled)
+                        }
+                        VerifyFailure::KeyframeUnavailable => failure(
+                            FailureStage::SourceProbe,
+                            FailureKind::KeyframeUnavailable,
+                            error,
+                        ),
+                        other => execution_failure(ExecError::Verification(other)),
+                    })?;
+                let on_keyframe: Vec<bool> = segments
+                    .iter()
+                    .map(|segment| {
+                        starts_on_keyframe(Duration::from_millis(segment.start().0), &keys)
+                    })
+                    .collect();
+                reencode_flags(&payload.source, payload.export, &on_keyframe)
             } else {
-                H264Encoder::OpenH264
+                Vec::new()
             };
-            let plan = tokio::task::spawn_blocking(move || plan(&payload, &info, false, encoder))
+            let needs_encoder =
+                payload.output_format() == OutputFormat::Mp4 || reencode.iter().any(|&flag| flag);
+            let mut encoder = None;
+            if needs_encoder {
+                self.require_encoder(&mut encoder, &tools.ffmpeg, cancel.clone())
+                    .await?;
+            }
+            #[cfg(debug_assertions)]
+            if let Some(failure) =
+                injected_failure(std::env::var("VAIO_INJECT_FAILURE").ok().as_deref())
+            {
+                return Err(failure);
+            }
+            let mut reencode = reencode;
+            let mut max_progress: Option<f32> = None;
+            let mut forward_progress = |value: f32| {
+                if !value.is_finite() {
+                    return;
+                }
+                let clamped = value.clamp(0.0, 1.0);
+                if matches!(max_progress, Some(prev) if clamped < prev) {
+                    return;
+                }
+                max_progress = Some(clamped);
+                progress(clamped);
+            };
+            if payload.export == ExportMode::Separate {
+                let mut current_plan = self
+                    .plan_with_fallback(
+                        PlanInput {
+                            job_id: id,
+                            payload: &payload,
+                            info: &info,
+                            segments: &segments,
+                        },
+                        &mut (&mut encoder, &mut reencode),
+                        &[],
+                        cancel.clone(),
+                    )
+                    .await?;
+                let expectations = ffmpeg::step_expectations(&current_plan, &tools, &cancel)
+                    .await
+                    .map_err(execution_failure)?;
+                let total: f64 = expectations.iter().map(|(d, _)| d.as_secs_f64()).sum();
+                if total <= 0.0 || expectations.len() != segments.len() {
+                    return Err(execution_failure(ExecError::InvalidPlan));
+                }
+                forward_progress(0.0);
+                let mut progress_state = ffmpeg::StepProgress::new(total);
+                let mut staged = ffmpeg::StagedFiles::default();
+                let mut staged_steps: Vec<Option<PlanStep>> = vec![None; segments.len()];
+                for i in 0..segments.len() {
+                    let mut step = current_plan.steps[i].clone();
+                    let expectation = expectations[i];
+                    loop {
+                        match staged
+                            .run_step(
+                                &step,
+                                expectation,
+                                &tools,
+                                &cancel,
+                                &mut forward_progress,
+                                &mut progress_state,
+                            )
+                            .await
+                        {
+                            Ok(()) => {
+                                progress_state
+                                    .advance(expectation.0.as_secs_f64(), &mut forward_progress);
+                                staged_steps[i] = Some(step);
+                                break;
+                            }
+                            Err(ExecError::Verification(
+                                duration_err @ VerifyFailure::Duration { .. },
+                            )) if payload.output_format() == OutputFormat::Source
+                                && !cancel.is_cancelled()
+                                && !reencode.get(i).copied().unwrap_or(false) =>
+                            {
+                                if let Err(cleanup_err) = staged.discard(&step.temp_output) {
+                                    let _ = staged.rollback();
+                                    return Err(execution_failure(cleanup_err));
+                                }
+                                if reencode.len() < segments.len() {
+                                    reencode.resize(segments.len(), false);
+                                }
+                                reencode[i] = true;
+                                if let Err(err) = self
+                                    .resolve_fallback_encoder(
+                                        &mut encoder,
+                                        info.video.is_some(),
+                                        duration_err,
+                                        &tools.ffmpeg,
+                                        cancel.clone(),
+                                    )
+                                    .await
+                                {
+                                    let _ = staged.rollback();
+                                    return Err(err);
+                                }
+                                let taken: Vec<PathBuf> = staged_steps
+                                    .iter()
+                                    .flatten()
+                                    .flat_map(|s| [s.temp_output.clone(), s.final_output.clone()])
+                                    .collect();
+                                current_plan = match self
+                                    .plan_with_fallback(
+                                        PlanInput {
+                                            job_id: id,
+                                            payload: &payload,
+                                            info: &info,
+                                            segments: &segments,
+                                        },
+                                        &mut (&mut encoder, &mut reencode),
+                                        &taken,
+                                        cancel.clone(),
+                                    )
+                                    .await
+                                {
+                                    Ok(p) => p,
+                                    Err(err) => {
+                                        let _ = staged.rollback();
+                                        return Err(err);
+                                    }
+                                };
+                                step = current_plan.steps[i].clone();
+                            }
+                            Err(error) => {
+                                let _ = staged.rollback();
+                                return Err(execution_failure(error));
+                            }
+                        }
+                    }
+                }
+                let final_steps: Vec<PlanStep> = staged_steps.into_iter().flatten().collect();
+                return match staged.publish_all(&final_steps, &cancel, &mut forward_progress) {
+                    Ok(outputs) => Ok(outputs),
+                    Err(error) => {
+                        let _ = staged.rollback();
+                        Err(execution_failure(error))
+                    }
+                };
+            }
+            loop {
+                let current_plan = self
+                    .plan_with_fallback(
+                        PlanInput {
+                            job_id: id,
+                            payload: &payload,
+                            info: &info,
+                            segments: &segments,
+                        },
+                        &mut (&mut encoder, &mut reencode),
+                        &[],
+                        cancel.clone(),
+                    )
+                    .await?;
+                match ffmpeg::execute_with_failed_step(
+                    &current_plan,
+                    &tools,
+                    &mut forward_progress,
+                    cancel.clone(),
+                )
                 .await
-                .map_err(failure)??;
-            ffmpeg::execute(&plan, &tools, progress, cancel)
-                .await
-                .map_err(execution_failure)
+                {
+                    Ok(outputs) => return Ok(outputs),
+                    Err((
+                        ExecError::Verification(duration_err @ VerifyFailure::Duration { .. }),
+                        _,
+                    )) if payload.output_format() == OutputFormat::Source
+                        && !cancel.is_cancelled() =>
+                    {
+                        let retry_needed =
+                            (0..segments.len()).any(|i| !reencode.get(i).copied().unwrap_or(false));
+                        if !retry_needed {
+                            return Err(execution_failure(ExecError::Verification(duration_err)));
+                        }
+                        reencode = vec![true; segments.len()];
+                        self.resolve_fallback_encoder(
+                            &mut encoder,
+                            info.video.is_some(),
+                            duration_err,
+                            &tools.ffmpeg,
+                            cancel.clone(),
+                        )
+                        .await?;
+                    }
+                    Err((error, _)) => return Err(execution_failure(error)),
+                }
+            }
         })
     }
     fn cleanup_temp(&self, job: &Job) -> Result<(), RunFailure> {
         let payload = Self::payload(self.store.as_ref(), job.id())?;
-        // The port is synchronous; the scheduler invokes cleanup on a blocking worker.
-        let tools = self.tools.get();
-        let mut command = Command::new(&tools.ffprobe);
-        command.args(ffprobe_args(&payload.source).map_err(failure)?);
-        crate::process_runner::hide_console(&mut command);
-        let output = command
-            .output()
-            .map_err(|error| RunFailure::new(classify_io_error(&error), error.to_string()))?;
-        if !output.status.success() || !output.stderr.is_empty() {
-            return Err(probe_failure(
-                &payload.source,
-                "FFprobe could not analyze the export source for cleanup",
-            ));
-        }
-        let json = std::str::from_utf8(&output.stdout).map_err(failure)?;
-        let info = parse_ffprobe_json(json).map_err(failure)?;
-        // The encoder only changes arguments, never the temp file names cleanup needs.
-        let plan = plan(&payload, &info, true, H264Encoder::OpenH264)?;
-        for path in plan
-            .steps
-            .iter()
-            .map(|step| &step.temp_output)
-            .chain(plan.support_files.iter().map(|file| &file.path))
-        {
-            if path == &payload.source || plan.outputs.contains(path) {
-                continue;
-            }
-            match std::fs::remove_file(path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(RunFailure::new(
-                        classify_io_error(&error),
-                        format!(
-                            "could not remove export temporary file {}: {error}",
-                            path.display()
-                        ),
-                    ));
-                }
-            }
-        }
-        Ok(())
+        cleanup::remove_job_temps(&payload, job.id())
     }
-}
-
-fn failure(error: impl std::fmt::Display) -> RunFailure {
-    RunFailure::new(FailureKind::Unknown, error.to_string())
-}
-
-/// Classifies an I/O error when the operation has no path-specific context.
-pub fn classify_io_error(error: &io::Error) -> FailureKind {
-    match error.kind() {
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
-            FailureKind::NoPermission
-        }
-        io::ErrorKind::StorageFull => FailureKind::DiskFull,
-        _ => FailureKind::Unknown,
-    }
-}
-
-/// Classifies the end of FFmpeg's error output by the operating system's wording.
-pub fn classify_ffmpeg_stderr(stderr_tail: &str) -> FailureKind {
-    let text = stderr_tail.to_lowercase();
-    let has = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
-    if has(&["no space left on device", "not enough space on the disk"]) {
-        FailureKind::DiskFull
-    } else if has(&[
-        "permission denied",
-        "access is denied",
-        "read-only file system",
-        "operation not permitted",
-    ]) {
-        FailureKind::NoPermission
-    } else {
-        FailureKind::Unknown
-    }
-}
-
-/// `Ok` when the folder is ready or was just created again, otherwise the failure to report.
-fn folder_failure(check: FolderCheck, dir: &Path) -> Result<(), RunFailure> {
-    let (kind, reason) = match check {
-        FolderCheck::Ready | FolderCheck::Created => return Ok(()),
-        FolderCheck::NotWritable => (FailureKind::NoPermission, "cannot be written".to_owned()),
-        FolderCheck::NotAbsolute => (FailureKind::FolderMissing, "is not an absolute path".into()),
-        FolderCheck::IsAFile => (FailureKind::FolderMissing, "is a file".into()),
-        FolderCheck::CannotCreate(error) => (FailureKind::FolderMissing, error),
-    };
-    Err(RunFailure::new(
-        kind,
-        format!("the export folder {} {reason}", dir.display()),
-    ))
-}
-
-fn probe_failure(source: &Path, detail: &str) -> RunFailure {
-    match source.metadata() {
-        Err(error) => {
-            let kind = match error.kind() {
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
-                    FailureKind::SourceMissing
-                }
-                _ => classify_io_error(&error),
-            };
-            RunFailure::new(kind, format!("{detail}: {error}"))
-        }
-        Ok(_) => failure(detail),
-    }
-}
-
-pub fn execution_failure(error: ffmpeg::ExecError) -> RunFailure {
-    let kind = match &error {
-        ffmpeg::ExecError::Io { source, .. } => match source.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => FailureKind::FolderMissing,
-            _ => classify_io_error(source),
-        },
-        ffmpeg::ExecError::StepFailed { stderr_tail, .. } => classify_ffmpeg_stderr(stderr_tail),
-        _ => FailureKind::Unknown,
-    };
-    RunFailure::new(kind, error.to_string())
-}
-
-fn plan(
-    payload: &ExportJobPayload,
-    info: &MediaInfo,
-    recovering: bool,
-    precise_encoder: H264Encoder,
-) -> Result<ExportPlan, RunFailure> {
-    let segments: Vec<_> = payload
-        .segments
-        .iter()
-        .map(|&(a, b)| Segment::new(TimeMs(a), TimeMs(b)))
-        .collect();
-    let segments = normalize(&segments, info.duration).map_err(failure)?;
-    let exists = |path: &Path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        // Temp files from the interrupted plan must not cause a numbered replan.
-        let temporary = name.contains(".partial.") || name.ends_with(".concat.txt");
-        (!recovering || !temporary) && path.exists()
-    };
-    plan_export(
-        &ExportRequest {
-            info,
-            source: &payload.source,
-            segments: &segments,
-            cut: payload.cut,
-            export: payload.export,
-            out_dir: &payload.out_dir,
-            stem: &payload.stem,
-            precise_encoder,
-        },
-        &exists,
-    )
-    .map_err(failure)
 }
