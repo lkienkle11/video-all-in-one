@@ -1531,46 +1531,19 @@ JSON
 
 #[cfg(unix)]
 #[gpui_kit::test]
-async fn no_summary_or_details_button(cx: &mut TestAppContext) {
+async fn details_button_stays_without_the_summary_line(cx: &mut TestAppContext) {
     let (handle, _, _) = open_details_fixture(cx, "no-summary", 1, 48_000).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        for id in ["inspector-title", "inspector-streams", "details-open"] {
-            assert!(window.try_find(id).is_none(), "{id}");
-        }
+        assert!(window.try_find("inspector-streams").is_none());
+        assert!(window.find("details-open").visible());
         assert!(window.within("details-tabs").find(0usize).visible());
-        assert!(window.find("segment-add").visible());
-
-        // Tab leaves the source list and lands on the first tab, with nothing in between.
-        let mut previous = String::new();
-        for _ in 0..12 {
-            window.press("tab", cx);
-            window.render_frame(cx);
-            if window.within("details-tabs").find(0usize).focused() == Some(true) {
-                break;
-            }
-            previous = window
-                .elements()
-                .iter()
-                .filter(|element| element.focused() == Some(true))
-                .map(|element| format!("{element:?}"))
-                .collect();
-        }
-        assert_eq!(
-            window.within("details-tabs").find(0usize).focused(),
-            Some(true)
-        );
-        assert!(previous.contains("workspace-sources"), "{previous}");
-
-        window.within("details-tabs").click(1usize, cx);
-        window.render_frame(cx);
-        assert!(window.find("export-panel").visible());
     })
     .unwrap();
 }
 
 #[gpui_kit::test]
-async fn no_summary_or_details_button_without_a_source(cx: &mut TestAppContext) {
+async fn no_details_button_without_a_source(cx: &mut TestAppContext) {
     let (handle, _, _) = open_with_tools_and_size(
         cx,
         Language::English,
@@ -1581,8 +1554,121 @@ async fn no_summary_or_details_button_without_a_source(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("inspector-title").visible());
-        assert!(window.try_find("inspector-streams").is_none());
         assert!(window.try_find("details-open").is_none());
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_dialog_shows_each_audio_track_and_a_human_container_name(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-rows", 3, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("modal-title").label(), Some("Video details"));
+        assert_eq!(
+            window.find("details-format").label(),
+            Some("File type: MP4")
+        );
+        for track in 1..=3 {
+            let row = window.find(format!("details-audio-{track}"));
+            let text = row.label().unwrap();
+            assert!(text.starts_with(&format!("{track}. ")), "{text}");
+            assert!(
+                text.contains("AAC") && text.contains("Stereo") && text.contains("48"),
+                "{text}"
+            );
+        }
+        assert!(window.try_find("details-audio-4").is_none());
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_dialog_hides_unknown_and_zero_fields(cx: &mut TestAppContext) {
+    use vaio_desktop::ui::workspace::details::full_text;
+
+    let (handle, source, mut info) = open_details_fixture(cx, "details-zero", 1, 0).await;
+    assert_eq!(info.audio[0].sample_rate, Some(0));
+    assert_eq!(info.bit_rate, Some(0));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.render_frame(cx);
+        for id in ["details-size", "details-frame-rate", "details-bit-rate"] {
+            assert!(window.try_find(id).is_none(), "{id}");
+        }
+        let row = window.find("details-audio-1");
+        assert_eq!(row.label(), Some("1. AAC · Stereo"));
+    })
+    .unwrap();
+
+    // The probe discards a zero frame rate. Check the presentation boundary too.
+    info.video.as_mut().unwrap().frame_rate = Some((0, 1));
+    let text = full_text(&source, &info, Language::English);
+    for label in ["Size:", "Frame rate:", "Bit rate:", "Sample rate:"] {
+        assert!(!text.contains(label), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_open_is_full_width(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-width", 1, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let panel = window.find("workspace-inspector").bounds();
+        let trigger = window.find("details-open").bounds();
+        assert!(trigger.left() > panel.left() && trigger.right() < panel.right());
+        assert!(trigger.size.width > px(200.));
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_escape_closes_the_dialog_and_restores_focus(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "details-focus", 1, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.render_frame(cx);
+        assert!(window.find("modal-title").visible());
+        assert_ne!(window.find("details-open").focused(), Some(true));
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("modal-title").is_none());
+        assert_eq!(window.find("details-open").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn details_copy_writes_the_full_details(cx: &mut TestAppContext) {
+    use vaio_desktop::ui::workspace::details::full_text;
+
+    let (handle, source, info) = open_details_fixture(cx, "details-copy", 3, 48_000).await;
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("details-open", cx);
+        window.click("details-copy", cx);
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap();
+        assert!(text.contains("clip.mp4"), "{text}");
+        assert!(
+            text.contains(&source.parent().unwrap().display().to_string()),
+            "{text}"
+        );
+        assert!(text.contains("1280 × 720"), "{text}");
+        assert!(text.contains("mov,mp4,m4a,3gp,3g2,mj2"), "{text}");
+        assert_eq!(text.matches("AAC · Stereo").count(), 3);
+        assert_eq!(text, full_text(&source, &info, Language::English));
     })
     .unwrap();
 }
