@@ -43,13 +43,15 @@ fn fast_merge_mkv_into_own_folder_with_same_stem_is_allowed() {
 
 #[test]
 fn reexport_changes_only_what_was_asked() {
+    // Absolute on every platform: "/a" is not on Windows.
+    let dir = std::env::temp_dir().join("vaio-reexport-test");
     let old = ExportJobPayload {
-        source: "/a/video.mkv".into(),
+        source: dir.join("video.mkv"),
         segments: vec![(6_000, 10_000)],
         cut: CutMode::Fast,
         export: ExportMode::Merged,
         format: Some(OutputFormat::Source),
-        out_dir: "/a".into(),
+        out_dir: dir.clone(),
         stem: "result".into(),
     };
     let precise = reexport_payload(&old, Reexport::Precise);
@@ -77,7 +79,7 @@ fn reexport_changes_only_what_was_asked() {
         &|_| false,
     )
     .unwrap();
-    assert_eq!(plan.outputs, vec![PathBuf::from("/a/result.mp4")]);
+    assert_eq!(plan.outputs, vec![dir.join("result.mp4")]);
 
     let moved = reexport_payload(&old, Reexport::Folder("/b".into()));
     assert_eq!(moved.out_dir, Path::new("/b"));

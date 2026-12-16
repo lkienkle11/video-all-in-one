@@ -238,16 +238,12 @@ impl AppState {
             .collect()
     }
 
-    /// A retry of `id` failed and its failure event has not been applied yet: the job is not
-    /// announced until it is, so the same failure is never announced twice.
+    /// A retry of `id` failed and its failure event is not applied yet, so it is not announced.
     pub fn retry_report_pending(&self, id: JobId) -> bool {
-        let seen = self
-            .jobs
-            .iter()
-            .find(|row| row.id == id)
-            .map_or(0, |row| row.seen_retry_failures);
+        let row = self.jobs.iter().find(|row| row.id == id);
+        let seen = row.map_or(0, |row| row.seen_retry_failures);
         self.scheduler()
-            .is_some_and(|scheduler| scheduler.retry_failure_count(id) > seen)
+            .is_some_and(|s| s.retry_failure_count(id) > seen)
     }
 
     /// Current failure-epoch sequence numbers for `ids`.
