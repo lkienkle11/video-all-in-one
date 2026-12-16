@@ -132,8 +132,8 @@ jobs:
           brew install ffmpeg
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
-      # Ubuntu 22.04: the libraries GPUI needs to build (list taken from Zed's script/linux) and
-      # the ffmpeg command for the tests. libmpv comes from our own build, not from apt.
+      # Ubuntu 22.04: the libraries GPUI needs to build (list taken from Zed's script/linux).
+      # libmpv comes from our own build, not from apt.
       # gdb is for the stack dump of a hanging test (see the Ubuntu test step).
       - name: Install FFmpeg and GPUI build libraries (Ubuntu)
         if: runner.os == 'Linux'
@@ -141,9 +141,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config clang cmake \
-            ffmpeg gdb \
+            gdb \
             libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev \
             libxkbcommon-x11-dev libvulkan1 libzstd-dev
+
+      # The ffmpeg command for the tests, as new as on macOS and Windows: the 4.4 of apt plans
+      # and cuts differently from the FFmpeg the package ships. The wrappers drop LD_LIBRARY_PATH
+      # so that this build never loads our libmpv libraries. Test tool only, never shipped.
+      - name: Install the FFmpeg command (Ubuntu)
+        if: runner.os == 'Linux'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install ffmpeg
+          for tool in ffmpeg ffprobe; do
+            printf '#!/bin/sh\nexec env -u LD_LIBRARY_PATH %s "$@"\n' "$("$brew" --prefix ffmpeg)/bin/$tool" | sudo tee "/usr/local/bin/$tool" >/dev/null
+            sudo chmod +x "/usr/local/bin/$tool"
+          done
+          ffmpeg -version | head -1
 
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
