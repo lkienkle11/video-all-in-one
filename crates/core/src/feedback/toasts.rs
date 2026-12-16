@@ -37,8 +37,8 @@ pub struct ToastSpec {
     pub message: String,
     /// Optional group key; a new toast with the same group replaces the active one in place.
     pub group: Option<&'static str>,
-    /// Optional action button label; action toasts are protected from eviction and last at least 10 s.
-    pub action: Option<String>,
+    /// Button labels in display order. Action toasts are protected from eviction and last 10 s.
+    pub actions: Vec<String>,
 }
 
 /// Identifier assigned to each pushed toast.
@@ -81,7 +81,7 @@ impl Entry {
             .as_deref()
             .map_or(0, |t| t.chars().count())
             .saturating_add(spec.message.chars().count());
-        let total = duration_for(spec.level, characters, spec.action.is_some());
+        let total = duration_for(spec.level, characters, !spec.actions.is_empty());
         Self {
             id,
             spec,
@@ -93,7 +93,7 @@ impl Entry {
 
     fn is_evictable(&self) -> bool {
         !self.held
-            && self.spec.action.is_none()
+            && self.spec.actions.is_empty()
             && matches!(self.spec.level, Level::Info | Level::Success)
     }
 

@@ -23,6 +23,10 @@ def may_ask(mode, question_id):
 
 
 NO_ADVICE = "(To the agent: Give no advice on which to pick. The user chooses.)"
+SPLITTER = """Who splits the tasks into the ways to run (A, B, C, D)?
+- script: the script works out the rounds from the files and dependencies of each task and shows every option.
+- agent: the chatting agent analyzes the tasks and writes the rounds of every option; the script checks them and shows the minutes.
+(To the agent: ask this with AskUserQuestion, or your host's own question tool; without one, ask in text.)"""
 
 
 def section(text, heading):
@@ -38,19 +42,24 @@ def short_table(ctx, rendered, *headings):
     """What a person needs to decide: who does what, how long, what may change. The rest stays in the file."""
     plan = dta.load_plan(ctx.topic)
     who = lambda t: "you (this chat)" if t.get("by") == "self" else dta.row_text(t["rows"][0])
-    out = ["| Task | What | Done by | Backup | Reviewed by | Min | May change |", "|---|---|---|---|---|---|---|"]
+    out = ["| Task | What | Done by | Backup | Reviewed by | Min (work / review) | May change |", "|---|---|---|---|---|---|---|"]
     for t in producing(plan):
-        check = next((who(r) for r in plan["tasks"] if r.get("reviews") == t["id"]), "-")
+        review = next((r for r in plan["tasks"] if r.get("reviews") == t["id"]), None)
+        check = who(review) if review else "-"
+        minutes = f"{dta.budget(plan, t)} / {dta.budget(plan, review)}" if review else dta.budget(plan, t)
         files = ", ".join(t.get("allowed_paths", [])) or "drafts only"
         backup = ", ".join(dta.row_text(r) for r in t.get("rows", [])[1:]) or "-"
-        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {backup} | {check} | {dta.budget(plan, t)} | {files} |")
+        out.append(f"| {t['id']} | {t['title']} | {who(t)} | {backup} | {check} | {minutes} | {files} |")
     for t in producing(plan):
         if t.get("ripple_classes"):
             out.append(f"{t['id']} may also edit without asking: {'; '.join(t['ripple_classes'])}")
         if t.get("skills"):
             out.append(f"{t['id']} gives the worker these skills: {', '.join(map(str, t['skills']))}")
     out += warnings(plan)
-    out += [f"Final review of the whole change: {who(t)}" for t in plan["tasks"] if t.get("reviews") == "branch"]
+    out += [f"{'Code review' if t['id'] == 'CR' else 'Final review'} of the whole change, from "
+            f"{plan.get('review_from') or plan.get('start') or 'the start of this run'} ({dta.budget(plan, t)} min): "
+            f"{who(t)}" + (f", {dta.method_of(t['rows'][0])}" if t.get("rows") and t["rows"][0]["cli"] not in ("host", "self") else "")
+            for t in plan["tasks"] if t.get("reviews") == "branch"]
     for heading in headings:
         out += section(rendered, heading)
     out += [x for x in rendered.split("\n") if x.startswith("Default flags:") and "none" not in x]
@@ -62,6 +71,9 @@ def warnings(plan):
     """What approving also says yes to: work that cannot be undone, writing straight into the user's branch."""
     out = [f"CANNOT BE UNDONE: {t['id']}: {t['irreversible']}. Approving is a yes to this; ask for a backup or dry run."
            for t in producing(plan) if t.get("irreversible")]
+    out += [f"SAME VENDOR: {t['id']} is reviewed by {t['rows'][0]['cli']} / {t['rows'][0]['model']}, the vendor that "
+            "wrote the work: it may miss what the writer missed." for t in plan["tasks"]
+            if t.get("review_model") and t.get("independence") == "low"]
     base = plan.get("base")
     if str(plan.get("strategy", "")).startswith("worktree") or not any(dta.repo_writer(t) for t in producing(plan)):
         return out
@@ -92,6 +104,41 @@ def approve(ctx, quote):
     store.save_topic(ctx.topic, state)
 
 
+def take_schedule(ctx):
+    """Read the chatting agent's split into the plan; a DO block when there is none or it cannot run."""
+    path = ctx.topic / "schedule.json"
+    raw = dta.read_json(ctx.topic / "plan.json")
+    raw.pop("schedule", None)
+    why = "There is no split yet."
+    try:
+        if path.exists():
+            given = dta.read_json(path)
+            dta.check_schedule(dta.load_plan(ctx.topic), given)
+            raw["schedule"] = given
+    except Refused as exc:
+        why = str(exc)
+    dta.write_json(ctx.topic / "plan.json", raw)
+    if raw.get("schedule"):
+        return None
+    return Block("DO", f"{why}\nThe user asked you to split the tasks. Read what each task writes and uses in "
+                       f"{ctx.topic / 'tasks.json'} and {ctx.topic / 'plan.json'}, then write {path}: "
+                       '{"A": [["T1"], ["T2"]], "B": [...], "C": [...], "D": [...]}, rounds of task ids without '
+                       "reviews (same round = parallel). A: one at a time. B: no worktree, so tasks of a round share "
+                       "no file. C: at most two writing tasks of a group per round. D: as many as the limits allow. "
+                       "C and D may put tasks that only share a file in one round; the merge can then conflict.",
+                 ctx.cmd())
+
+
+def answer_splitter(ctx, q, a):
+    state = store.topic_state(ctx.topic)
+    state["splitter"] = a.choice
+    store.save_topic(ctx.topic, state)
+    raw = dta.read_json(ctx.topic / "plan.json")        # the letters are asked again for this split
+    for key in ("strategy", "strategy_quote", "schedule"):
+        raw.pop(key, None)
+    dta.write_json(ctx.topic / "plan.json", raw)
+
+
 def choose(ctx, strategy, quote):
     call(dta.cmd_choose, topic=ctx.topic, next=None, strategy=strategy, quote=quote)
 
@@ -113,6 +160,14 @@ def plan_stage(ctx):
                 choose(ctx, "sequential", said)
             approve(ctx, said)
             return None
+        single = len(plan["tasks"]) == 1 and not dta.repo_writer(plan["tasks"][0])
+        splitter = store.topic_state(ctx.topic).get("splitter")
+        if not splitter and not single:
+            return ask(ctx, "splitter", SPLITTER, ["script", "agent"])
+        if splitter == "agent" and not plan.get("strategy"):
+            wrong = take_schedule(ctx)
+            if wrong:
+                return wrong
         table = render(ctx)
         if not plan.get("strategy"):
             if len(plan["tasks"]) == 1 and not dta.repo_writer(plan["tasks"][0]):
@@ -206,5 +261,5 @@ def answer_checkpoints(ctx, q, a):
     store.save_topic(ctx.topic, state)
 
 
-HANDLERS = {"strategy": answer_strategy, "approve": answer_approve, "mode": answer_mode,
+HANDLERS = {"splitter": answer_splitter, "strategy": answer_strategy, "approve": answer_approve, "mode": answer_mode,
             "checkpoints": answer_checkpoints}

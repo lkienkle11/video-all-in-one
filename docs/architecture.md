@@ -44,12 +44,15 @@ apps/desktop/src/ui | Presents the workspace, language selection, Settings and e
 apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
 apps/desktop/src/ui/toast | Draws the app-owned toasts with a countdown and close button above every dialog, runs their one timer, and shows the activity log.
 apps/desktop/src/ui/workspace | Composes resizable local-source, preview, details, timeline and job queue panels, with asynchronous analysis and playback.
-apps/desktop/src/ui/workspace/details | Shows a short summary of the selected video and provides full metadata in a copyable dialog.
+apps/desktop/src/ui/workspace/details | Holds the video details button and dialog, the export panel’s output fields and the keyframe probe behind its re-encode note.
 apps/desktop/src/ui/workspace/preview | Runs the preview player on a blocking worker and draws its play, mute and seek controls.
+apps/desktop/src/ui/workspace/preview/tests | Holds the moved preview playback tests.
+apps/desktop/src/ui/workspace/preview/worker | Holds the moved preview worker tests and command tests.
 apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
 apps/desktop/src/ui/workspace/timeline | Draws the time ruler, segment track and draggable, keyboard-accessible playhead for the selected source.
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.
+crates/core/src/domain/job | Holds the moved job domain tests.
 crates/core/src/draft | Holds the segments being edited for a source: the non-overlapping segment list and the typed time text not yet accepted into it.
 crates/core/src/feedback | Holds the toast queue rules, auto-dismiss durations, eviction policy and 50-entry activity log.
 crates/core/src/i18n | Holds the languages, UI text keys and English and Vietnamese string tables.

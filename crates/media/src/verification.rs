@@ -1,15 +1,49 @@
 //! Checks exported media duration, streams and complete decoding.
 use crate::ffmpeg::FfmpegPaths;
 use crate::{
-    ffprobe::{ffprobe_args, parse_ffprobe_json, AnalyzeError},
+    ffprobe::{ffprobe_args, parse_media_info, AnalyzeError},
     process_runner::{run, ProcessSpec, RunError, Stream},
 };
 use std::{ffi::OsString, fmt, path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
+use vaio_core::domain::media::AudioStream;
+
+/// Keyframe timestamps and source timing information.
+pub struct SourceKeys {
+    pub keys: Vec<Duration>,
+    pub start_time: Duration,
+    pub frame: Duration,
+}
+
+/// Returns whether a cut starts on or within one frame after a keyframe.
+/// At the start of an MKV source, the first keyframe may arrive up to one frame late, before the cut end.
+pub fn starts_on_keyframe(path: &Path, start: Duration, end: Duration, keys: &SourceKeys) -> bool {
+    let time = start.saturating_add(keys.start_time);
+    let is_mkv = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"));
+    if start.is_zero()
+        && is_mkv
+        && keys.keys.first().is_some_and(|key| {
+            *key < end.saturating_add(keys.start_time)
+                && key
+                    .checked_sub(time)
+                    .is_some_and(|delay| delay <= keys.frame)
+        })
+    {
+        return true;
+    }
+    keys.keys.iter().any(|&key| {
+        time.checked_sub(key)
+            .is_some_and(|offset| offset <= keys.frame)
+    })
+}
 
 /// A failed media verification.
 #[derive(Debug)]
 pub enum VerifyFailure {
+    /// Source keyframe evidence could not be obtained.
+    KeyframeUnavailable,
     /// The process runner could not complete a verification command.
     Process(RunError),
     /// FFprobe failed or printed diagnostics.
@@ -24,15 +58,22 @@ pub enum VerifyFailure {
     },
     /// The decode check failed or printed anything on stderr.
     DecodeFailed,
+    /// Output container format did not match the requested format.
+    ContainerMismatch,
+    /// Output streams did not match the requested format.
+    StreamMismatch,
 }
 impl fmt::Display for VerifyFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::KeyframeUnavailable => f.write_str("FFprobe could not read source keyframes"),
             Self::Process(e) => write!(f, "verification process failed: {e}"),
             Self::ProbeFailed => f.write_str("FFprobe could not read the exported media"),
             Self::Metadata(e) => write!(f, "invalid exported media: {e}"),
             Self::Duration { expected, actual, tolerance } => write!(f, "export duration {actual:?} differs from expected {expected:?} (tolerance {tolerance:?})"),
             Self::DecodeFailed => f.write_str("exported media failed the full decode check"),
+            Self::ContainerMismatch => f.write_str("exported media has an unexpected container format"),
+            Self::StreamMismatch => f.write_str("exported media has unexpected streams"),
         }
     }
 }
@@ -46,6 +87,8 @@ impl std::error::Error for VerifyFailure {
     }
 }
 
+pub use crate::ffmpeg::wav_verify::verify_wav;
+
 /// Probes and decodes output using caller-resolved tools and cancellation.
 pub async fn verify(
     output: &Path,
@@ -54,7 +97,7 @@ pub async fn verify(
     tools: &FfmpegPaths,
     cancel: CancellationToken,
 ) -> Result<(), VerifyFailure> {
-    let media = probe(output, tools, cancel.clone()).await?;
+    let media = probe(output, tools, cancel.clone(), false).await?;
     if media.duration.abs_diff(expected) > tolerance {
         return Err(VerifyFailure::Duration {
             expected,
@@ -92,13 +135,17 @@ pub async fn verify(
 pub(crate) struct Probe {
     pub duration: Duration,
     pub frame: Duration,
-    pub video: bool,
+    pub start_time: Duration,
+    pub format_name: String,
+    pub has_video: bool,
+    pub audio: Vec<AudioStream>,
 }
 
 pub(crate) async fn probe(
     output: &Path,
     tools: &FfmpegPaths,
     cancel: CancellationToken,
+    allow_missing_duration: bool,
 ) -> Result<Probe, VerifyFailure> {
     let args = ffprobe_args(output).map_err(VerifyFailure::Metadata)?;
     let mut json = String::new();
@@ -126,9 +173,9 @@ pub(crate) async fn probe(
     if result.code != Some(0) || diagnostics || json.len() > 1_048_576 {
         return Err(VerifyFailure::ProbeFailed);
     }
-    let info = parse_ffprobe_json(&json).map_err(VerifyFailure::Metadata)?;
     let value: serde_json::Value =
         serde_json::from_str(&json).map_err(|_| VerifyFailure::Metadata(AnalyzeError::NotJson))?;
+    let info = parse_media_info(&value, allow_missing_duration).map_err(VerifyFailure::Metadata)?;
     let frame = value["streams"]
         .as_array()
         .into_iter()
@@ -140,23 +187,63 @@ pub(crate) async fn probe(
         .filter_map(|(n, d)| Duration::try_from_secs_f64(d / n).ok())
         .find(|d| !d.is_zero())
         .unwrap_or(Duration::ZERO);
+    let has_video = value["streams"]
+        .as_array()
+        .is_some_and(|streams| streams.iter().any(|s| s["codec_type"] == "video"));
     Ok(Probe {
         duration: Duration::from_millis(info.duration.0),
         frame,
-        video: info.video.is_some(),
+        start_time: value["format"]["start_time"]
+            .as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .unwrap_or(Duration::ZERO),
+        format_name: info.container,
+        has_video,
+        audio: info.audio,
     })
 }
 
-/// Measures the largest keyframe gap, including the trailing partial GOP.
-pub(crate) async fn keyframe_interval(
+/// Probes source keyframes and the source timeline's start and frame duration.
+pub async fn source_keyframes(
     source: &Path,
-    media: &Probe,
     tools: &FfmpegPaths,
     cancel: CancellationToken,
-) -> Result<Duration, VerifyFailure> {
-    if !media.video {
-        return Ok(Duration::from_millis(100));
-    }
+) -> Result<SourceKeys, VerifyFailure> {
+    let media = probe(source, tools, cancel.clone(), false)
+        .await
+        .map_err(|error| match error {
+            VerifyFailure::Process(RunError::Cancelled) => error,
+            _ => VerifyFailure::KeyframeUnavailable,
+        })?;
+    let keys = keyframe_times(source, tools, cancel).await?;
+    Ok(SourceKeys {
+        keys,
+        start_time: media.start_time,
+        frame: media.frame,
+    })
+}
+
+pub(crate) fn parse_keyframes(csv: &str) -> Vec<Duration> {
+    let mut keys: Vec<_> = csv
+        .lines()
+        .filter_map(|line| {
+            let (flag, time) = line.split_once(',')?;
+            if flag != "1" {
+                return None;
+            }
+            time.split(',')
+                .next()?
+                .parse::<f64>()
+                .ok()
+                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+        })
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+pub(crate) fn keyframe_args(source: &Path) -> Vec<OsString> {
     let mut args = [
         "-v",
         "error",
@@ -166,44 +253,148 @@ pub(crate) async fn keyframe_interval(
         "nokey",
         "-show_frames",
         "-show_entries",
-        "frame=best_effort_timestamp_time",
+        "frame=key_frame,best_effort_timestamp_time",
         "-of",
-        "csv=p=0",
+        "compact=p=0",
     ]
     .map(OsString::from)
     .to_vec();
     args.push(source.as_os_str().to_owned());
-    let mut previous = Duration::ZERO;
-    let mut interval = media.frame;
-    let mut diagnostics = false;
+    args
+}
+
+pub(crate) async fn keyframe_times(
+    source: &Path,
+    tools: &FfmpegPaths,
+    cancel: CancellationToken,
+) -> Result<Vec<Duration>, VerifyFailure> {
+    let mut keys = Vec::new();
     let result = run(
         ProcessSpec {
             program: tools.ffprobe.clone(),
-            args,
+            args: keyframe_args(source),
             cwd: None,
         },
         |stream, line| {
-            if stream == Stream::Stderr {
-                diagnostics = true;
-            }
             if stream == Stream::Stdout {
-                if let Some(time) = line
-                    .split(',')
-                    .next()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .and_then(|s| Duration::try_from_secs_f64(s).ok())
-                {
-                    interval = interval.max(time.saturating_sub(previous));
-                    previous = time;
+                let mut key = "0";
+                let mut time = None;
+                for field in line.split('|') {
+                    if let Some((name, value)) = field.split_once('=') {
+                        if name == "key_frame" {
+                            key = value;
+                        }
+                        if name == "best_effort_timestamp_time" {
+                            time = Some(value);
+                        }
+                    }
+                }
+                if key == "1" {
+                    if let Some(time) = time {
+                        keys.extend(parse_keyframes(&format!("{key},{time}")));
+                    }
                 }
             }
         },
         cancel,
     )
     .await
-    .map_err(VerifyFailure::Process)?;
-    if result.code != Some(0) || diagnostics {
-        return Err(VerifyFailure::ProbeFailed);
+    .map_err(|error| match error {
+        RunError::Cancelled => VerifyFailure::Process(error),
+        _ => VerifyFailure::KeyframeUnavailable,
+    })?;
+    if result.code != Some(0) || keys.is_empty() {
+        return Err(VerifyFailure::KeyframeUnavailable);
     }
-    Ok(interval.max(media.duration.saturating_sub(previous)))
+    keys.sort_unstable();
+    Ok(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn source_keyframes_preserves_cancellation() {
+        let tools = FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        };
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(matches!(
+            source_keyframes(&std::env::temp_dir().join("source.mkv"), &tools, cancel).await,
+            Err(VerifyFailure::Process(RunError::Cancelled))
+        ));
+    }
+
+    #[test]
+    fn keyframe_args_carry_skip_frame_nokey() {
+        let args = keyframe_args(Path::new("/tmp/clip.mkv"));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair[0] == "-skip_frame" && pair[1] == "nokey"));
+    }
+
+    #[test]
+    fn keyframes_use_the_key_flag() {
+        assert_eq!(
+            parse_keyframes("1,5.005\n0,0.033\n1,0.000\n"),
+            vec![Duration::ZERO, Duration::from_millis(5005)]
+        );
+        assert!(parse_keyframes("0,0.0\n0,0.033\n").is_empty());
+    }
+
+    #[tokio::test]
+    async fn source_keys_report_start_time() {
+        struct TempSource(std::path::PathBuf);
+        impl Drop for TempSource {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let tools = FfmpegPaths {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+        };
+        let source = TempSource(
+            std::env::temp_dir().join(format!("vaio-keyframes-{}.mkv", std::process::id())),
+        );
+        let output = std::process::Command::new(&tools.ffmpeg)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=rate=30",
+                "-t",
+                "4",
+                "-c:v",
+                "libx264",
+                "-g",
+                "30",
+                "-output_ts_offset",
+                "1.4",
+            ])
+            .arg(&source.0)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let k = source_keyframes(&source.0, &tools, CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(k.start_time.abs_diff(Duration::from_millis(1400)) <= Duration::from_millis(50));
+        assert!(k.frame.abs_diff(Duration::from_micros(33333)) <= Duration::from_millis(1));
+        let end = Duration::from_secs(2);
+        let path = &source.0;
+        assert!(starts_on_keyframe(path, Duration::ZERO, end, &k));
+        assert!(starts_on_keyframe(path, Duration::from_secs(1), end, &k));
+        let off_key = Duration::from_millis(1500);
+        assert!(!starts_on_keyframe(path, off_key, end, &k));
+    }
 }

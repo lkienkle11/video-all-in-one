@@ -10,6 +10,7 @@ from pathlib import Path
 import ci
 import dta
 import machine
+import orders
 import steps
 import store
 import timing
@@ -17,9 +18,10 @@ from blocks import Block, ask, call
 from machine import Refused
 from stages_plan import may_ask
 from stages_setup import producing
+import portable
 
 
-BRIEF_LINES = 30          # a worker's brief the user would still read
+BRIEF_LINES = 1000        # the longest brief the script accepts
 MARGIN_MIN = 3            # the host's timeout comes after the script's own stop
 
 
@@ -260,6 +262,9 @@ def start(ctx, plan):
                 if run.get("reason"):
                     news = (f"Tell the user first: {tid} did not finish on {dta.row_text(t['rows'][run.get('slot', 0)])} "
                             f"({why}). Next: {dta.row_text(t['rows'][slot])}.\n")
+            old, new = ((r["cli"], r["model"], r["effort"]) for r in (run, t["rows"][slot]))
+            if not news and old != new:
+                news = f"Tell the user first: {tid} switches from {' / '.join(old)} to {' / '.join(new)}.\n"
         brief = ctx.topic / tid / "brief.md"
         size = sum(1 for x in brief.read_text(encoding="utf-8").splitlines() if x.strip())
         if size > BRIEF_LINES:
@@ -278,7 +283,7 @@ def start(ctx, plan):
         except Refused as exc:
             blocked.append(f"{tid}: {exc}")
             continue
-        limit = dta.limit_for(t, runs, slot)
+        limit = dta.limit_for(t, runs, slot, bool(words(ctx, tid)["user_says"]))
         seen = dta.session_check({"cli": cli, "working_folder": "the worker's folder"})
         return Block("BACKGROUND", news + f"Start worker {tid} ({dta.row_text(t['rows'][slot])}) as a background task. The "
                                    f"script stops it at its limit.\n{seen}",
@@ -351,10 +356,16 @@ def release(ctx, plan):
 def final_review(ctx, plan):
     """The review of the whole change: its findings reach the user only through the agent."""
     state = store.topic_state(ctx.topic)
-    tid = next((t["id"] for t in plan["tasks"] if t.get("reviews") == "branch"), None)
+    whole = [t["id"] for t in plan["tasks"] if t.get("reviews") == "branch"]
+    tid = "RF" if "RF" in whole else next(iter(whole), None)
     if not tid or state.get("final_review", {}).get("tasks_sha", False) == state.get("tasks_sha"):
         return None
-    return Block("DO", f"The final review {tid} is done. Verify every finding in {ctx.topic / tid / 'run.log'} (rules: "
+    how = ", ".join(f"{t['id']} by {dta.method_of(t['rows'][0])}" for t in plan["tasks"]
+                    if t.get("reviews") == "branch" and t.get("rows") and t["rows"][0]["cli"] not in ("host", "self"))
+    start = plan.get("review_from") or plan.get("start") or "the start of this run"
+    return Block("DO", f"The final review {tid} is done. It read the change from {start} to HEAD ({how or 'no worker'}); "
+                       f"if the owner wants more than that range reviewed, say so now: set review_from in tasks.json. "
+                       f"Verify every finding in {ctx.topic / tid / 'run.log'} (rules: "
                        f"{dta.SKILL_DIR / 'references' / 'review.md'}). A Critical or Important finding becomes a new "
                        "task in tasks.json; otherwise record what you checked and what stays open.",
                  ctx.on("final-review", "--note \"...\""))
@@ -527,6 +538,15 @@ HANDLERS = {"stopped": answer_stopped, "violation": answer_violation, "taste": a
 
 # ---------------------------------------------------------------- commands the blocks name
 def cmd_run(ctx, args):
+    if args.extra_flags:                                 # flags for the worker of this task, until it passes review
+        state = store.topic_state(ctx.topic)
+        state.setdefault("extra_flags", {})[args.task] = portable.split(args.extra_flags)
+        store.save_topic(ctx.topic, state)
+    if args.user_says:                                   # the user ordered this run: it overrides the script's stops
+        run = last(ctx, args.task)
+        slot = args.slot if args.slot is not None else (run.get("slot", 0) if run else 0)
+        note_in(ctx, "override", args.task, {"run": run.get("run_id") if run else None, "slot": slot,
+                                             "quote": args.user_says})
     call(dta.cmd_launch, detach=False, **vars(start_args(ctx, args.task)))
     return Block("DONE", f"Worker {args.task} finished. Run the orchestrator again.", ctx.cmd())
 
@@ -583,6 +603,11 @@ def cmd_host_done(ctx, args):
 def cmd_review(ctx, args):
     call(dta.cmd_review, topic=ctx.topic, task=args.task, result=args.result, note=args.note, user_says=None,
          user_accepts=args.user_accepts)
+    if args.result == "passed":                          # what the user ordered for this task ends with it
+        orders.close_task(ctx.root, args.task)
+        state = store.topic_state(ctx.topic)
+        if state.get("extra_flags", {}).pop(args.task, None) is not None:
+            store.save_topic(ctx.topic, state)
     return None
 
 
@@ -620,7 +645,7 @@ def cmd_released(ctx, args):
 
 TASK = (("--task", {"required": True}),)
 COMMANDS = {
-    "run": (cmd_run, TASK), "timer": (cmd_timer, TASK), "done": (cmd_done, TASK),
+    "run": (cmd_run, TASK + (("--slot", {"type": int}), ("--user-says", {}), ("--extra-flags", {}))), "timer": (cmd_timer, TASK), "done": (cmd_done, TASK),
     "handoff": (cmd_handoff, TASK + (("--file", {"required": True}),)),
     "host-done": (cmd_host_done, TASK + (("--exit", {"type": int, "required": True}), ("--log", {}))),
     "review": (cmd_review, TASK + (("--result", {"choices": ["passed", "failed", "correction"], "required": True}),

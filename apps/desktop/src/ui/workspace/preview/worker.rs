@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::sync::watch;
 use vaio_core::{
-    domain::{media::MediaInfo, time::TimeMs},
+    domain::{audio_report::AudioReport, media::MediaInfo, time::TimeMs},
     ports::player::{Frame, VideoPlayer},
 };
 use vaio_media::player::MpvPlayer;
@@ -22,6 +22,8 @@ pub(super) struct Snapshot {
     pub(super) loaded: bool,
     pub(super) playing: bool,
     pub(super) failed: bool,
+    /// The audio output failed; playback keeps running on a silent output.
+    pub(super) audio_error: bool,
     pub(super) seek_id: u64,
 }
 /// A picture is the same only when it is the same allocation: pixels are never compared.
@@ -35,11 +37,13 @@ impl PartialEq for Snapshot {
             loaded,
             playing,
             failed,
+            audio_error,
             seek_id,
         } = self;
         image.as_ref().map(Arc::as_ptr) == other.image.as_ref().map(Arc::as_ptr)
             && (*position, *duration, *seek_id) == (other.position, other.duration, other.seek_id)
-            && (*loaded, *playing, *failed) == (other.loaded, other.playing, other.failed)
+            && (*loaded, *playing, *failed, *audio_error)
+                == (other.loaded, other.playing, other.failed, other.audio_error)
     }
 }
 impl Default for Snapshot {
@@ -51,6 +55,7 @@ impl Default for Snapshot {
             loaded: false,
             playing: false,
             failed: false,
+            audio_error: false,
             seek_id: 0,
         }
     }
@@ -60,6 +65,7 @@ pub(super) enum Command {
     Toggle,
     Seek { id: u64, target: TimeMs },
     Mute(bool),
+    RetryAudio,
 }
 
 /// The seek target for a slider event: live while dragging (`Change`) and on `Release`.
@@ -87,6 +93,22 @@ pub(super) fn open(
     Ok(info)
 }
 
+/// Whether the audio output failed: after three seconds with a source that has audio, the
+/// report names no output (missing, empty or `null`), or no report exists at all.
+pub(super) fn audio_failed(
+    report: Option<&AudioReport>,
+    waited: Duration,
+    has_audio: bool,
+) -> bool {
+    if !has_audio || waited <= Duration::from_secs(3) {
+        return false;
+    }
+    match report {
+        None => true,
+        Some(report) => matches!(report.output.as_deref(), None | Some("") | Some("null")),
+    }
+}
+
 /// Applies a batch of commands in order. Play, pause and mute act at once; only the newest
 /// seek target runs, so a fast drag never queues stale seeks (latest wins).
 pub(super) fn apply(
@@ -99,16 +121,31 @@ pub(super) fn apply(
     for command in commands {
         match command {
             Command::Toggle => {
+                if !snapshot.playing && player.at_end() {
+                    if let Err(error) = player.seek(TimeMs(0)) {
+                        eprintln!("Preview restart seek to 0 ms failed: {error:?}");
+                    }
+                }
                 snapshot.playing = !snapshot.playing;
                 if snapshot.playing {
                     player.play();
-                    *waiting_for_audio = Some(Instant::now());
+                    // A failed output stays silent until a retry, which starts its own wait.
+                    if !snapshot.audio_error {
+                        *waiting_for_audio = Some(Instant::now());
+                    }
                 } else {
                     player.pause();
+                    *waiting_for_audio = None;
                 }
             }
             Command::Seek { id, target } => seek = Some((id, target)),
             Command::Mute(muted) => player.set_muted(muted),
+            Command::RetryAudio => {
+                player.retry_audio();
+                snapshot.audio_error = false;
+                // Not playing: the next Play starts the wait.
+                *waiting_for_audio = snapshot.playing.then(Instant::now);
+            }
         }
     }
     if let Some((id, target)) = seek {
@@ -135,6 +172,61 @@ pub(super) fn publish(sender: &watch::Sender<Snapshot>, snapshot: &Snapshot) -> 
     !sender.is_closed()
 }
 
+/// Updates `snapshot` from `player` for one worker loop iteration.
+pub(super) fn tick(
+    player: &mut dyn VideoPlayer,
+    snapshot: &mut Snapshot,
+    pixels: &mut Option<Arc<[u8]>>,
+    waiting_for_audio: &mut Option<Instant>,
+    has_audio: bool,
+    svg: &SvgRenderer,
+) -> Result<(), String> {
+    // An ended clip has no running output to judge.
+    if player.at_end() {
+        *waiting_for_audio = None;
+    }
+    if let Some(since) = *waiting_for_audio {
+        let waited = since.elapsed();
+        let report = player.audio_report();
+        // A decoder alone is no verdict: a dead output is only known after three seconds.
+        let working = report.as_ref().is_some_and(|report| {
+            report.codec.is_some()
+                && !matches!(report.output.as_deref(), None | Some("") | Some("null"))
+        });
+        if working || waited > Duration::from_secs(3) {
+            snapshot.audio_error = audio_failed(report.as_ref(), waited, has_audio);
+            if snapshot.audio_error {
+                player.silence_audio();
+            }
+            if let Some(report) = report {
+                record_audio(report);
+            }
+            *waiting_for_audio = None;
+        }
+    }
+    if let Some(frame) = player.current_frame() {
+        if !pixels
+            .as_ref()
+            .is_some_and(|previous| Arc::ptr_eq(previous, &frame.rgba))
+        {
+            snapshot.image = Some(frame_image(&frame, svg.clone())?);
+            *pixels = Some(frame.rgba);
+        }
+    }
+    snapshot.position = player.position();
+    if player.at_end() {
+        snapshot.playing = false;
+    }
+    Ok(())
+}
+
+/// The mpv log file named by the `VAIO_MPV_LOG` opt-in; an empty value or none keeps logging off.
+fn mpv_log_path(value: Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    value
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 pub(super) fn playback(
     path: &Path,
     audio: bool,
@@ -149,7 +241,14 @@ pub(super) fn playback(
             .with_audio(false)
             .map_err(|error| format!("{error:?}"))?;
     }
+    if let Some(log) = mpv_log_path(std::env::var_os("VAIO_MPV_LOG")) {
+        player = player
+            .with_log_file(&log)
+            .map_err(|error| format!("{error:?}"))?;
+    }
     let info = open(&mut player, path, muted)?;
+    // Without sound the output is `null` on purpose, so it is never an audio failure.
+    let has_audio = audio && !info.audio.is_empty();
     let mut snapshot = Snapshot {
         loaded: true,
         duration: info.duration,
@@ -163,24 +262,14 @@ pub(super) fn playback(
     // until a decoder is named (at most 3 seconds) and kept for "Copy information for support".
     let mut waiting_for_audio: Option<Instant> = None;
     loop {
-        if let Some(since) = waiting_for_audio {
-            if let Some(report) = player.audio_report() {
-                if report.codec.is_some() || since.elapsed() > Duration::from_secs(3) {
-                    record_audio(report);
-                    waiting_for_audio = None;
-                }
-            }
-        }
-        if let Some(frame) = player.current_frame() {
-            if !pixels
-                .as_ref()
-                .is_some_and(|previous| Arc::ptr_eq(previous, &frame.rgba))
-            {
-                snapshot.image = Some(frame_image(&frame, svg.clone())?);
-                pixels = Some(frame.rgba);
-            }
-        }
-        snapshot.position = player.position();
+        tick(
+            &mut player,
+            &mut snapshot,
+            &mut pixels,
+            &mut waiting_for_audio,
+            has_audio,
+            &svg,
+        )?;
         if !publish(sender, &snapshot) {
             return Ok(());
         }
@@ -253,123 +342,28 @@ fn frame_image(frame: &Frame, svg: SvgRenderer) -> Result<Arc<RenderImage>, Stri
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use vaio_core::ports::player::PlayerError;
+mod tests;
 
-    #[derive(Default)]
-    struct Recorder {
-        calls: Vec<String>,
-        fail_seek: bool,
-    }
-    impl VideoPlayer for Recorder {
-        fn load(&mut self, _: &Path) -> Result<MediaInfo, PlayerError> {
-            self.calls.push("load".into());
-            Ok(MediaInfo {
-                duration: TimeMs(10_000),
-                container: "fake".into(),
-                file_size: None,
-                bit_rate: None,
-                video: None,
-                audio: vec![],
-            })
-        }
-        fn play(&mut self) {
-            self.calls.push("play".into());
-        }
-        fn pause(&mut self) {
-            self.calls.push("pause".into());
-        }
-        fn set_muted(&mut self, muted: bool) {
-            self.calls.push(format!("mute {muted}"));
-        }
-        fn seek(&mut self, to: TimeMs) -> Result<(), PlayerError> {
-            self.calls.push(format!("seek {}", to.0));
-            if self.fail_seek {
-                return Err(PlayerError::Backend("timed out".into()));
-            }
-            Ok(())
-        }
-        fn position(&self) -> TimeMs {
-            TimeMs(0)
-        }
-        fn current_frame(&self) -> Option<Frame> {
-            None
-        }
-    }
+#[cfg(test)]
+mod mpv_log_tests {
+    use super::mpv_log_path;
+    use std::ffi::OsString;
 
-    fn run(player: &mut Recorder, commands: Vec<Command>) -> Snapshot {
-        let mut waiting = None;
-        let mut snapshot = Snapshot::default();
-        apply(player, &mut snapshot, commands, &mut waiting).unwrap();
-        snapshot
+    #[test]
+    fn no_mpv_log_path_without_the_opt_in_variable() {
+        assert_eq!(mpv_log_path(None), None);
     }
 
     #[test]
-    fn mute_command_reaches_the_player() {
-        let mut player = Recorder::default();
-        let snapshot = run(&mut player, vec![Command::Mute(true), Command::Mute(false)]);
-        assert_eq!(player.calls, ["mute true", "mute false"]);
-        assert_eq!(snapshot.seek_id, 0);
+    fn an_empty_opt_in_variable_does_not_enable_the_mpv_log() {
+        assert_eq!(mpv_log_path(Some(OsString::new())), None);
     }
 
     #[test]
-    fn a_worker_started_muted_mutes_after_load() {
-        let mut player = Recorder::default();
-        open(&mut player, Path::new("a.mp4"), true).unwrap();
-        assert_eq!(player.calls, ["load", "mute true"]);
-        let mut player = Recorder::default();
-        open(&mut player, Path::new("a.mp4"), false).unwrap();
-        assert_eq!(player.calls, ["load"]);
-    }
-
-    #[test]
-    fn only_the_newest_queued_seek_runs_and_records_its_id() {
-        let mut player = Recorder::default();
-        let snapshot = run(
-            &mut player,
-            vec![
-                Command::Seek {
-                    id: 1,
-                    target: TimeMs(1),
-                },
-                Command::Mute(true),
-                Command::Seek {
-                    id: 2,
-                    target: TimeMs(9),
-                },
-            ],
+    fn a_set_opt_in_variable_names_the_mpv_log_file() {
+        assert_eq!(
+            mpv_log_path(Some(OsString::from("/tmp/mpv.log"))),
+            Some(std::path::PathBuf::from("/tmp/mpv.log"))
         );
-        assert_eq!(player.calls, ["mute true", "seek 9"]);
-        assert_eq!(snapshot.seek_id, 2);
-    }
-
-    #[test]
-    fn change_and_release_both_give_a_seek_target() {
-        let duration = TimeMs(10_000);
-        let change = SliderEvent::Change(SliderValue::Single(250.));
-        let release = SliderEvent::Release(SliderValue::Single(1000.));
-        assert_eq!(seek_for(&change, duration), Some(TimeMs(2_500)));
-        assert_eq!(seek_for(&release, duration), Some(TimeMs(10_000)));
-    }
-
-    #[test]
-    fn a_seek_that_fails_keeps_the_preview_and_acknowledges_the_seek() {
-        let mut player = Recorder {
-            fail_seek: true,
-            ..Recorder::default()
-        };
-        let mut waiting = None;
-        let mut snapshot = Snapshot {
-            loaded: true,
-            ..Snapshot::default()
-        };
-        let commands = vec![Command::Seek {
-            id: 7,
-            target: TimeMs(9),
-        }];
-        assert!(apply(&mut player, &mut snapshot, commands, &mut waiting).is_ok());
-        assert!(snapshot.loaded && !snapshot.failed);
-        assert_eq!(snapshot.seek_id, 7);
     }
 }

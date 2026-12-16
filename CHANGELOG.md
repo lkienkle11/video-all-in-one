@@ -3,6 +3,36 @@
 All notable changes to Video All-in-One are written here, newest first. Every version has an
 English part and a Vietnamese part; the update dialog and the GitHub Release show them.
 
+## 0.5.1
+
+### English
+
+This version fixes nine issues from 0.5.0: Fast exports keep the requested length, exports can choose an output format (including WAV audio), repeated export presses no longer create duplicate jobs, preview playback recovers at the end and on audio output failure, and Settings adds release history and richer support diagnostics.
+
+- Fast exports now produce the requested cut length. Separate MP4/MOV cuts keep the container edit list to trim leading frames without re-encoding; other containers or merged Fast exports that do not start on a keyframe re-encode to MP4, and the preview notes this beforehand. A Fast cut from the start of an MKV video whose first keyframe is slightly late is now copied instead of re-encoded.
+- Failed exports report clear reasons (such as duration mismatch, unavailable keyframes, probe or decode failure, permission, or missing folder) and no longer display 100% or a misleading 0% after reopening the app. When the FFmpeg tools change, the old keyframe error is dropped and checked again; Separate MP4/MOV exports no longer show it.
+- Per-video output format: choose Source, MP4, or WAV, kept in sync with the cut mode (Source uses Fast, MP4 uses Precise). WAV exports 16-bit PCM audio only (or silence of the cut length when the video has no audio) and updates the filename extension to match.
+- Export buttons and failure notices: with one video having cuts, only "Export" is shown; with two or more, "Export this video" and "Export all N videos" are shown (skipping already queued exports). Pressing Export while an identical export is running is disabled ("Exporting…"), pressing after a failure retries the same row, and pressing after a success asks whether to open the folder or export another copy. Failure notices name the video and reason, count distinct videos in one update, and offer "View details" plus a suggested action (such as Retry, Re-export with Precise, or Choose another folder); choosing a new output folder after a failed export now saves there instead of retrying the old folder, and failed rows also have a Retry button.
+- Preview playback: when playback reaches the end, the button returns to Play, the last frame stays visible, and Play restarts from the beginning. If audio output fails to open within 3 seconds of Play, playback continues silently with an error notice and a Retry button instead of stalling.
+- Interface and Settings: removed the video summary line (the "Video details…" button and its dialog stay); stacked the cut mode and output controls in the export panel so they are not clipped at the initial window size; added "Release history" in Settings; and expanded "Copy information for support" with OS version and architecture, selected video properties, export settings, audio state, the latest session failure without personal paths or device names, and support for more video and audio codecs.
+- Export messages: a failed retry is now announced once; the "Export all" summary says how many videos are already exporting or already exported; pressing Export on an exported video and switching videos right away still tells you it was exported.
+
+Known limits: these fixes are verified by automated tests; the running app has not yet been checked by hand on macOS, Windows, or Linux, and audio output on headphones still needs hardware testing.
+
+### Tiếng Việt
+
+Bản này sửa chín lỗi từ bản 0.5.0: xuất Nhanh ra đúng thời lượng yêu cầu, chọn được định dạng xuất (gồm cả âm thanh WAV), bấm xuất nhiều lần không tạo việc trùng, phần xem trước khôi phục khi hết video hoặc khi lỗi âm thanh, và Cài đặt có thêm lịch sử phiên bản cùng thông tin hỗ trợ đầy đủ hơn.
+
+- Xuất Nhanh nay ra đúng thời lượng đoạn cắt. Tách riêng trên MP4/MOV giữ lại edit list để cắt phần đầu mà không mã hóa lại; các định dạng khác hoặc Gộp ở chế độ Nhanh không bắt đầu đúng khung hình chính sẽ mã hóa lại thành MP4, và phần xem trước báo trước điều này. Đoạn cắt Nhanh từ đầu video MKV có khung hình chính đầu tiên hơi trễ nay được sao chép thay vì mã hóa lại.
+- Việc xuất lỗi báo rõ lý do (như lệch thời lượng, không đọc được khung hình chính, lỗi đọc/giải mã, không có quyền hoặc thiếu thư mục) và không còn hiện 100% hay 0% sai lệch sau khi mở lại ứng dụng. Khi bộ công cụ FFmpeg thay đổi, lỗi khung hình chính cũ được xóa và kiểm tra lại; xuất Tách riêng trên MP4/MOV không còn hiện lỗi này.
+- Định dạng xuất theo từng video: chọn Theo nguồn, MP4 hoặc WAV, đồng bộ với chế độ cắt (Theo nguồn dùng Nhanh, MP4 dùng Chính xác). WAV chỉ xuất âm thanh PCM 16-bit (hoặc im lặng đúng thời lượng nếu video không có âm thanh) và tự đổi đuôi tệp tương ứng.
+- Nút xuất và thông báo lỗi: khi có một video có đoạn cắt chỉ hiện "Xuất"; khi có từ hai video trở lên hiện "Xuất video này" và "Xuất cả N video" (bỏ qua việc đã có trong hàng đợi). Nút bị vô hiệu hóa khi việc giống hệt đang chạy ("Đang xuất…"), bấm lại sau khi lỗi sẽ thử lại ngay dòng đó, và bấm lại sau khi xong sẽ hỏi mở thư mục hoặc xuất thêm bản nữa. Thông báo lỗi nêu tên video và lý do, đếm đúng số video trong một lần cập nhật, kèm nút "Xem chi tiết" và hành động gợi ý (như Thử lại, Xuất lại bằng Chính xác hoặc Chọn thư mục khác); chọn thư mục lưu mới sau khi xuất lỗi nay lưu đúng vào thư mục mới thay vì thử lại ở thư mục cũ, và dòng lỗi trong danh sách cũng có nút "Thử lại".
+- Xem trước: khi phát hết video, nút quay về "Phát", giữ khung hình cuối và bấm Phát sẽ chạy lại từ đầu. Nếu đầu ra âm thanh không mở được trong 3 giây sau khi bấm Phát, video vẫn chạy tiếp không tiếng kèm thông báo lỗi và nút "Thử lại" thay vì đứng hình.
+- Giao diện và Cài đặt: bỏ dòng tóm tắt video (nút "Chi tiết video…" và hộp thoại vẫn giữ); xếp dọc các nút chế độ cắt và định dạng để không bị cắt mất ở kích thước cửa sổ mặc định; thêm "Lịch sử phiên bản" trong Cài đặt; và bổ sung vào "Sao chép thông tin để nhờ hỗ trợ" phiên bản hệ điều hành, kiến trúc, thông số video đang chọn, cài đặt xuất, trạng thái âm thanh, lỗi mới nhất trong phiên mà không lộ đường dẫn hay tên thiết bị cá nhân, cùng khả năng nhận diện thêm nhiều bộ mã hóa video và âm thanh.
+- Thông báo khi xuất: thử lại bị lỗi giờ chỉ báo một lần; câu tổng kết "Xuất cả" ghi rõ có bao nhiêu video đang xuất hoặc đã xuất rồi; bấm Xuất một video đã xuất rồi chuyển video khác ngay vẫn được báo là đã xuất.
+
+Hạn chế đã biết: các sửa lỗi này đã được kiểm tra bằng bộ kiểm thử tự động; ứng dụng chạy thật chưa được kiểm tra bằng tay trên macOS, Windows hay Linux, và âm thanh qua tai nghe vẫn cần thử trên phần cứng thật.
+
 ## 0.5.0
 
 ### English

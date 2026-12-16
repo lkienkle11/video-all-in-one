@@ -3,7 +3,9 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::domain::export::{CutMode, ExportMode, ExportPlan, H264Encoder, PlanError};
+use crate::domain::export::{
+    CutMode, ExportMode, ExportPlan, H264Encoder, OutputFormat, PlanError,
+};
 use crate::domain::media::{AudioStream, MediaInfo, VideoStream};
 use crate::domain::segment::Segment;
 use crate::domain::time::TimeMs;
@@ -70,9 +72,15 @@ pub(crate) fn plan_with(
         segments,
         cut,
         export,
+        format: match cut {
+            CutMode::Fast => OutputFormat::Source,
+            CutMode::Precise => OutputFormat::Mp4,
+        },
         out_dir: Path::new("/out"),
         stem: "clip",
         precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, exists)
 }
@@ -96,9 +104,12 @@ pub(crate) fn plan_stem(stem: &str) -> Result<ExportPlan, PlanError> {
         segments: &segments,
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: OutputFormat::Source,
         out_dir: Path::new("/out"),
         stem,
         precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
     };
     plan_export(&request, &never)
 }

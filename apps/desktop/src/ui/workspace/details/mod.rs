@@ -1,4 +1,4 @@
-//! The selected video's summary and details dialog.
+//! The right panel: segments, export settings, export actions and the video details dialog.
 
 mod dialog;
 
@@ -24,39 +24,6 @@ use vaio_core::{
     },
     i18n::{tr, tr_fmt, Language, Text},
 };
-
-/// The facts used to choose and edit a video, using the default time unit.
-pub fn summary(info: &MediaInfo, language: Language) -> Vec<String> {
-    summary_in(info, language, TimeUnit::Seconds, true)
-}
-
-fn summary_in(
-    info: &MediaInfo,
-    language: Language,
-    unit: TimeUnit,
-    include_secondary: bool,
-) -> Vec<String> {
-    let mut lines = vec![info.duration.format(unit)];
-    if let Some(video) = &info.video {
-        lines.extend(resolution(video));
-        if include_secondary {
-            lines.extend(frame_rate(video, language));
-        }
-    }
-    if include_secondary {
-        lines.extend(file_size(info));
-    }
-    match info.audio.len() {
-        0 => lines.push(tr(language, Text::DetailsNoAudio).into()),
-        1 => {}
-        count => lines.push(tr_fmt(
-            language,
-            Text::DetailsAudioCount,
-            &[&count.to_string()],
-        )),
-    }
-    lines
-}
 
 /// Picks one readable name for the detected container, using a matching extension for aliases.
 pub fn container_name(format_name: &str, path: &Path) -> String {
@@ -179,9 +146,7 @@ pub(super) fn render(
         .size_full()
         .min_w_0()
         .child(match source {
-            Some(source) => {
-                render_summary(source, language, unit, !tabbed, focus).into_any_element()
-            }
+            Some(source) => details_button(source, language, unit, focus).into_any_element(),
             None => label("inspector-title", tr(language, Text::InspectorTitle))
                 .min_w_0()
                 .px_3()
@@ -262,47 +227,25 @@ pub(super) fn render(
         )
 }
 
-fn render_summary(
+fn details_button(
     source: &Source,
     language: Language,
     unit: TimeUnit,
-    include_secondary: bool,
     focus: FocusHandle,
 ) -> impl IntoElement {
     let path = source.path().to_owned();
     let info = source.info().clone();
-    let lines = summary_in(&info, language, unit, include_secondary);
-    div()
-        .id("inspector-title")
-        .test_support()
-        .v_flex()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .gap_1()
-        .px_3()
-        .py_1()
-        .child(
-            div()
-                .id("inspector-streams")
-                .test_support()
-                .aria_label(lines.join("\n"))
-                .w_full()
-                .min_w_0()
-                .text_sm()
-                .child(lines.join(" · ")),
-        )
-        .child(
-            Button::new("details-open")
-                .label(tr(language, Text::DetailsOpen))
-                .w_full()
-                .min_w_0()
-                .track_focus(&focus)
-                .on_click(move |_, window, cx| {
-                    // GPUI Kit buttons leave focus unchanged on mouse clicks. Give the
-                    // modal a restoration target for both mouse and keyboard activation.
-                    focus.focus(window, cx);
-                    dialog::open(&path, &info, language, unit, window, cx);
-                }),
-        )
+    div().w_full().flex_shrink_0().px_3().py_1().child(
+        Button::new("details-open")
+            .label(tr(language, Text::DetailsOpen))
+            .w_full()
+            .min_w_0()
+            .track_focus(&focus)
+            .on_click(move |_, window, cx| {
+                // GPUI Kit buttons leave focus unchanged on mouse clicks. Give the
+                // modal a restoration target for both mouse and keyboard activation.
+                focus.focus(window, cx);
+                dialog::open(&path, &info, language, unit, window, cx);
+            }),
+    )
 }

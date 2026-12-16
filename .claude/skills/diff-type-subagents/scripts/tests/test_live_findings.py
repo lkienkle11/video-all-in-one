@@ -134,12 +134,3 @@ class Reset(unittest.TestCase):
         with helpers.Project() as p:
             to_who(p)
             self.assertIn("once they say 'dừng skill' or 'stop the skill'", p.orch())
-
-
-class Reviewer(unittest.TestCase):
-    def test_claude_reviewer_may_read_git_through_a_command_wrapper(self):
-        claude = json.loads((helpers.SCRIPTS / "vendors.json").read_text())["claude"]
-        argv = " ".join(claude["review"]["argv"])
-        for sub in ("diff", "log", "status", "show"):
-            self.assertIn(f"Bash(rtk git {sub} *)", argv)
-        self.assertIn("Bash(rtk git diff *)", claude["tools"]["run_read"])

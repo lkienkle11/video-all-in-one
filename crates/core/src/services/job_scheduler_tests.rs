@@ -183,6 +183,53 @@ async fn cancel_running_job_stops_runner_and_marks_cancelled() {
 }
 
 #[tokio::test]
+async fn failed_event_carries_stage_and_numbers() {
+    use crate::{
+        domain::job::{DurationEvidence, FailureKind, FailureStage},
+        ports::{events::FailureReport, export_runner::RunFailure},
+    };
+
+    let mut h = Harness::new();
+    let id = h.scheduler.submit(work(JobKind::Cut)).unwrap();
+    let message =
+        "export duration 16.074s differs from expected 15s (tolerance 133.333ms)".to_owned();
+    let duration = Some(DurationEvidence {
+        expected_ms: 15_000,
+        measured_ms: 16_074,
+        lower_ms: 14_866,
+        upper_ms: 15_133,
+    });
+    h.started()
+        .await
+        .finish
+        .send(Outcome::Failure(RunFailure {
+            message: message.clone(),
+            kind: FailureKind::DurationMismatch,
+            stage: FailureStage::Verification,
+            duration,
+        }))
+        .ok()
+        .unwrap();
+    h.state(id, JobState::Failed).await;
+    assert_eq!(
+        bounded(h.events.recv()).await,
+        Some(JobEvent::Failed(
+            id,
+            FailureReport {
+                message,
+                kind: FailureKind::DurationMismatch,
+                stage: FailureStage::Verification,
+                duration,
+                rejected_command: false,
+            }
+        ))
+    );
+    let job = h.store.get(id).unwrap().job;
+    assert_eq!(job.failure_kind(), Some(FailureKind::DurationMismatch));
+    assert_eq!(job.error(), Some("export duration differs from expected"));
+}
+
+#[tokio::test]
 async fn failed_job_keeps_readable_error() {
     use crate::domain::job::FailureKind;
 

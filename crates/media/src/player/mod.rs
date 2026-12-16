@@ -34,14 +34,16 @@ pub struct MpvPlayer {
     mpv: Arc<Mpv>,
     width: u32,
     height: u32,
+    audio: bool,
     info: Option<MediaInfo>,
+    sought_to_end: bool,
 }
 
 impl MpvPlayer {
     /// Creates a player with real audio and a fixed output size.
     /// Returns a backend error for invalid dimensions or native initialization failure.
     pub fn new(width: u32, height: u32) -> Result<Self, PlayerError> {
-        Self::create(width, height, true)
+        Self::create(width, height, true, None)
     }
 
     /// Configures audio before loading: `new(width, height)?.with_audio(false)?`
@@ -51,10 +53,24 @@ impl MpvPlayer {
         if self.info.is_some() {
             return Err(backend("audio must be configured before loading"));
         }
-        Self::create(self.width, self.height, enabled)
+        Self::create(self.width, self.height, enabled, None)
     }
 
-    fn create(width: u32, height: u32, audio: bool) -> Result<Self, PlayerError> {
+    /// Writes mpv's log to `path`; set before loading, like `with_audio`.
+    /// Recreates the native context with the same audio setting and dimensions.
+    pub fn with_log_file(self, path: &Path) -> Result<Self, PlayerError> {
+        if self.info.is_some() {
+            return Err(backend("log file must be configured before loading"));
+        }
+        Self::create(self.width, self.height, self.audio, Some(path))
+    }
+
+    fn create(
+        width: u32,
+        height: u32,
+        audio: bool,
+        log_file: Option<&Path>,
+    ) -> Result<Self, PlayerError> {
         render_bridge::validate_size(width, height)?;
         let mpv = Arc::new(
             Mpv::with_initializer(|init| {
@@ -67,6 +83,19 @@ impl MpvPlayer {
                 if !audio {
                     init.set_option("ao", "null")?;
                 }
+                #[cfg(debug_assertions)]
+                if let Some(device) = std::env::var("VAIO_AUDIO_DEVICE")
+                    .ok()
+                    .filter(|device| audio && !device.is_empty())
+                {
+                    init.set_option("audio-device", device.as_str())?;
+                }
+                if let Some(path) = log_file {
+                    if let Some(text) = path.to_str() {
+                        init.set_option("log-file", text)?;
+                        init.set_option("msg-level", "all=v")?;
+                    }
+                }
                 Ok(())
             })
             .map_err(backend)?,
@@ -77,8 +106,18 @@ impl MpvPlayer {
             mpv,
             width,
             height,
+            audio,
             info: None,
+            sought_to_end: false,
         })
+    }
+
+    /// Selects mpv's audio output driver (`""` is the system default) and opens the sound again,
+    /// because mpv turns the audio track off when an output fails.
+    pub fn set_audio_output(&mut self, driver: &str) -> Result<(), PlayerError> {
+        self.mpv.set_property("ao", driver).map_err(backend)?;
+        self.mpv.set_property("aid", "no").map_err(backend)?;
+        self.mpv.set_property("aid", "auto").map_err(backend)
     }
 
     /// Whether mpv currently mutes the sound; `false` when mpv cannot tell.
@@ -96,10 +135,10 @@ impl MpvPlayer {
         started: Instant,
         target: Option<TimeMs>,
         tolerance: u64,
-        end_seek: bool,
+        allow_settle: bool,
     ) -> Result<(), PlayerError> {
         let deadline = started + SETTLE_TIMEOUT;
-        let mut settle = Settle::new(end_seek);
+        let mut settle = Settle::new(allow_settle);
         loop {
             // A paused seek may render before seeking clears, with no further
             // notification. Retain that frame while polling the flag and time.
@@ -133,6 +172,7 @@ impl MpvPlayer {
 impl VideoPlayer for MpvPlayer {
     fn load(&mut self, path: &Path) -> Result<MediaInfo, PlayerError> {
         self.info = None;
+        self.sought_to_end = false;
         self.mpv.command("stop", &[]).map_err(backend)?;
         self.renderer.clear()?;
         let path = path
@@ -155,6 +195,7 @@ impl VideoPlayer for MpvPlayer {
 
     fn play(&mut self) {
         if self.info.is_some() {
+            self.sought_to_end = false;
             if let Err(error) = self.mpv.set_property("pause", false) {
                 self.renderer.record_error(backend(error));
             }
@@ -183,9 +224,12 @@ impl VideoPlayer for MpvPlayer {
         }
         // One frame is the finest the clip can show: accept a position within it, and land a
         // seek to the very end on the last frame, which starts a frame before the duration.
+        // A seek to 0 may also land before the first video frame when video starts after audio.
         let frame = self.frame_ms(duration);
-        let end_seek = is_end_seek(to, duration, frame);
-        let to = TimeMs(to.0.min(duration.0.saturating_sub((frame / 2).min(duration.0 / 4))));
+        let settle_without_match = is_end_seek(to, duration, frame) || to == TimeMs(0);
+        let end_target = TimeMs(duration.0.saturating_sub((frame / 2).min(duration.0 / 4)));
+        let seeking_to_end = duration.0 > 0 && to >= end_target;
+        let to = to.min(end_target);
         // Freeze the target until its pixels and playback time agree, then
         // restore the caller's playback state even when the seek fails.
         let paused = self.mpv.get_property::<bool>("pause").map_err(backend)?;
@@ -198,9 +242,14 @@ impl VideoPlayer for MpvPlayer {
                 &[&format!("{:.6}", to.as_secs_f64()), "absolute+exact"],
             )
             .map_err(backend)
-            .and_then(|()| self.wait_for_frame(started, Some(to), frame, end_seek));
+            .and_then(|()| {
+                self.sought_to_end = false;
+                self.wait_for_frame(started, Some(to), frame, settle_without_match)
+            });
         let restored = self.mpv.set_property("pause", paused).map_err(backend);
-        result.and(restored)
+        result.and(restored)?;
+        self.sought_to_end = paused && seeking_to_end;
+        Ok(())
     }
 
     fn position(&self) -> TimeMs {
@@ -214,20 +263,56 @@ impl VideoPlayer for MpvPlayer {
             .unwrap_or(TimeMs(0))
     }
 
+    fn at_end(&self) -> bool {
+        if self.info.is_none() {
+            return false;
+        }
+        // `eof-reached` fires when the demuxer/decoder ends, while audio output can still be
+        // draining; with `keep-open=yes`, mpv sets `pause` once playback actually finishes.
+        let paused = self.mpv.get_property::<bool>("pause").unwrap_or(false);
+        paused
+            && (self.sought_to_end
+                || self
+                    .mpv
+                    .get_property::<bool>("eof-reached")
+                    .unwrap_or(false))
+    }
+
     fn current_frame(&self) -> Option<Frame> {
         self.info.as_ref()?;
         let rendered = self.renderer.latest().ok()??;
         Frame::new(self.width, self.height, rendered.rgba, self.position())
     }
 
+    fn silence_audio(&mut self) {
+        // Sound is optional here: a refused switch must not fail the preview.
+        if let Err(error) = self.set_audio_output("null") {
+            eprintln!("Preview silent audio output failed: {error:?}");
+        }
+    }
+
+    fn retry_audio(&mut self) {
+        if let Err(error) = self.set_audio_output("") {
+            eprintln!("Preview audio retry failed: {error:?}");
+        }
+    }
+
     fn audio_report(&self) -> Option<AudioReport> {
         self.info.as_ref()?;
         let text = |name: &str| self.mpv.get_property::<String>(name).ok();
+        let number = |name: &str| u32::try_from(self.mpv.get_property::<i64>(name).ok()?).ok();
+        let rate = number("audio-params/samplerate");
+        let channels = number("audio-params/channel-count");
+        let params = (rate.is_some() || channels.is_some()).then(|| {
+            format!(
+                "{} Hz {}",
+                rate.unwrap_or_default(),
+                channels.unwrap_or_default()
+            )
+        });
         Some(AudioReport {
             codec: text("audio-codec-name"),
-            params: text("audio-params/samplerate")
-                .zip(text("audio-params/hr-channels"))
-                .map(|(rate, layout)| format!("{rate} Hz {layout}")),
+            params,
             output: text("current-ao"),
             device: text("audio-device"),
         })
@@ -255,18 +340,19 @@ fn is_end_seek(target: TimeMs, duration: TimeMs, tolerance: u64) -> bool {
     target.0.saturating_add(2 * tolerance) >= duration.0
 }
 
-/// Decides when an end seek has settled: a fresh frame with a known position that has stayed
+/// Decides when a boundary seek (to 0 before a delayed first video frame, or at/near the end
+/// when audio outlasts video) has settled: a fresh frame with a known position that has stayed
 /// unchanged for `STABLE_AFTER_SEEK`. Any other seek relies on the tolerance check alone.
 struct Settle {
-    end_seek: bool,
+    allow_settle: bool,
     seen: Option<(Instant, TimeMs)>,
     since: Option<Instant>,
 }
 
 impl Settle {
-    fn new(end_seek: bool) -> Self {
+    fn new(allow_settle: bool) -> Self {
         Self {
-            end_seek,
+            allow_settle,
             seen: None,
             since: None,
         }
@@ -279,7 +365,7 @@ impl Settle {
         position: Option<TimeMs>,
         fresh: bool,
     ) -> bool {
-        let Some(position) = position.filter(|_| self.end_seek && fresh) else {
+        let Some(position) = position.filter(|_| self.allow_settle && fresh) else {
             self.seen = None;
             self.since = None;
             return false;

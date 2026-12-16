@@ -1,7 +1,22 @@
 //! Workspace data observed by the desktop views.
-use crate::commands::batch::BatchInput;
+#[path = "ui/workspace/job_queue_state.rs"]
+mod jobs;
+
 pub use crate::drafts::SourceDraft;
-use gpui_kit::{Context, Task};
+use crate::{
+    commands::{
+        batch::BatchInput,
+        export::{error_key, submit_reexport, Reexport, Submitted},
+    },
+    diagnostics::{LatestFailure, SourceSummary},
+    ui::{
+        toast::{notify_titled, ToastLevel},
+        workspace::ask_export_again,
+    },
+};
+use gpui_kit::{Context, Entity, Task, Window};
+pub use jobs::{failure_action, newly_failed_sources, FailureAction, JobRow, PickReexportFolder};
+pub(crate) use jobs::{plan_failure_notice, FailureNotice};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -9,20 +24,19 @@ use std::{
     sync::Arc,
 };
 use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
+use vaio_core::i18n::{tr, Language, Text};
 use vaio_core::{
     domain::{
-        job::{FailureKind, JobId, JobState},
+        export::OutputFormat,
+        job::{JobId, JobState},
         media::MediaInfo,
         time::TimeUnit,
     },
     draft::times::SourceTimes,
-    ports::{events::JobEvent, storage::StoredJob, JobStore},
+    ports::{events::JobEvent, JobStore},
     services::job_scheduler::JobScheduler,
 };
-use vaio_media::{
-    export_runner::{ExportJobPayload, ToolPathsCell},
-    ffmpeg::FfmpegPaths,
-};
+use vaio_media::{export_runner::ToolPathsCell, ffmpeg::FfmpegPaths};
 
 /// Where the app looks for FFmpeg and FFprobe after the folder the user chose.
 #[derive(Debug, Clone)]
@@ -46,6 +60,7 @@ impl ToolSearch {
 pub struct Source {
     path: PathBuf,
     info: MediaInfo,
+    import_revision: u64,
 }
 impl Source {
     pub fn path(&self) -> &Path {
@@ -54,34 +69,8 @@ impl Source {
     pub fn info(&self) -> &MediaInfo {
         &self.info
     }
-}
-
-pub struct JobRow {
-    id: JobId,
-    video_name: Option<String>,
-    state: Option<JobState>,
-    progress: f32,
-    error: Option<String>,
-    failure_kind: Option<FailureKind>,
-}
-impl JobRow {
-    pub fn id(&self) -> JobId {
-        self.id
-    }
-    pub fn video_name(&self) -> Option<&str> {
-        self.video_name.as_deref()
-    }
-    pub fn state(&self) -> Option<JobState> {
-        self.state
-    }
-    pub fn progress(&self) -> f32 {
-        self.progress
-    }
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-    pub fn failure_kind(&self) -> Option<FailureKind> {
-        self.failure_kind
+    pub fn import_revision(&self) -> u64 {
+        self.import_revision
     }
 }
 
@@ -98,6 +87,8 @@ pub struct AppState {
     scheduler: Option<Arc<JobScheduler>>,
     job_store: Option<Arc<dyn JobStore>>,
     drafts: HashMap<PathBuf, SourceDraft>,
+    import_revision: u64,
+    latest_failure: Option<LatestFailure>,
 }
 impl AppState {
     pub fn new(
@@ -121,6 +112,8 @@ impl AppState {
             scheduler: None,
             job_store: None,
             drafts: HashMap::new(),
+            import_revision: 0,
+            latest_failure: None,
         }
     }
     pub fn runtime(&self) -> &Handle {
@@ -151,6 +144,9 @@ impl AppState {
     pub fn jobs(&self) -> &[JobRow] {
         &self.jobs
     }
+    pub fn latest_failure(&self) -> Option<LatestFailure> {
+        self.latest_failure
+    }
     /// Exports that are queued or currently running.
     pub fn running_job_count(&self) -> usize {
         self.jobs
@@ -179,6 +175,32 @@ impl AppState {
         self.sources
             .iter()
             .find(|source| Some(&source.path) == self.selected.as_ref())
+    }
+    pub(crate) fn support_source(&self) -> Option<SourceSummary> {
+        let source = self.selected()?;
+        let info = source.info();
+        let default = SourceDraft::default();
+        let draft = self.draft(source.path()).unwrap_or(&default);
+        // FFprobe reports container aliases. Prefer the extension only if it matches an alias.
+        let extension = source.path().extension().and_then(|value| value.to_str());
+        let container = info
+            .container
+            .split(',')
+            .find(|alias| extension.is_some_and(|value| alias.eq_ignore_ascii_case(value)))
+            .unwrap_or_else(|| info.container.split(',').next().unwrap_or_default());
+        let video = info.video.as_ref();
+        Some(SourceSummary {
+            container: container.to_owned(),
+            duration_ms: info.duration.0,
+            video_codec: video.map(|video| video.codec.clone()),
+            width: video.map(|video| video.width),
+            height: video.map(|video| video.height),
+            frame_rate: video.and_then(|video| video.frame_rate),
+            audio_codec: info.audio.first().map(|audio| audio.codec.clone()),
+            format: draft.format,
+            cut: (draft.format != OutputFormat::Wav).then_some(draft.cut),
+            export: draft.mode,
+        })
     }
     pub fn with_scheduler(mut self, scheduler: Arc<JobScheduler>) -> Self {
         self.scheduler = Some(scheduler);
@@ -230,11 +252,21 @@ impl AppState {
     /// Whether Process All has anything to act on: a source with a segment to queue, or with a
     /// field in error to show. Errors only exist on segments.
     pub fn batch_ready(&self) -> bool {
-        self.sources.iter().any(|source| {
-            self.drafts
-                .get(&source.path)
-                .is_some_and(|draft| !draft.times.list().segments().is_empty())
-        })
+        self.videos_with_cuts() > 0
+    }
+    /// Sources with at least one segment row, valid or in error.
+    pub fn videos_with_cuts(&self) -> usize {
+        self.sources
+            .iter()
+            .filter(|source| {
+                self.drafts
+                    .get(&source.path)
+                    .is_some_and(|draft| !draft.times.list().segments().is_empty())
+            })
+            .count()
+    }
+    pub(crate) fn job_store(&self) -> Option<&Arc<dyn JobStore>> {
+        self.job_store.as_ref()
     }
     pub fn scheduler(&self) -> Option<&Arc<JobScheduler>> {
         self.scheduler.as_ref()
@@ -247,127 +279,122 @@ impl AppState {
         }
     }
     pub(crate) fn add_source(&mut self, path: PathBuf, info: MediaInfo, cx: &mut Context<Self>) {
+        self.import_revision += 1;
+        let revision = self.import_revision;
         if let Some(source) = self.sources.iter_mut().find(|source| source.path == path) {
             source.info = info;
+            source.import_revision = revision;
         } else {
             self.sources.push(Source {
                 path: path.clone(),
                 info,
+                import_revision: revision,
             });
         }
         self.select(path, cx);
     }
+}
 
-    fn ensure_job_row(&mut self, id: JobId) -> &mut JobRow {
-        if !self.jobs.iter().any(|row| row.id == id) {
-            self.jobs.push(JobRow {
-                id,
-                video_name: None,
-                state: None,
-                progress: 0.,
-                error: None,
-                failure_kind: None,
-            });
-            self.jobs.sort_by_key(|row| row.id.0);
-        }
-        self.jobs
-            .iter_mut()
-            .find(|row| row.id == id)
-            .expect("job row inserted above")
-    }
-
-    /// Populates a queue row from a persisted job and its export payload.
-    pub fn apply_stored_job(&mut self, stored: &StoredJob) {
-        let video_name = ExportJobPayload::from_json(&stored.payload)
-            .ok()
-            .and_then(|payload| {
-                payload
-                    .source
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            });
-        let job = &stored.job;
-        let state = job.state();
-        let row = self.ensure_job_row(job.id());
-        if video_name.is_some() {
-            row.video_name = video_name;
-        }
-        row.state = Some(state);
-        match state {
-            JobState::Queued => row.progress = 0.,
-            JobState::Succeeded => row.progress = 1.,
-            JobState::Running | JobState::Failed | JobState::Cancelled => {}
-        }
-        if state == JobState::Failed {
-            row.error = job.error().map(str::to_owned);
-            row.failure_kind = job.failure_kind();
-        } else {
-            row.error = None;
-            row.failure_kind = None;
-        }
-    }
-
-    /// Applies only the event's facts; a diagnostic alone cannot invent a state transition.
-    pub fn apply_event(&mut self, event: JobEvent) {
-        let id = match &event {
-            JobEvent::StateChanged(id, _) | JobEvent::Progress(id, _) | JobEvent::Failed(id, _) => {
-                *id
-            }
-        };
-        let lookup = match &event {
-            JobEvent::StateChanged(_, JobState::Failed) | JobEvent::Failed(_, _) => true,
-            JobEvent::StateChanged(_, _) => self
-                .jobs
-                .iter()
-                .find(|row| row.id == id)
-                .is_none_or(|row| row.video_name.is_none()),
-            JobEvent::Progress(_, _) => false,
-        };
-        let row = self.ensure_job_row(id);
-        match event {
-            JobEvent::StateChanged(_, state) => {
-                row.state = Some(state);
-                if state != JobState::Failed {
-                    row.error = None;
-                    row.failure_kind = None;
-                }
-                if state == JobState::Queued {
-                    row.progress = 0.;
-                }
-                if state == JobState::Succeeded {
-                    row.progress = 1.;
-                }
-            }
-            JobEvent::Progress(_, value) => {
-                if value.is_finite() {
-                    row.progress = value.clamp(0., 1.);
-                }
-            }
-            JobEvent::Failed(_, message) => row.error = Some(message),
-        }
-        if lookup {
-            if let Some(stored) = self.job_store.as_ref().and_then(|store| store.get(id).ok()) {
-                self.apply_stored_job(&stored);
-            }
-        }
-    }
-
-    pub(crate) fn observe_jobs(&mut self, cx: &mut Context<Self>) {
-        let Some(mut receiver) = self.receiver.take() else {
+pub(crate) fn spawn_reexport(
+    state: &Entity<AppState>,
+    id: JobId,
+    change: Reexport,
+    again: bool,
+    language: Language,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let (scheduler, store, runtime) = {
+        let state = state.read(cx);
+        let (Some(scheduler), Some(store)) =
+            (state.scheduler().cloned(), state.job_store().cloned())
+        else {
             return;
         };
-        self.event_task = Some(cx.spawn(async move |state, cx| {
-            while let Some(event) = receiver.recv().await {
-                if state
-                    .update(cx, |state, cx| {
-                        state.apply_event(event);
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
+        (scheduler, store, state.runtime().clone())
+    };
+    let state = state.clone();
+    let requested = change.clone();
+    let task = runtime
+        .spawn_blocking(move || submit_reexport(&scheduler, store.as_ref(), id, requested, again));
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(result) = task.await else {
+                return;
+            };
+            let _ = cx.update(|window, cx| match result {
+                Ok(Submitted::Exported { folder }) => {
+                    ask_export_again(
+                        folder,
+                        language,
+                        move |window, cx| {
+                            spawn_reexport(&state, id, change.clone(), true, language, window, cx);
+                        },
+                        window,
+                        cx,
+                    );
                 }
-            }
-        }));
-    }
+                Ok(Submitted::Queued(_) | Submitted::Busy) => {}
+                Err(error) => notify_titled(
+                    window,
+                    cx,
+                    ToastLevel::Error,
+                    tr(language, Text::ToastJobFailedTitle),
+                    tr(language, error_key(&error)),
+                ),
+            });
+        })
+        .detach();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn scheduler_failure_reaches_diagnostics() {
+    use crate::diagnostics::{diagnostics_text, Diagnostics};
+    use vaio_core::{
+        domain::job::{DurationEvidence, FailureKind, FailureStage},
+        ports::events::FailureReport,
+    };
+
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(tokio::runtime::Handle::current(), None, rx);
+    state.apply_event(JobEvent::Failed(
+        JobId(1),
+        FailureReport {
+            kind: FailureKind::KeyframeUnavailable,
+            stage: FailureStage::Planning,
+            ..FailureReport::unknown("first failure".into())
+        },
+    ));
+    assert_eq!(
+        state.latest_failure().unwrap().kind,
+        FailureKind::KeyframeUnavailable
+    );
+    state.apply_event(JobEvent::Failed(
+        JobId(2),
+        FailureReport {
+            kind: FailureKind::DurationMismatch,
+            stage: FailureStage::Verification,
+            duration: Some(DurationEvidence {
+                expected_ms: 2000,
+                measured_ms: 3400,
+                lower_ms: 1860,
+                upper_ms: 2140,
+            }),
+            ..FailureReport::unknown("ffmpeg -i /Users/x/secret.mp4: raw tool error".into())
+        },
+    ));
+    let text = diagnostics_text(&Diagnostics {
+        version: "0.5.1",
+        os: "macos",
+        os_version: None,
+        arch: "aarch64",
+        source: None,
+        audio: None,
+        failure: state.latest_failure(),
+    });
+    assert_eq!(text, concat!(
+        "Video All-in-One 0.5.1\nSystem: macos\nArchitecture: aarch64\nSound: no video loaded\n",
+        "stage: verification\nreason: duration_mismatch\nexpected_ms: 2000\nmeasured_ms: 3400\nlower_ms: 1860\nupper_ms: 2140\n",
+    ));
 }

@@ -62,6 +62,10 @@ impl VideoPlayer for FakePlayer {
     fn position(&self) -> TimeMs {
         self.position
     }
+    fn at_end(&self) -> bool {
+        self.duration
+            .is_some_and(|duration| self.position >= duration)
+    }
     fn current_frame(&self) -> Option<Frame> {
         self.duration?;
         Some(Frame {
@@ -129,4 +133,16 @@ fn muting_is_a_player_command_that_can_be_undone() {
     assert!(player.muted);
     player.set_muted(false);
     assert!(!player.muted);
+}
+
+#[test]
+fn fake_player_at_end_tracks_duration_boundary() {
+    let mut player = FakePlayer::new();
+    assert!(!player.at_end());
+    player.load(Path::new("/media/clip.mp4")).unwrap();
+    assert!(!player.at_end());
+    player.seek(TimeMs(60_000)).unwrap();
+    assert!(player.at_end());
+    player.seek(TimeMs(0)).unwrap();
+    assert!(!player.at_end());
 }

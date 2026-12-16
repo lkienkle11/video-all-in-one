@@ -7,13 +7,16 @@ import timing
 from machine import TIERS, Refused
 
 CARRIED = ("rows", "by", "why", "no_sibling_reason", "no_cross_reason", "no_review_reason", "independence")
-OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of")
+OPTIONAL = ("web", "deep", "run", "by", "skills", "no_skill_reason", "ripple_classes", "irreversible", "reads", "variant_of", "effort", "review_model", "review_effort", "review_min", "extra_flags")
 KEPT = ("strategy", "strategy_quote", "parallel_limit", "per_model_limit", "setup_command", "skill_resolution",
         "delivery", "server_route", "server_wait_s", "no_final_review_reason", "lang")
 
 
 # what the task list may say about the whole plan
-DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit")
+DECLARED = ("setup_command", "skill_resolution", "delivery", "parallel_limit", "per_model_limit", "final_review_effort",
+            "final_review_min", "final_review_model", "code_review_min",
+            "code_review_model", "code_review_effort", "review_from",
+            "append_only")
 
 
 def weight(task, failures=0):
@@ -45,20 +48,20 @@ def reaches(after, start, goal):
     return False
 
 
-def edges(tasks):
+def edges(tasks, append_only=()):
     """[{task, after, why}], at most one per pair. Files and shared things go earlier-listed first."""
     ids = [t["id"] for t in tasks]
     if len(ids) != len(set(ids)):
         raise Refused("task ids are not unique")
     after, out = {i: [] for i in ids}, []
 
-    def add(task, other, why):
+    def add(task, other, why, kind="order"):
         if other in after[task]:
             return
         if task == other or reaches(after, other, task):
             raise Refused(f"dependency cycle between {task} and {other}: {why}")
         after[task].append(other)
-        out.append({"task": task, "after": other, "why": why})
+        out.append({"task": task, "after": other, "why": why, "kind": kind})
 
     for t in tasks:
         for item in t.get("after") or []:
@@ -80,6 +83,8 @@ def edges(tasks):
             if reaches(after, x, y) or reaches(after, y, x):
                 continue
             both = overlap(a.get("writes") or [], b.get("writes") or [])
+            added = [p for p in both if not dta.path_allowed(p, list(append_only))]
+            soft, both = bool(both) and not added, added      # lines only added: no order from that alone
             read = overlap(a.get("writes") or [], b.get("reads") or [])
             written = overlap(a.get("reads") or [], b.get("writes") or [])
             shared = sorted(set(a.get("shared") or []) & set(b.get("shared") or []))
@@ -88,7 +93,9 @@ def edges(tasks):
                    f"{y} writes {', '.join(written)}, which {x} reads" if written else
                    f"they share {', '.join(shared)}" if shared else None)
             if why:
-                add(y, x, why)
+                add(y, x, why, "files" if both and not (read or written or shared) else "order")
+            elif soft:
+                out.append({"task": y, "after": x, "why": f"both add lines to shared files", "kind": "soft"})
     return out
 
 
@@ -107,14 +114,39 @@ def planned(task):
         if not task.get("writes"):
             raise Refused(f"{tid}: '{work}' needs 'writes', the files it changes")
         out["allowed_paths"] = list(task["writes"])
+    for key in ("effort", "review_effort"):
+        if task.get(key) is not None and task[key] not in steps.EFFORTS:
+            raise Refused(f"{tid}: '{key}' must be one of {steps.EFFORTS}")
+    minutes(tid, "review_min", task.get("review_min"))
+    if task.get("extra_flags") is not None and not (isinstance(task["extra_flags"], list)
+                                                    and all(isinstance(f, str) for f in task["extra_flags"])):
+        raise Refused(f"{tid}: 'extra_flags' is a list of texts, the flags added to this task's worker command")
     out.update({k: task[k] for k in OPTIONAL if task.get(k)})
     return out
+
+
+def minutes(where, key, value):
+    if value is not None and (type(value) is not int or not timing.LOW <= value <= timing.HIGH):
+        raise Refused(f"{where}: '{key}' must be {timing.LOW} to {timing.HIGH} minutes, not {value!r}")
 
 
 def shapes(tasks_doc):
     """Refuse a task list of the wrong shape before anything reads it."""
     if not isinstance(tasks_doc, dict) or not isinstance(tasks_doc.get("tasks"), list) or not tasks_doc["tasks"]:
         raise Refused('tasks.json is {"tasks": [ ... ]} with at least one task')
+    for key in ("final_review_effort", "code_review_effort"):
+        if tasks_doc.get(key) is not None and tasks_doc[key] not in steps.EFFORTS:
+            raise Refused(f"'{key}' must be one of {steps.EFFORTS}")
+    shared = tasks_doc.get("append_only", [])
+    if not (isinstance(shared, list) and all(isinstance(x, str) for x in shared)):
+        raise Refused("'append_only' is a list of paths")
+    for key in ("final_review_min", "code_review_min"):
+        minutes("tasks.json", key, tasks_doc.get(key))
+    for key in ("final_review_model", "code_review_model"):
+        if not isinstance(tasks_doc.get(key, ""), str):
+            raise Refused(f"'{key}' is a text, cli:model")
+    if "review_from" in tasks_doc and not (isinstance(tasks_doc["review_from"], str) and tasks_doc["review_from"]):
+        raise Refused("'review_from' is a git commit or branch where the whole change began")
     for t in tasks_doc["tasks"]:
         if not isinstance(t, dict) or not isinstance(t.get("id"), str):
             raise Refused(f"every task is an object with a text 'id': {t!r}")
@@ -129,23 +161,41 @@ def shapes(tasks_doc):
 
 def build_plan(tasks_doc, old_plan, base):
     shapes(tasks_doc)
+    ref = tasks_doc.get("review_from")
+    if ref and not dta.git_ok(base, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
+        raise Refused(f"'review_from' {ref!r} is not a commit or branch of this project")
     given = tasks_doc["tasks"]
     tasks = [planned(t) for t in given]
-    found = edges(given)
+    found = edges(given, tasks_doc.get("append_only") or ())
     for t in tasks:
-        t["depends_on"] = [e["after"] for e in found if e["task"] == t["id"]]
+        t["depends_on"] = [e["after"] for e in found if e["task"] == t["id"] and e["kind"] != "soft"]
+        for key, kind in (("file_after", "files"), ("soft_after", "soft")):
+            linked = [e["after"] for e in found if e["task"] == t["id"] and e["kind"] == kind]
+            if linked:
+                t[key] = linked
     old = {t["id"]: t for t in (old_plan or {}).get("tasks", [])}
     same = set()
     for t in tasks:
         was = old.get(t["id"])
-        if was and all(was.get(k) == t.get(k) for k in ("title", "work", "allowed_paths", "weight")):
+        if was and all(was.get(k) == t.get(k) for k in ("title", "work", "allowed_paths", "weight", "effort")):
             same.add(t["id"])
             t.update({k: was[k] for k in CARRIED if k in was})
     reviews = [t for t in old.values() if t.get("work", t.get("kind")) == "review"
                and (t.get("reviews") == "branch" or t.get("reviews") in same)]
     plan = {k: (old_plan or {})[k] for k in KEPT if k in (old_plan or {})}
     plan.update({k: tasks_doc[k] for k in DECLARED if k in tasks_doc})
-    return {**plan, "base": base, "tasks": tasks + reviews, "edges": found}
+    if (old_plan or {}).get("start"):
+        plan["start"] = old_plan["start"]
+    by_id = {t["id"]: t for t in tasks}
+
+    def current(review):
+        rid, target = review["id"], review.get("reviews")
+        if target == "branch" and any(t["id"] not in same for t in tasks):
+            return False        # a writer may change, and the reviewer must be another vendor
+        want = steps.review_settings(plan, rid, target, by_id.get(target, {}))
+        return all(review.get(k) == want.get(k) for k in steps.REVIEW_KEYS)
+
+    return {**plan, "base": base, "tasks": tasks + [r for r in reviews if current(r)], "edges": found}
 
 
 def apply(topic):
@@ -153,10 +203,21 @@ def apply(topic):
     old = dta.read_json(topic / "plan.json", default={})
     base = old.get("base") or dta.git_text(topic, "rev-parse", "--show-toplevel")
     plan = build_plan(dta.read_json(topic / "tasks.json"), old, base)
+    if "start" not in plan and dta.git_ok(base, "rev-parse", "HEAD"):
+        plan["start"] = dta.git_text(base, "rev-parse", "HEAD")     # where the run began, for the code review
     was = {t["id"]: t for t in old.get("tasks", [])}
     now = {t["id"]: i for i, t in enumerate(plan["tasks"])}
     for tid, before in was.items():
-        if not dta.ledger(topic, tid)["runs"] or before.get("work", before.get("kind")) == "review":
+        if not dta.ledger(topic, tid)["runs"]:
+            continue
+        if before.get("work", before.get("kind")) == "review":
+            if tid not in now:          # a review that ran stays
+                if before.get("reviews") == "branch":      # one of the whole change takes the plan's settings again
+                    fresh = steps.review_settings(plan, tid, "branch", {})
+                    if before.get("review_model") != fresh.get("review_model") or before.get("effort") != fresh.get("effort"):
+                        before = {k: v for k, v in before.items() if k != "rows"}
+                    before = {**{k: v for k, v in before.items() if k not in steps.REVIEW_KEYS}, **fresh}
+                plan["tasks"].append(before)
             continue
         after = plan["tasks"][now[tid]] if tid in now else None
         paths = before.get("allowed_paths", [])

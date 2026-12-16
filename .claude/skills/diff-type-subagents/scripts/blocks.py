@@ -2,12 +2,12 @@
 import argparse
 import contextlib
 import io
-import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
 import machine
 import store
+import portable
 
 ME = Path(__file__).resolve().parent / "orchestrate.py"
 DROP = ("NEXT:", "ASK", "READ:", "THEN:", "[draft saved", "Paste everything")
@@ -36,12 +36,12 @@ class Ctx:
         self.topic = None
 
     def cmd(self, *args):
-        return " ".join(["python3", shlex.quote(str(ME)), "--root", shlex.quote(str(self.root)),
+        return " ".join([portable.python(), portable.quote(ME), "--root", portable.quote(self.root),
                          *(str(a) for a in args)])
 
     def on(self, *args):
         """A command about the current topic."""
-        return self.cmd(args[0], "--topic", shlex.quote(str(self.topic)), *args[1:])
+        return self.cmd(args[0], "--topic", portable.quote(self.topic), *args[1:])
 
 
 def clean(text):

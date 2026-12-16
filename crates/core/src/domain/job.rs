@@ -40,7 +40,71 @@ pub enum FailureKind {
     DiskFull,
     SourceMissing,
     FolderMissing,
+    DurationMismatch,
+    KeyframeUnavailable,
+    ProbeFailed,
+    DecodeFailed,
+    ContainerMismatch,
+    StreamMismatch,
     Unknown,
+}
+
+impl FailureKind {
+    /// The stable code written to the job store.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoPermission => "no_permission",
+            Self::DiskFull => "disk_full",
+            Self::SourceMissing => "source_missing",
+            Self::FolderMissing => "folder_missing",
+            Self::DurationMismatch => "duration_mismatch",
+            Self::KeyframeUnavailable => "keyframe_unavailable",
+            Self::ProbeFailed => "probe_failed",
+            Self::DecodeFailed => "decode_failed",
+            Self::ContainerMismatch => "container_mismatch",
+            Self::StreamMismatch => "stream_mismatch",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Recognizes a failure code, including the explicit `unknown` code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "no_permission" => Self::NoPermission,
+            "disk_full" => Self::DiskFull,
+            "source_missing" => Self::SourceMissing,
+            "folder_missing" => Self::FolderMissing,
+            "duration_mismatch" => Self::DurationMismatch,
+            "keyframe_unavailable" => Self::KeyframeUnavailable,
+            "probe_failed" => Self::ProbeFailed,
+            "decode_failed" => Self::DecodeFailed,
+            "container_mismatch" => Self::ContainerMismatch,
+            "stream_mismatch" => Self::StreamMismatch,
+            "unknown" => Self::Unknown,
+            _ => return None,
+        })
+    }
+}
+
+/// The operation that failed while preparing or running an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureStage {
+    OutputPreparation,
+    SourceProbe,
+    Planning,
+    Execution,
+    Verification,
+    Finalization,
+    Unknown,
+}
+
+/// The verifier's expected duration, measurement, and acceptance bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DurationEvidence {
+    pub expected_ms: u64,
+    pub measured_ms: u64,
+    pub lower_ms: u64,
+    pub upper_ms: u64,
 }
 
 /// Whether a job may move from `from` to `to`.
@@ -189,149 +253,4 @@ pub fn reconcile_after_restart(jobs: &mut [Job]) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::JobState::*;
-    use super::*;
-    use proptest::prelude::*;
-
-    const ALL_STATES: [JobState; 5] = [Queued, Running, Succeeded, Failed, Cancelled];
-
-    const ALLOWED: [(JobState, JobState); 6] = [
-        (Queued, Running),
-        (Queued, Cancelled),
-        (Running, Succeeded),
-        (Running, Failed),
-        (Running, Cancelled),
-        (Failed, Queued),
-    ];
-
-    /// A job brought to `state` through legal transitions only.
-    fn job_in(state: JobState) -> Job {
-        let steps: &[JobState] = match state {
-            Queued => &[],
-            Running => &[Running],
-            Succeeded => &[Running, Succeeded],
-            Failed => &[Running, Failed],
-            Cancelled => &[Cancelled],
-        };
-        let mut job = Job::new(JobId(1), JobKind::Cut);
-        for step in steps {
-            job.transition(*step, None).unwrap();
-        }
-        assert_eq!(job.state(), state);
-        job
-    }
-
-    #[test]
-    fn new_job_is_queued_without_error() {
-        let job = Job::new(JobId(7), JobKind::Merge);
-        assert_eq!(job.id(), JobId(7));
-        assert_eq!(job.kind(), JobKind::Merge);
-        assert_eq!(job.state(), Queued);
-        assert_eq!(job.error(), None);
-    }
-
-    #[test]
-    fn succeeded_is_terminal() {
-        for to in ALL_STATES {
-            assert!(!can_transition(Succeeded, to), "Succeeded -> {to:?}");
-        }
-        let mut job = job_in(Succeeded);
-        let before = job.clone();
-        assert_eq!(
-            job.transition(Queued, None),
-            Err(InvalidTransition {
-                from: Succeeded,
-                to: Queued
-            })
-        );
-        assert_eq!(job, before);
-    }
-
-    #[test]
-    fn cancelled_is_terminal() {
-        for to in ALL_STATES {
-            assert!(!can_transition(Cancelled, to), "Cancelled -> {to:?}");
-        }
-        let mut job = job_in(Cancelled);
-        let before = job.clone();
-        assert_eq!(
-            job.transition(Running, None),
-            Err(InvalidTransition {
-                from: Cancelled,
-                to: Running
-            })
-        );
-        assert_eq!(job, before);
-    }
-
-    #[test]
-    fn failed_transition_stores_the_error_text() {
-        let mut job = job_in(Running);
-        job.transition(Failed, Some("disk full".to_string()))
-            .unwrap();
-        assert_eq!(job.state(), Failed);
-        assert_eq!(job.error(), Some("disk full"));
-    }
-
-    #[test]
-    fn retry_clears_the_error() {
-        let mut job = job_in(Running);
-        job.transition(Failed, Some("disk full".to_string()))
-            .unwrap();
-        job.transition(Queued, None).unwrap();
-        assert_eq!(job.state(), Queued);
-        assert_eq!(job.error(), None);
-    }
-
-    #[test]
-    fn other_transitions_keep_error_none() {
-        let mut job = Job::new(JobId(1), JobKind::Download);
-        job.transition(Running, Some("ignored".to_string()))
-            .unwrap();
-        assert_eq!(job.error(), None);
-        job.transition(Succeeded, Some("ignored".to_string()))
-            .unwrap();
-        assert_eq!(job.error(), None);
-    }
-
-    #[test]
-    fn invalid_transition_leaves_job_unchanged() {
-        let mut job = Job::new(JobId(1), JobKind::Cut);
-        let before = job.clone();
-        assert_eq!(
-            job.transition(Succeeded, None),
-            Err(InvalidTransition {
-                from: Queued,
-                to: Succeeded
-            })
-        );
-        assert_eq!(job, before);
-    }
-
-    #[test]
-    fn reconcile_marks_running_jobs_failed_and_leaves_others() {
-        let mut jobs = vec![
-            job_in(Running),
-            job_in(Queued),
-            job_in(Succeeded),
-            job_in(Cancelled),
-            job_in(Failed),
-        ];
-        let before = jobs.clone();
-        reconcile_after_restart(&mut jobs);
-        assert_eq!(jobs[0].state(), Failed);
-        assert_eq!(jobs[0].error(), Some("interrupted"));
-        assert_eq!(jobs[1..], before[1..]);
-    }
-
-    proptest! {
-        #[test]
-        fn only_listed_transitions_are_allowed(
-            from in prop::sample::select(ALL_STATES.to_vec()),
-            to in prop::sample::select(ALL_STATES.to_vec()),
-        ) {
-            prop_assert_eq!(can_transition(from, to), ALLOWED.contains(&(from, to)));
-        }
-    }
-}
+mod tests;

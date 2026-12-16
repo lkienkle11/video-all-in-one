@@ -6,13 +6,14 @@ use std::{
 };
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode, H264Encoder, PlanError},
+        export::{CutMode, ExportMode, H264Encoder, OutputFormat, PlanError},
         job::{JobId, JobKind},
         media::MediaInfo,
         segment::{normalize, Segment, SegmentError},
         source_check::{check_extension, source_error_text, SourceError},
     },
     i18n::Text,
+    ports::JobStore,
     services::{
         job_scheduler::{JobScheduler, NewJob},
         media_planner::{plan_export, ExportRequest},
@@ -23,11 +24,16 @@ use vaio_media::{
     folder_check::{check_output_folder, FolderCheck},
 };
 
+pub use crate::commands::reexport::{reexport_payload, submit_reexport, Reexport};
+pub use crate::commands::repeat::{folder_key, repeat_action, RepeatAction};
+use crate::commands::repeat::{stored_exports, submission_lock};
+
 /// How and where the user wants the export written.
 #[derive(Debug, Clone)]
 pub struct ExportOptions {
     cut: CutMode,
     mode: ExportMode,
+    format: OutputFormat,
     out_dir: PathBuf,
     stem: String,
 }
@@ -36,10 +42,17 @@ impl ExportOptions {
     pub fn out_dir(&self) -> &Path {
         &self.out_dir
     }
-    pub fn new(cut: CutMode, mode: ExportMode, out_dir: PathBuf, stem: String) -> Self {
+    pub fn new(
+        cut: CutMode,
+        mode: ExportMode,
+        format: OutputFormat,
+        out_dir: PathBuf,
+        stem: String,
+    ) -> Self {
         Self {
             cut,
             mode,
+            format,
             out_dir,
             stem,
         }
@@ -95,7 +108,7 @@ impl std::error::Error for ExportCommandError {}
 /// An export that passed validation and planning but has not been written or queued yet.
 pub struct PlannedExport {
     job: NewJob,
-    out_dir: PathBuf,
+    payload: ExportJobPayload,
 }
 impl PlannedExport {
     pub fn into_job(self) -> NewJob {
@@ -104,19 +117,31 @@ impl PlannedExport {
     /// Creates the output folder if it is missing and proves it can be written; call it only
     /// once the whole request is known to be valid.
     pub fn create_out_dir(&self) -> Result<(), ExportCommandError> {
-        match check_output_folder(&self.out_dir) {
-            FolderCheck::Ready | FolderCheck::Created => Ok(()),
-            FolderCheck::NotAbsolute => Err(ExportCommandError::Plan(PlanError::NotAbsolute(
-                self.out_dir.clone(),
-            ))),
-            FolderCheck::IsAFile => {
-                Err(ExportCommandError::OutputNotDirectory(self.out_dir.clone()))
-            }
-            FolderCheck::NotWritable => {
-                Err(ExportCommandError::OutputNotWritable(self.out_dir.clone()))
-            }
-            FolderCheck::CannotCreate(error) => Err(ExportCommandError::OutputCreate(error)),
-        }
+        ensure_output_dir(&self.payload.out_dir)
+    }
+    /// What this export would store, for comparing it with the existing jobs.
+    pub(crate) fn payload(&self) -> &ExportJobPayload {
+        &self.payload
+    }
+}
+
+/// The inputs an export of `segments` (already normalized) would store.
+pub(crate) fn request_payload(
+    source: &Path,
+    segments: &[Segment],
+    options: &ExportOptions,
+) -> ExportJobPayload {
+    ExportJobPayload {
+        source: source.to_path_buf(),
+        segments: segments
+            .iter()
+            .map(|segment| (segment.start().0, segment.end().0))
+            .collect(),
+        cut: options.cut,
+        export: options.mode,
+        format: Some(options.format),
+        out_dir: options.out_dir.clone(),
+        stem: options.stem.clone(),
     }
 }
 
@@ -128,46 +153,55 @@ pub fn plan_export_job(
     options: &ExportOptions,
 ) -> Result<PlannedExport, ExportCommandError> {
     let segments = normalize(rows, info.duration).map_err(ExportCommandError::Segments)?;
-    plan_export(
-        &ExportRequest {
-            info,
-            source,
-            segments: &segments,
-            cut: options.cut,
-            export: options.mode,
-            out_dir: &options.out_dir,
-            stem: &options.stem,
-            // This request only validates the options; the runner picks the real encoder.
-            precise_encoder: H264Encoder::OpenH264,
-        },
-        &|path| path.exists(),
-    )
-    .map_err(ExportCommandError::Plan)?;
+    let exists = |path: &Path| path.exists();
+    let plan_with = |reencode: &[bool]| {
+        plan_export(
+            &ExportRequest {
+                info,
+                source,
+                segments: &segments,
+                cut: options.cut,
+                export: options.mode,
+                format: options.format,
+                out_dir: &options.out_dir,
+                stem: &options.stem,
+                // This request only validates the options; the runner picks the real encoder.
+                precise_encoder: H264Encoder::OpenH264,
+                reencode,
+                job_id: None,
+            },
+            &exists,
+        )
+    };
+    match plan_with(&[]) {
+        Ok(_) => {}
+        Err(PlanError::OutputEqualsSource)
+            if options.format == OutputFormat::Source && info.video.is_some() =>
+        {
+            let reencoded = vec![true; segments.len()];
+            plan_with(&reencoded).map_err(ExportCommandError::Plan)?;
+        }
+        Err(error) => return Err(ExportCommandError::Plan(error)),
+    }
     if options.out_dir.exists() && !options.out_dir.is_dir() {
         return Err(ExportCommandError::OutputNotDirectory(
             options.out_dir.clone(),
         ));
     }
-    let payload = ExportJobPayload {
-        source: source.to_path_buf(),
-        segments: segments
-            .iter()
-            .map(|segment| (segment.start().0, segment.end().0))
-            .collect(),
-        cut: options.cut,
-        export: options.mode,
-        out_dir: options.out_dir.clone(),
-        stem: options.stem.clone(),
-    }
-    .to_json()
-    .map_err(|error| ExportCommandError::Payload(error.to_string()))?;
+    let payload = request_payload(source, &segments, options);
+    let json = payload
+        .to_json()
+        .map_err(|error| ExportCommandError::Payload(error.to_string()))?;
     let kind = match options.mode {
         ExportMode::Merged => JobKind::Merge,
         ExportMode::Separate => JobKind::Cut,
     };
     Ok(PlannedExport {
-        job: NewJob { kind, payload },
-        out_dir: options.out_dir.clone(),
+        job: NewJob {
+            kind,
+            payload: json,
+        },
+        payload,
     })
 }
 
@@ -186,21 +220,89 @@ pub(crate) fn check_source_file(path: &Path) -> Result<(), SourceError> {
     check_extension(path)
 }
 
-/// Queues one export job. This does file-system and database work: call it from a
-/// blocking worker, never from a UI handler.
+/// What one press did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Submitted {
+    /// A new job was queued, or the identical failed one is being retried.
+    Queued(JobId),
+    /// The identical job is already queued or running.
+    Busy,
+    /// The identical job already succeeded into `folder`; nothing was queued.
+    Exported { folder: PathBuf },
+}
+
+pub(crate) fn submit_checked(
+    scheduler: &JobScheduler,
+    store: Option<&dyn JobStore>,
+    payload: &ExportJobPayload,
+    again: bool,
+    exact_folder: bool,
+    prepare_and_build: impl FnOnce() -> Result<NewJob, ExportCommandError>,
+) -> Result<Submitted, ExportCommandError> {
+    let refused = |error: String| ExportCommandError::Submit(error);
+    let _guard = submission_lock();
+    let mut jobs = stored_exports(scheduler, store).map_err(|error| refused(error.to_string()))?;
+    if exact_folder {
+        jobs.retain(|(_, _, stored)| stored.out_dir == payload.out_dir);
+    }
+    match repeat_action(payload, &jobs) {
+        RepeatAction::Busy => return Ok(Submitted::Busy),
+        RepeatAction::Retry(id) => {
+            scheduler.retry(id);
+            return Ok(Submitted::Queued(id));
+        }
+        RepeatAction::AskAgain(id) if !again => {
+            let folder = jobs
+                .into_iter()
+                .find(|(job, _, _)| *job == id)
+                .map(|(_, _, stored)| stored.out_dir)
+                .unwrap_or_else(|| payload.out_dir.clone());
+            return Ok(Submitted::Exported { folder });
+        }
+        RepeatAction::AskAgain(_) | RepeatAction::NewJob => {}
+    }
+    let job = prepare_and_build()?;
+    scheduler
+        .submit(job)
+        .map(Submitted::Queued)
+        .map_err(|error| refused(error.to_string()))
+}
+
+/// Queues one export job unless an identical one already covers it; `again` queues another copy
+/// of a finished export. This does file-system and database work: call it from a blocking
+/// worker, never from a UI handler.
 pub fn submit_export(
     scheduler: &JobScheduler,
+    store: Option<&dyn JobStore>,
     source: &Path,
     info: &MediaInfo,
     rows: &[Segment],
     options: &ExportOptions,
-) -> Result<JobId, ExportCommandError> {
+    again: bool,
+) -> Result<Submitted, ExportCommandError> {
     check_source_file(source).map_err(ExportCommandError::SourceInvalid)?;
     let planned = plan_export_job(source, info, rows, options)?;
-    planned.create_out_dir()?;
-    scheduler
-        .submit(planned.into_job())
-        .map_err(|error| ExportCommandError::Submit(error.to_string()))
+    let payload = planned.payload().clone();
+    submit_checked(scheduler, store, &payload, again, false, || {
+        planned.create_out_dir()?;
+        Ok(planned.into_job())
+    })
+}
+
+pub(crate) fn ensure_output_dir(out_dir: &Path) -> Result<(), ExportCommandError> {
+    match check_output_folder(out_dir) {
+        FolderCheck::Ready | FolderCheck::Created => Ok(()),
+        FolderCheck::NotAbsolute => Err(ExportCommandError::Plan(PlanError::NotAbsolute(
+            out_dir.to_path_buf(),
+        ))),
+        FolderCheck::IsAFile => Err(ExportCommandError::OutputNotDirectory(
+            out_dir.to_path_buf(),
+        )),
+        FolderCheck::NotWritable => {
+            Err(ExportCommandError::OutputNotWritable(out_dir.to_path_buf()))
+        }
+        FolderCheck::CannotCreate(error) => Err(ExportCommandError::OutputCreate(error)),
+    }
 }
 
 /// The user-facing text that explains `error`.
@@ -284,3 +386,7 @@ pub fn default_stem(source: &Path) -> String {
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "export_tests.rs"]
+mod tests;

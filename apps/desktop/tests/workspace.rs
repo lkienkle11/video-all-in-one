@@ -1,3 +1,7 @@
+#[path = "workspace/export_fit.rs"]
+mod export_fit;
+#[path = "workspace/failure.rs"]
+mod failure;
 mod watchdog;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -10,10 +14,13 @@ use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
     domain::{
         export::{CutMode, ExportMode},
-        job::{FailureKind, Job, JobId, JobKind, JobState},
+        job::{FailureKind, FailureStage, Job, JobId, JobKind, JobState},
     },
-    i18n::{failure_text, tr, Language, Text},
-    ports::{events::JobEvent, storage::StoredJob},
+    i18n::{failure_text, tr, tr_fmt, Language, Text},
+    ports::{
+        events::{FailureReport, JobEvent},
+        storage::StoredJob,
+    },
     settings::Settings,
     update::UpdateState,
 };
@@ -207,11 +214,6 @@ async fn adding_a_local_file_lists_it_with_duration(cx: &mut TestAppContext) {
             .any(|element| element.label() == Some("nguồn video.mp4 · 00:00:01")));
         assert!(window.try_find("preview-empty").is_none());
         assert!(window.find("preview-play").visible());
-        assert!(window
-            .find("inspector-streams")
-            .label()
-            .unwrap()
-            .contains("64 × 48"));
     })
     .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
@@ -350,7 +352,16 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         JobEvent::StateChanged(JobId(7), JobState::Running),
         JobEvent::Progress(JobId(7), 0.5),
         JobEvent::StateChanged(JobId(7), JobState::Failed),
-        JobEvent::Failed(JobId(7), "disk full".into()),
+        JobEvent::Failed(
+            JobId(7),
+            FailureReport {
+                message: "disk full".into(),
+                kind: FailureKind::DiskFull,
+                stage: FailureStage::Execution,
+                duration: None,
+                rejected_command: false,
+            },
+        ),
     ] {
         tx.send(event).unwrap();
     }
@@ -359,10 +370,10 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let row = window.find("job-7");
         let label = row.label().unwrap();
-        let reason = tr(Language::English, failure_text(None));
+        let reason = tr(Language::English, failure_text(Some(FailureKind::DiskFull)));
         assert!(
             label.contains("Failed")
-                && label.contains("50%")
+                && !label.contains('%')
                 && label.contains(reason)
                 && !label.contains("disk full"),
             "{label}"
@@ -387,34 +398,6 @@ fn job_events_update_the_queue_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn queue_panel_can_be_collapsed(cx: &mut TestAppContext) {
-    let (handle, _, tx) = open(cx, Language::English);
-    tx.send(JobEvent::StateChanged(JobId(8), JobState::Queued))
-        .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("job-8").visible());
-        window.click("queue-toggle", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("job-8").is_none());
-        assert!(window.find("workspace-queue").visible());
-        window.click("queue-toggle", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("job-8").visible());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
 fn queue_can_be_expanded_at_the_minimum_window_height(cx: &mut TestAppContext) {
     let (handle, _, tx) = open_with_tools_and_size(
         cx,
@@ -425,8 +408,11 @@ fn queue_can_be_expanded_at_the_minimum_window_height(cx: &mut TestAppContext) {
     );
     tx.send(JobEvent::StateChanged(JobId(8), JobState::Failed))
         .unwrap();
-    tx.send(JobEvent::Failed(JobId(8), "disk full".into()))
-        .unwrap();
+    tx.send(JobEvent::Failed(
+        JobId(8),
+        FailureReport::unknown("disk full".into()),
+    ))
+    .unwrap();
     cx.run_until_parked();
 
     let initial_toggle = cx
@@ -603,6 +589,7 @@ fn export_payload_json(source: &str) -> String {
         segments: vec![(0, 1_000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: PathBuf::from("/tmp/out"),
         stem: "out".into(),
     }
@@ -685,9 +672,14 @@ fn a_failed_event_loads_the_failure_kind() {
         .unwrap();
     let (_, rx) = mpsc::unbounded_channel();
     let mut state = AppState::new(runtime().handle().clone(), None, rx).with_job_store(store);
-    state.apply_event(JobEvent::Failed(id, "disk full".into()));
+    state.apply_event(JobEvent::Failed(
+        id,
+        FailureReport::unknown("command failed".into()),
+    ));
     let row = state.jobs().iter().find(|row| row.id() == id).unwrap();
     assert_eq!(row.failure_kind(), Some(FailureKind::DiskFull));
+    assert_eq!(row.error(), Some("disk full"));
+    assert_eq!(row.failure().unwrap().stage, FailureStage::Unknown);
 }
 
 fn stored_job(
@@ -971,7 +963,7 @@ fn queue_row_keeps_status_and_reason_visible_for_long_filename_at_minimum_width(
         let status_label = status.label().unwrap_or_default();
         assert!(
             status_label.contains("Failed")
-                && status_label.contains("0%")
+                && !status_label.contains('%')
                 && status_label.contains(reason),
             "expected status and failure reason in job-20-status, got {status_label:?}"
         );
@@ -1091,6 +1083,7 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
         })
         .await
         .unwrap();
+    add_video_with_cuts(cx, handle, &view, &path).await;
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |view, cx| view.add_source_path(path, window, cx))
     })
@@ -1129,13 +1122,14 @@ async fn workspace_renders_at_the_minimum_window_size(cx: &mut TestAppContext) {
 
         for (id, label) in [
             ("workspace-add", Text::WorkspaceAddFile),
-            ("export-button", Text::ExportButton),
+            ("export-button", Text::ExportThisVideo),
             ("process-all-button", Text::ProcessAllButton),
             ("segment-1-remove", Text::SegmentRemove),
         ] {
             let button = window.find(id);
             assert!(button.visible(), "{id}");
-            assert_eq!(button.label(), Some(tr(Language::English, label)), "{id}");
+            let expected = tr_fmt(Language::English, label, &["2"]);
+            assert_eq!(button.label(), Some(expected.as_str()), "{id}");
         }
 
         let mut failures = Vec::new();
@@ -1223,6 +1217,7 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
             })
             .await
             .unwrap();
+        add_video_with_cuts(cx, handle, &view, &path).await;
         let info = cx
             .update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| {
@@ -1256,7 +1251,6 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
                 cx,
             );
             let inspector = window.find("workspace-inspector").bounds();
-            let title = window.find("inspector-title").bounds();
             let content = window.find("inspector-content").bounds();
             let actions = window.find("export-actions").bounds();
             let timeline = window.find("workspace-timeline").bounds();
@@ -1272,8 +1266,11 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
 
             let check_actions = |window: &gpui_kit::Window, phase: &str| {
                 for (id, expected_label) in [
-                    ("export-button", tr(language, Text::ExportButton)),
-                    ("process-all-button", tr(language, Text::ProcessAllButton)),
+                    ("export-button", tr(language, Text::ExportThisVideo).to_owned()),
+                    (
+                        "process-all-button",
+                        tr_fmt(language, Text::ProcessAllButton, &["2"]),
+                    ),
                 ] {
                     let elem = window.find(id);
                     assert!(
@@ -1282,7 +1279,7 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
                     );
                     assert_eq!(
                         elem.label(),
-                        Some(expected_label),
+                        Some(expected_label.as_str()),
                         "{language:?} ({phase}): {id}"
                     );
                     let bounds = elem.bounds();
@@ -1293,7 +1290,7 @@ async fn export_actions_stay_visible_at_minimum_size_with_several_segments(
                     assert!(
                         bounds.origin.x >= inspector.origin.x
                             && bounds.right() <= inspector.right()
-                            && bounds.origin.y >= title.bottom()
+                            && bounds.origin.y >= content.top()
                             && bounds.bottom() <= inspector.bottom(),
                         "{language:?} ({phase}): {id} clipped outside inspector: {bounds:?} vs inspector={inspector:?}"
                     );
@@ -1534,37 +1531,30 @@ JSON
 
 #[cfg(unix)]
 #[gpui_kit::test]
-async fn details_summary_lists_three_audio_tracks_once(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_details_fixture(cx, "details-three", 3, 48_000).await;
+async fn details_button_stays_without_the_summary_line(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_details_fixture(cx, "no-summary", 1, 48_000).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let summary = window.find("inspector-streams");
-        let lines = summary.label().unwrap();
-        assert_eq!(
-            lines
-                .lines()
-                .filter(|line| *line == "3 audio tracks")
-                .count(),
-            1,
-            "{lines}"
-        );
-        assert!(!lines.contains("channels"), "{lines}");
+        assert!(window.try_find("inspector-streams").is_none());
+        assert!(window.find("details-open").visible());
+        assert!(window.within("details-tabs").find(0usize).visible());
     })
     .unwrap();
 }
 
-#[cfg(unix)]
 #[gpui_kit::test]
-async fn details_summary_omits_single_audio_track(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_details_fixture(cx, "details-one", 1, 48_000).await;
+async fn no_details_button_without_a_source(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with_tools_and_size(
+        cx,
+        Language::English,
+        None,
+        MIN_WINDOW_WIDTH_PX,
+        MIN_WINDOW_HEIGHT_PX,
+    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let summary = window.find("inspector-streams");
-        let lines = summary.label().unwrap();
-        assert_eq!(
-            lines.lines().collect::<Vec<_>>(),
-            ["00:00:01", "1280 × 720"]
-        );
+        assert!(window.find("inspector-title").visible());
+        assert!(window.try_find("details-open").is_none());
     })
     .unwrap();
 }
@@ -1599,7 +1589,7 @@ async fn details_dialog_shows_each_audio_track_and_a_human_container_name(cx: &m
 #[cfg(unix)]
 #[gpui_kit::test]
 async fn details_dialog_hides_unknown_and_zero_fields(cx: &mut TestAppContext) {
-    use vaio_desktop::ui::workspace::details::{full_text, summary};
+    use vaio_desktop::ui::workspace::details::full_text;
 
     let (handle, source, mut info) = open_details_fixture(cx, "details-zero", 1, 0).await;
     assert_eq!(info.audio[0].sample_rate, Some(0));
@@ -1618,10 +1608,6 @@ async fn details_dialog_hides_unknown_and_zero_fields(cx: &mut TestAppContext) {
 
     // The probe discards a zero frame rate. Check the presentation boundary too.
     info.video.as_mut().unwrap().frame_rate = Some((0, 1));
-    assert_eq!(
-        summary(&info, Language::English),
-        ["00:00:01", "1280 × 720"]
-    );
     let text = full_text(&source, &info, Language::English);
     for label in ["Size:", "Frame rate:", "Bit rate:", "Sample rate:"] {
         assert!(!text.contains(label), "{text}");
@@ -1634,10 +1620,9 @@ async fn details_open_is_full_width(cx: &mut TestAppContext) {
     let (handle, _, _) = open_details_fixture(cx, "details-width", 1, 48_000).await;
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let summary = window.find("inspector-streams").bounds();
+        let panel = window.find("workspace-inspector").bounds();
         let trigger = window.find("details-open").bounds();
-        assert_eq!(trigger.left(), summary.left());
-        assert_eq!(trigger.right(), summary.right());
+        assert!(trigger.left() > panel.left() && trigger.right() < panel.right());
         assert!(trigger.size.width > px(200.));
     })
     .unwrap();
@@ -1858,6 +1843,8 @@ async fn timeline_track_has_same_top_and_height_with_and_without_segments(cx: &m
             let painted_in_track: Vec<_> = gpui_kit::base::test_support::texts(window)
                 .into_iter()
                 .filter(|t| t.bounds().intersects(&before))
+                // `texts` also reports clipped text, such as what the inspector scrolls away.
+                .filter(|t| t.visible())
                 .map(|t| t.text().to_owned())
                 .collect();
             assert!(
@@ -2537,6 +2524,30 @@ fn open_with_zoom(
     open_with_zoom_and_scheduler(cx, language, font_size, width, height)
 }
 
+/// Adds a copy of `clip` as another video with one segment, so both export buttons exist.
+async fn add_video_with_cuts(
+    cx: &mut TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    view: &Entity<WorkspaceView>,
+    clip: &std::path::Path,
+) {
+    let second = clip.with_file_name("second.mp4");
+    std::fs::copy(clip, &second).unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(second, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("segment-add", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
 async fn make_named_clip(dir_name: &str, file_name: &str, secs: u32) -> PathBuf {
     let _phase = watchdog::phase("fixture");
     let path = directory(dir_name).join(file_name);
@@ -2606,6 +2617,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
         for font_size in [16., 20., 24.] {
             let tag = format!("{width}x{height}@{font_size}");
             let (handle, view) = open_with_zoom(cx, Language::Vietnamese, font_size, width, height);
+            add_video_with_cuts(cx, handle, &view, &clip).await;
             let source_path = clip.clone();
             cx.update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| view.add_source_path(source_path, window, cx))
@@ -2713,8 +2725,6 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
                 }
 
                 for id in [
-                    "inspector-streams",
-                    "details-open",
                     "export-button",
                     "process-all-button",
                 ] {
@@ -2722,16 +2732,10 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
                 }
                 assert_eq!(
                     window.find("export-button").label(),
-                    Some(tr(Language::Vietnamese, Text::ExportButton)),
+                    Some(tr(Language::Vietnamese, Text::ExportThisVideo)),
                     "{tag}: export-button must keep its text"
                 );
-                let streams_elem = window.find("inspector-streams");
-                let streams = streams_elem.label().unwrap_or_default().to_owned();
                 if layout.details_tabs {
-                    assert!(
-                        !streams.contains("hình/giây"),
-                        "{tag}: secondary fps fact should hide in tabbed mode: {streams:?}"
-                    );
                     for tab in [0usize, 1usize] {
                         let inspector = window.find("workspace-inspector").bounds();
                         let tab_bounds = window.within("details-tabs").find(tab).bounds();
@@ -2796,10 +2800,6 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
                         window.try_find("details-tabs").is_none(),
                         "{tag}: details-tabs should be absent"
                     );
-                    assert!(
-                        streams.contains("hình/giây"),
-                        "{tag}: secondary fps fact should show when not tabbed: {streams:?}"
-                    );
                     for id in [
                         "segment-1-start",
                         "segment-1-end",
@@ -2826,6 +2826,7 @@ async fn process_all_with_invalid_field_switches_from_export_tab_to_segments_and
     cx.executor().allow_parking();
     let (handle, view) = open_with_zoom(cx, Language::Vietnamese, 16., 960., 600.);
     let clip = make_named_clip("tab-reveal", "clip.mp4", 10).await;
+    add_video_with_cuts(cx, handle, &view, &clip).await;
     cx.update_window(handle, |_, window, cx| {
         view.update(cx, |view, cx| view.add_source_path(clip, window, cx))
     })
@@ -2923,7 +2924,7 @@ fn permission_denied_job_wraps_without_overlapping_action_button_at_150_zoom(
         let reason = tr(Language::English, failure_text(Some(FailureKind::NoPermission)));
         let label = status.label().unwrap_or_default();
         assert!(
-            label.contains("Failed") && label.contains("0%") && label.contains(reason),
+            label.contains("Failed") && !label.contains('%') && label.contains(reason),
             "unexpected status label: {label:?}"
         );
     })

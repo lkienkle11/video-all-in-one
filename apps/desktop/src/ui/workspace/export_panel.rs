@@ -3,6 +3,8 @@
 mod actions;
 #[path = "export_panel_folder.rs"]
 mod folder;
+#[path = "details/export_panel_keyframes.rs"]
+mod keyframes;
 #[path = "export_panel_view.rs"]
 mod view;
 use super::segments::SegmentEditor;
@@ -11,7 +13,7 @@ use crate::{
         batch::{
             first_invalid, outcome_message, process_all, BatchError, BatchOutcome, InvalidField,
         },
-        export::{default_stem, error_key, submit_export, ExportCommandError, ExportOptions},
+        export::{default_stem, error_key, ExportCommandError, ExportOptions},
     },
     state::AppState,
     ui::{
@@ -21,28 +23,37 @@ use crate::{
         workspace::file_name,
     },
 };
+pub(crate) use actions::ask_export_again;
+pub use actions::RevealFolder;
 use gpui_kit::TestSupportExt;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         radio::Radio,
-        ActiveTheme, Disableable, Sizable, StyledExt,
+        select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
+        ActiveTheme, Disableable, IndexPath, Sizable, StyledExt,
     },
     div,
     prelude::*,
-    px, AppContext, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
+    px, AppContext, Context, Entity, FocusHandle, IntoElement, Render, SharedString, Subscription,
+    Task, Window,
 };
-use std::path::{Path, PathBuf};
+use keyframes::ProbeGuard;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode},
+        export::{format_for_cut, sync_format, CutMode, ExportMode, OutputFormat},
         job::JobId,
     },
     draft::list::Edge,
     i18n::{tr, tr_fmt, Language, Text},
 };
-use vaio_platform::file_dialog::pick_folder;
+use vaio_media::verification::{SourceKeys, VerifyFailure};
+use view::{format_options, FormatOption};
 
 enum Status {
     Idle,
@@ -57,8 +68,11 @@ pub(super) struct ExportPanel {
     editor: Entity<SegmentEditor>,
     folder: Entity<InputState>,
     stem: Entity<InputState>,
+    format_select: Entity<SelectState<SearchableVec<FormatOption>>>,
+    format_language: Language,
     cut: CutMode,
     mode: ExportMode,
+    format: OutputFormat,
     source: Option<PathBuf>,
     status: Status,
     /// What is wrong with the folder text, shown under the field.
@@ -68,6 +82,13 @@ pub(super) struct ExportPanel {
     /// Counts checks, so the answer to an older check is dropped.
     check_generation: u64,
     default_folder_task: Option<Task<()>>,
+    pub(super) keys: HashMap<PathBuf, Result<SourceKeys, VerifyFailure>>,
+    source_revisions: HashMap<PathBuf, u64>,
+    /// One per radio (fast, precise, separate, merged), to scroll the focused one into view.
+    radio_focus: [FocusHandle; 4],
+    probe_generation: u64,
+    probe_task: Option<(PathBuf, ProbeGuard, Task<()>)>,
+    last_ffprobe: Option<PathBuf>,
     _subscriptions: Vec<Subscription>,
 }
 impl ExportPanel {
@@ -80,7 +101,26 @@ impl ExportPanel {
     ) -> Self {
         let folder = cx.new(|cx| InputState::new(window, cx));
         let stem = cx.new(|cx| InputState::new(window, cx));
-        let subscriptions = vec![
+        let format_language = settings.read(cx).language();
+        let format_select = cx.new(|cx| {
+            SelectState::new(
+                format_options(format_language),
+                Some(IndexPath::new(0)),
+                window,
+                cx,
+            )
+        });
+        let radio_focus: [FocusHandle; 4] = std::array::from_fn(|_| cx.focus_handle());
+        let mut subscriptions = vec![
+            cx.subscribe_in(
+                &format_select,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<FormatOption>>, window, cx| {
+                    if let SelectEvent::Confirm(Some(format)) = event {
+                        this.apply_format(*format, window, cx);
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &folder,
                 window,
@@ -108,22 +148,42 @@ impl ExportPanel {
                 this.follow_source(window, cx)
             }),
             cx.observe(&editor, |_, _, cx| cx.notify()),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe_in(&settings, window, |this, _, window, cx| {
+                this.sync_format_labels(window, cx);
+                this.ensure_keyframe_probe(window, cx);
+                cx.notify();
+            }),
         ];
+        for focus in &radio_focus {
+            subscriptions.push(cx.on_focus_in(focus, window, |this, _, cx| {
+                this.editor.read(cx).reveal_scroll().request_focus_reveal();
+                cx.notify();
+            }));
+        }
+        let last_ffprobe = state.read(cx).tools().map(|t| t.ffprobe.clone());
         let mut panel = Self {
             state,
             settings,
             editor,
             folder,
             stem,
+            format_select,
+            format_language,
             cut: CutMode::Fast,
             mode: ExportMode::Separate,
+            format: OutputFormat::Source,
             source: None,
             status: Status::Idle,
             folder_note: None,
             verified_folder: None,
             check_generation: 0,
             default_folder_task: None,
+            keys: HashMap::new(),
+            source_revisions: HashMap::new(),
+            radio_focus,
+            probe_generation: 0,
+            probe_task: None,
+            last_ffprobe,
             _subscriptions: subscriptions,
         };
         panel.follow_source(window, cx);
@@ -132,14 +192,17 @@ impl ExportPanel {
 
     /// A newly selected source gets its own default folder and name.
     fn follow_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.invalidate_reimported_sources(cx);
         let selected = self.state.read(cx).selected().map(|s| s.path().to_owned());
         if selected == self.source {
+            self.ensure_keyframe_probe(window, cx);
             cx.notify();
             return;
         }
         self.source = selected.clone();
         self.status = Status::Idle;
         self.default_folder_task = None;
+        self.clear_probe_task();
         self.check_generation += 1;
         self.folder_note = None;
         // The source's own draft wins; otherwise it starts from the defaults.
@@ -149,6 +212,11 @@ impl ExportPanel {
             .unwrap_or_default();
         self.cut = draft.cut;
         self.mode = draft.mode;
+        self.format = draft.format;
+        let format = self.format;
+        self.format_select.update(cx, |select, cx| {
+            select.set_selected_value(&format, window, cx)
+        });
         let default_source = selected.filter(|_| draft.folder.is_empty());
         let stem = match draft.stem.as_str() {
             "" => self.source.as_deref().map(default_stem).unwrap_or_default(),
@@ -161,40 +229,7 @@ impl ExportPanel {
         if let Some(source) = default_source {
             self.load_default_folder(source, window, cx);
         }
-        cx.notify();
-    }
-
-    /// Returns the trimmed folder input text as the file dialog's starting directory.
-    pub(super) fn folder_start_dir(&self, cx: &gpui_kit::App) -> Option<PathBuf> {
-        let text = self.folder.read(cx).value();
-        let trimmed = text.trim();
-        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
-    }
-
-    fn pick_output_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let start_dir = self.folder_start_dir(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Some(folder) = pick_folder(start_dir.as_deref()).await {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.apply_picked_folder(folder, window, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub(super) fn apply_picked_folder(
-        &mut self,
-        folder: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let value = folder.to_string_lossy().into_owned();
-        self.default_folder_task = None;
-        self.folder
-            .update(cx, |input, cx| input.set_value(value, window, cx));
-        self.save_options(cx);
-        self.check_folder(false, window, cx);
+        self.ensure_keyframe_probe(window, cx);
         cx.notify();
     }
 
@@ -203,13 +238,14 @@ impl ExportPanel {
         let Some(path) = self.source.clone() else {
             return;
         };
-        let (cut, mode) = (self.cut, self.mode);
+        let (cut, mode, format) = (self.cut, self.mode, self.format);
         let folder = self.folder.read(cx).value().trim().to_owned();
         let stem = self.stem.read(cx).value().trim().to_owned();
         self.state.update(cx, |state, cx| {
             state.edit_draft(&path, cx, |draft| {
                 draft.cut = cut;
                 draft.mode = mode;
+                draft.format = format;
                 draft.folder = folder;
                 draft.stem = stem;
             })
@@ -233,9 +269,11 @@ impl ExportPanel {
             return;
         }
         let runtime = state.runtime().clone();
+        let store = state.job_store().cloned();
         self.status = Status::Submitting;
         cx.notify();
-        let job = runtime.spawn_blocking(move || process_all(&scheduler, &inputs));
+        let job =
+            runtime.spawn_blocking(move || process_all(&scheduler, store.as_deref(), &inputs));
         cx.spawn_in(window, async move |this, cx| {
             let result = job
                 .await
@@ -320,60 +358,6 @@ impl ExportPanel {
         self.status = Status::Idle;
         cx.notify();
     }
-
-    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !ensure_tools(&self.state, &self.settings, window, cx) {
-            return;
-        }
-        let Some(rows) = self.editor.read(cx).segments(cx) else {
-            return;
-        };
-        let state = self.state.read(cx);
-        let Some(source) = state.selected() else {
-            self.report_failure(None, &ExportCommandError::NoSource, window, cx);
-            return;
-        };
-        let Some(scheduler) = state.scheduler().cloned() else {
-            self.report_failure(None, &ExportCommandError::SchedulerUnavailable, window, cx);
-            return;
-        };
-        let (path, info) = (source.path().to_owned(), source.info().clone());
-        let path_for_toast = path.clone();
-        let runtime = state.runtime().clone();
-        let options = ExportOptions::new(
-            self.cut,
-            self.mode,
-            PathBuf::from(self.folder.read(cx).value().trim()),
-            self.stem.read(cx).value().trim().to_owned(),
-        );
-        let out_dir = options.out_dir().to_owned();
-        self.status = Status::Submitting;
-        cx.notify();
-        let job = runtime
-            .spawn_blocking(move || submit_export(&scheduler, &path, &info, &rows, &options));
-        let name = file_name(&path_for_toast);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = job
-                .await
-                .map_err(|error| ExportCommandError::Submit(error.to_string()))
-                .and_then(|result| result);
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.status = match result {
-                    Ok(id) => {
-                        this.verified_folder = Some(out_dir);
-                        this.folder_note = None;
-                        Status::Queued(id)
-                    }
-                    Err(error) => {
-                        this.report_failure(Some(Path::new(&name)), &error, window, cx);
-                        Status::Idle
-                    }
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 }
 
 /// A text element with a runtime id that tests and assistive tools can find.
@@ -388,3 +372,7 @@ pub(super) fn text_node(
         .aria_label(text.clone())
         .child(text)
 }
+
+#[cfg(test)]
+#[path = "export_panel_reencode_tests.rs"]
+mod reencode_tests;

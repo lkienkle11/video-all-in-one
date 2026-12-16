@@ -193,10 +193,10 @@ class Input(unittest.TestCase):
         with helpers.Project() as p:
             topic, _ = running(p)
             briefs(topic, p.plan_json(topic))
-            (topic / "T1" / "brief.md").write_text("line\n" * 31)
+            (topic / "T1" / "brief.md").write_text("line\n" * 1001)
             out = p.orch()
             self.assertIn("BLOCK: DO", out)
-            self.assertIn("30 lines", out)
+            self.assertIn("1000 lines", out)
 
     def test_every_call_is_written_to_the_journal(self):
         with helpers.Project() as p:

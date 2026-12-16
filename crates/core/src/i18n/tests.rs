@@ -41,6 +41,47 @@ fn every_failure_kind_has_plain_text_in_both_languages() {
 }
 
 #[test]
+fn failed_event_reasons_have_plain_text_in_both_languages() {
+    for (kind, english, vietnamese) in [
+        (
+            FailureKind::DurationMismatch,
+            "The exported file’s duration doesn’t match.",
+            "Thời lượng tệp xuất không khớp.",
+        ),
+        (
+            FailureKind::KeyframeUnavailable,
+            "Could not read the frames needed to start the cut.",
+            "Không đọc được khung hình cần thiết để bắt đầu đoạn cắt.",
+        ),
+        (
+            FailureKind::ProbeFailed,
+            "Could not read or decode the file.",
+            "Không đọc hoặc giải mã được tệp.",
+        ),
+        (
+            FailureKind::DecodeFailed,
+            "Could not read or decode the file.",
+            "Không đọc hoặc giải mã được tệp.",
+        ),
+        (
+            FailureKind::ContainerMismatch,
+            "The exported file has the wrong format.",
+            "Định dạng tệp xuất không đúng.",
+        ),
+        (
+            FailureKind::StreamMismatch,
+            "The exported file has the wrong streams.",
+            "Luồng trong tệp xuất không đúng.",
+        ),
+    ] {
+        let text = failure_text(Some(kind));
+        assert!(Text::ALL.contains(&text));
+        assert_eq!(tr(Language::English, text), english);
+        assert_eq!(tr(Language::Vietnamese, text), vietnamese);
+    }
+}
+
+#[test]
 fn every_text_has_non_empty_english_and_vietnamese() {
     for text in Text::ALL {
         assert!(
@@ -95,10 +136,14 @@ fn every_new_text_exists_in_both_languages() {
 #[test]
 fn vietnamese_differs_from_english_for_every_text_except_app_title() {
     for text in Text::ALL {
-        // The app name and the language names are the same word in both languages.
+        // The app name, language names, and format acronyms are the same in both languages.
         if matches!(
             text,
-            Text::AppTitle | Text::LanguageEnglish | Text::LanguageVietnamese
+            Text::AppTitle
+                | Text::LanguageEnglish
+                | Text::LanguageVietnamese
+                | Text::ExportFormatMp4
+                | Text::ExportFormatWav
         ) {
             continue;
         }
@@ -191,7 +236,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::InputSelectAll);
+    let highest = index(Text::InspectorVideo);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

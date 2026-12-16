@@ -101,6 +101,21 @@ class Run(unittest.TestCase):
             p.orch("settle", "--topic", topic, "--task", "T1", "--choice", "once-more", "--why", "retry")
             self.assertTrue(store.topic_state(topic)["mode"]["decided"])
 
+    def test_a_switched_model_is_announced_with_both_efforts(self):
+        with helpers.Project() as p:
+            topic, _ = running(p)
+            briefs(topic, p.plan_json(topic))
+            p.orch("run", "--topic", topic, "--task", "T1")
+            p.orch()
+            p.orch("review", "--topic", topic, "--task", "T1", "--result", "correction", "--note", "again")
+            out = p.orch("user", "slot", "--task", "T1", "--choice", "1", "--quote", "use the other one")
+            if "BACKGROUND" not in out:
+                out = p.orch()
+            rows = p.plan_json(topic)["tasks"][0]["rows"]
+            self.assertIn("Tell the user first: T1 switches from", out)
+            for row in rows[:2]:
+                self.assertIn(f"{row['model']} / {row['effort']}", out)
+
     def test_background_worker_comes_with_a_session_check(self):
         with helpers.Project() as p:
             topic, _ = running(p)

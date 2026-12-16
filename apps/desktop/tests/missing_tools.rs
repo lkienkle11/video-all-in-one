@@ -367,6 +367,17 @@ async fn export_is_blocked_while_tool_is_missing(cx: &mut TestAppContext) {
         .await
         .unwrap();
     assert!(made);
+    // A second video with cuts, so that both export buttons exist.
+    let second = source.with_file_name("second.mp4");
+    std::fs::copy(&source, &second).unwrap();
+    cx.update_window(h.handle, |_, window, cx| {
+        view.update(cx, |view, cx| view.add_source_path(second, window, cx))
+    })
+    .unwrap()
+    .await
+    .unwrap();
+    cx.run_until_parked();
+    click(cx, &h, "segment-add");
     let task = cx
         .update_window(h.handle, |_, window, cx| {
             view.update(cx, |view, cx| {

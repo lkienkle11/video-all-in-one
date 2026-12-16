@@ -13,7 +13,10 @@ use vaio_core::{
         job::{JobKind, JobState},
     },
     ports::{events::EventSender, JobStore},
-    services::job_scheduler::{JobScheduler, Limits, NewJob},
+    services::{
+        job_scheduler::{JobScheduler, Limits, NewJob},
+        media_planner::job_temp_tag,
+    },
 };
 use vaio_media::{
     export_runner::{ExportJobPayload, FfmpegExportRunner},
@@ -74,6 +77,27 @@ fn kill_leftover_ffmpeg(root: &Path) -> bool {
         }
     }
     true
+}
+
+fn find_tagged_piece(out_dir: &Path, stem: &str) -> Option<(String, PathBuf)> {
+    let prefix = format!("{stem}.vaio-job");
+    let suffix = ".piece-01.partial.mp4";
+    for entry in fs::read_dir(out_dir).ok()?.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(id_part) = rest.strip_suffix(suffix) else {
+            continue;
+        };
+        if !id_part.is_empty() && id_part.bytes().all(|b| b.is_ascii_digit()) {
+            return Some((format!(".vaio-job{id_part}."), path));
+        }
+    }
+    None
 }
 
 #[test]
@@ -144,9 +168,13 @@ fn killed_app_leaves_failed_job_and_clean_temp_files() {
     reader.join().unwrap();
     // Running is persisted before FFmpeg starts. Wait for a real partial export,
     // so this test cannot pass by killing the child before it creates any files.
-    let piece = out_dir.join("crash.piece-01.partial.mp4");
     let deadline = Instant::now() + Duration::from_secs(20);
-    while fs::metadata(&piece).map(|m| m.len()).unwrap_or(0) <= 48 {
+    let (tag, piece) = loop {
+        if let Some((tag, piece)) = find_tagged_piece(&out_dir, "crash") {
+            if fs::metadata(&piece).map(|m| m.len()).unwrap_or(0) > 48 {
+                break (tag, piece);
+            }
+        }
         assert!(
             Instant::now() < deadline,
             "FFmpeg did not write a partial export"
@@ -156,8 +184,8 @@ fn killed_app_leaves_failed_job_and_clean_temp_files() {
             "child exited during export"
         );
         std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(out_dir.join("crash.concat.txt").exists());
+    };
+    assert!(out_dir.join(format!("crash{tag}concat.txt")).exists());
     child.0.kill().unwrap();
     let status = child.0.wait().unwrap();
     use std::os::unix::process::ExitStatusExt;
@@ -171,6 +199,7 @@ fn killed_app_leaves_failed_job_and_clean_temp_files() {
     let jobs = store.list().unwrap();
     assert_eq!(jobs.len(), 1);
     let old = jobs[0].job.id();
+    assert_eq!(tag, job_temp_tag(old));
     assert_eq!(jobs[0].job.state(), JobState::Running);
     assert!(piece.exists());
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -199,6 +228,7 @@ fn killed_app_leaves_failed_job_and_clean_temp_files() {
             segments: vec![(0, 1_000)],
             cut: CutMode::Precise,
             export: ExportMode::Separate,
+            format: None,
             out_dir: out_dir.clone(),
             stem: "fresh".into(),
         }

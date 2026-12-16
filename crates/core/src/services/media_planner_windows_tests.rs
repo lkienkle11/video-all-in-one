@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::export::{CutMode, ExportMode, ExportPlan, H264Encoder, PlanError};
+use crate::domain::export::{
+    CutMode, ExportMode, ExportPlan, H264Encoder, OutputFormat, PlanError,
+};
 use crate::domain::media::{AudioStream, MediaInfo, VideoStream};
 use crate::domain::segment::Segment;
 use crate::domain::time::TimeMs;
@@ -42,9 +44,12 @@ fn plan(
             segments: &segments,
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: OutputFormat::Source,
             out_dir: Path::new(out_dir),
             stem: "clip",
             precise_encoder: H264Encoder::X264,
+            reencode: &[],
+            job_id: None,
         },
         exists,
     )

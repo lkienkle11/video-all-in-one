@@ -15,7 +15,7 @@ def briefs(topic, plan):
 
 
 def drive(p, topic, mode="2", stop_at=None, steps=60):
-    answers = {**ANSWERS, "mode": mode, "strategy": "A"}
+    answers = {**ANSWERS, "mode": mode, "strategy": "A", "splitter": "script"}
     seen = []
     for _ in range(steps):
         out = p.orch()

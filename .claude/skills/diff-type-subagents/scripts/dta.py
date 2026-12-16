@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -15,9 +14,11 @@ import time
 from pathlib import Path
 
 import machine
+import orders
 import steps
 import timing
 from machine import Refused, now, TIERS
+import portable
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 ME = Path(__file__).resolve()
@@ -28,7 +29,7 @@ RESUME_MAX = 2         # resumes of the same row after a timeout, then ask
 SERVER_WAIT_S = 120    # wait before retrying the same row after a server error
 PER_MODEL_LIMIT = 2    # active runs of one (cli, model), to avoid 429
 LAUNCH_FAIL_S = 60     # a failure faster than this, with no change, is a launch error
-REASONS = ["rate-limit", "quota", "server", "timeout", "stuck", "auth", "model", "launch", "error", "wrong-mode"]
+REASONS = ["rate-limit", "quota", "server", "timeout", "stuck", "auth", "model", "launch", "error"]
 
 
 def sha(data):
@@ -451,8 +452,9 @@ def load_plan(topic, strict=None):
         for b in writers[i + 1:]:
             if a["id"] in anc.get(b["id"], set()) or b["id"] in anc.get(a["id"], set()):
                 continue
-            pa, pb = a.get("allowed_paths", []), b.get("allowed_paths", [])
-            clash = [x for x in pa if path_allowed(x, pb)] + [y for y in pb if path_allowed(y, pa)]
+            if a["id"] in b.get("soft_after", []) or b["id"] in a.get("soft_after", []):
+                continue        # accepted: they add lines to shared files; a merge conflict stops and asks
+            clash = shared_paths(a, b)
             if clash:
                 errors.append(f"{a['id']} and {b['id']} both write {sorted(set(clash))} "
                               "but neither depends on the other")
@@ -502,14 +504,100 @@ def components(plan):
     return out
 
 
+GROUP_WRITERS = 2       # strategy 'worktree': writing tasks of one group at a time, each in its own worktree
+
+
+def shared_paths(a, b):
+    pa, pb = a.get("allowed_paths", []), b.get("allowed_paths", [])
+    return sorted(set([x for x in pa if path_allowed(x, pb)] + [y for y in pb if path_allowed(y, pa)]))
+
+
+def chain_minutes(plan):
+    """Minutes from each task to the end of the longest chain that waits for it."""
+    waiting, out = {}, {}
+    for t in plan["tasks"]:
+        for d in t.get("depends_on", []):
+            waiting.setdefault(d, []).append(t["id"])
+    by_id = {t["id"]: t for t in plan["tasks"]}
+
+    def length(tid):
+        if tid not in out:
+            out[tid] = 0        # a cycle is refused by the plan check
+            out[tid] = budget(plan, by_id[tid]) + max((length(x) for x in waiting.get(tid, [])), default=0)
+        return out[tid]
+
+    return {tid: length(tid) for tid in by_id}
+
+
+def given_rounds(plan, rounds):
+    """The rounds the chatting agent wrote (writing and research tasks), with the reviews put in."""
+    by_id = {t["id"]: t for t in plan["tasks"]}
+    reviews = {t["reviews"]: t for t in plan["tasks"] if t["kind"] == "review" and t["reviews"] != "branch"}
+    out = []
+    for ids in rounds:
+        out.append([by_id[i] for i in ids])
+        checks = [reviews[i] for i in ids if i in reviews]
+        if checks:
+            out.append(checks)
+    return out + [[t] for t in plan["tasks"] if t["kind"] == "review" and t["reviews"] == "branch"]
+
+
+def check_schedule(plan, schedule):
+    """Refuse a split by the chatting agent that the run could not follow."""
+    work = {t["id"]: t for t in plan["tasks"] if t["kind"] != "review"}
+    ceiling = machine.policy()["parallel_limit"]
+    limit = min(int(plan.get("parallel_limit", ceiling)), ceiling)
+    per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
+    comp = components(plan)
+    for letter, strategy in list(zip("ABCD", STRATEGIES))[:len(offered(plan))]:
+        rounds = schedule.get(letter)
+        if not (isinstance(rounds, list) and all(isinstance(r, list) and r for r in rounds)):
+            raise Refused(f"{letter}: give a list of rounds, each a list of task ids")
+        ids = [i for r in rounds for i in r]
+        if sorted(map(str, ids)) != sorted(work):
+            raise Refused(f"{letter}: every task exactly once, no review ids: {', '.join(work)}")
+        done = set()
+        for r in rounds:
+            members = [work[i] for i in r]
+            for t in members:
+                free = t.get("file_after", []) if strategy.startswith("worktree") else []
+                early = [x for x in t.get("depends_on", []) if x in work and x not in done and x not in free]
+                if early:
+                    raise Refused(f"{letter}: {t['id']} waits for {', '.join(early)}")
+            writers = [t for t in members if repo_writer(t)]
+            if len(members) > (1 if strategy == "sequential" else limit):
+                raise Refused(f"{letter}: too many tasks in one round: {', '.join(r)}")
+            models = [(t["rows"][0]["cli"], t["rows"][0]["model"]) for t in members]
+            if any(models.count(m) > per_model for m in models):
+                raise Refused(f"{letter}: more than {per_model} tasks of one model in a round: {', '.join(r)}")
+            if strategy == "parallel":
+                if writers and len(writers) < len(members):
+                    raise Refused(f"{letter}: a writing task and a reading task share a folder: {', '.join(r)}")
+                for i, a in enumerate(writers):
+                    for b in writers[i + 1:]:
+                        if shared_paths(a, b):
+                            raise Refused(f"{letter}: {a['id']} and {b['id']} write the same files without worktrees")
+            if strategy == "worktree":
+                groups = [comp[t["id"]] for t in writers]
+                if any(groups.count(g) > GROUP_WRITERS for g in groups):
+                    raise Refused(f"{letter}: more than {GROUP_WRITERS} writing tasks of one group: {', '.join(r)}")
+            done |= set(r)
+
+
 def waves(plan, strategy):
-    """Planned rounds under a strategy, mechanical."""
+    """Planned rounds under a strategy: the chatting agent's when it gave them, else mechanical."""
+    given = (plan.get("schedule") or {}).get("ABCD"[STRATEGIES.index(strategy)])
+    if given:
+        return given_rounds(plan, given)
     comp = components(plan)
     ceiling = machine.policy()["parallel_limit"]
     limit = min(int(plan.get("parallel_limit", ceiling)), ceiling)
     per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
     model = lambda t: (t["rows"][0]["cli"], t["rows"][0]["model"])
     left, done, out = list(plan["tasks"]), set(), []
+    if strategy != "sequential":        # the longest chain first, so it is not left to the end
+        length = chain_minutes(plan)
+        left.sort(key=lambda t: -length[t["id"]])
     while left:
         members = []
         for t in left:
@@ -517,10 +605,12 @@ def waves(plan, strategy):
                 continue
             if len(members) >= (1 if strategy == "sequential" else limit):
                 break
-            if strategy == "parallel" and members and (repo_writer(t) or any(repo_writer(m) for m in members)):
+            if strategy == "parallel" and members and any(
+                    (repo_writer(t) != repo_writer(m)) or (repo_writer(t) and shared_paths(t, m)) for m in members
+                    if repo_writer(t) or repo_writer(m)):
                 continue
             if strategy == "worktree" and comp[t["id"]] not in ("draft", "base") \
-                    and any(comp[m["id"]] == comp[t["id"]] for m in members):
+                    and sum(comp[m["id"]] == comp[t["id"]] for m in members) >= GROUP_WRITERS:
                 continue
             if sum(model(m) == model(t) for m in members) >= per_model:
                 continue
@@ -652,7 +742,7 @@ TEXT = {
         "notrees": "No worktree or branch is created.",
         "drafts": "Drafts stay in the topic folder; they enter the project only on your word (`dta.py publish`).",
         "prop": "## Run strategy proposal", "phead": ["Pick", "Strategy", "Rounds (same round = parallel)", "Total min", "Git changes"],
-        "names": ["Sequential", "Parallel tasks, no worktree (a task writing into the repo runs alone)",
+        "names": ["Sequential", "Parallel tasks, no worktree (writing tasks run together only when they share no file)",
                   "Worktree groups (parallel worktrees, sequential inside)", "Worktree groups with parallel task worktrees inside"],
         "git": ["none", "none", "worktree + branch per group; the script commits and merges after review",
                 "worktree per group + task worktree per parallel writer; the script commits and merges after review"],
@@ -1050,7 +1140,7 @@ def ws_save(topic, data):
 
 def default_branch(base):
     out = subprocess.run(["git", "-C", base, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                         capture_output=True, text=True)
+                         capture_output=True, encoding="utf-8", errors="replace")
     if out.returncode == 0:
         return [out.stdout.strip().split("/", 1)[1]]
     return ["main", "master"]
@@ -1111,7 +1201,7 @@ def ws_ensure(plan, topic, folder):
     if plan.get("setup_command"):
         # Through the platform shell (/bin/sh on macOS and Linux, cmd.exe via COMSPEC on Windows): a plain split
         # runs "cd x && npm ci" as a cd program, which does nothing and exits 0.
-        out = subprocess.run(plan["setup_command"], shell=True, cwd=folder, capture_output=True, text=True)
+        out = subprocess.run(plan["setup_command"], shell=True, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
         if out.returncode:
             raise Refused(f"setup command failed in {folder}: {out.stderr.strip()[-500:]}")
         print(f"setup command ran in {folder}: {(out.stdout.strip().splitlines() or ['(no output)'])[-1]}")
@@ -1130,7 +1220,7 @@ def merge_into(folder, branch, title):
 
 
 def cmd_integrate(a):
-    """Commit a reviewed task in its worktree (allowed paths only) and merge a task worktree back."""
+    """Commit a reviewed task in its worktree and merge a task worktree back."""
     plan = approved_plan(a.topic)
     task = find_task(plan, a.task)
     run = last_run(a.topic, a.task)
@@ -1150,9 +1240,6 @@ def cmd_integrate(a):
     if git_text(folder, "branch", "--show-current") != data["entries"][name]["branch"]:
         raise Refused(f"{folder} is not on its recorded branch: ask the user")
     files = dirty(folder)
-    outside = [f for f in files if not path_allowed(f, task["allowed_paths"])]
-    if outside:
-        raise Refused(f"files outside the allowed paths in {folder}: {outside}. Ask the user.")
     if files:
         git(folder, "add", "--", *files)
         git(folder, "commit", "-m", a.message)
@@ -1308,11 +1395,6 @@ def inspect_one(plan, topic, name, abandon):
 
 
 # ---------------------------------------------------------------- routing
-def rules_blocks():
-    text = (SKILL_DIR / "references" / "worker-rules.md").read_text(encoding="utf-8")
-    return [b.strip() for b in re.findall(r"^```text\n(.*?)^```", text, flags=re.S | re.M)]
-
-
 def trailing(runs, slot, reasons):
     n = 0
     for r in reversed(runs):
@@ -1429,11 +1511,38 @@ def unmerged_code(plan, topic, drafts):
             "(read only)." for w, ids in sorted(found.items())]
 
 
+CHANGE_FILES = (("change.stat", ("diff", "--stat")), ("change.log", ("log", "--oneline")), ("change.patch", ("diff", "-U3")))
+
+
+def change_files(plan, topic, task):
+    """A review of the whole change reads it from files the script writes, so no vendor needs a shell or git:
+    the changed files, the commits and the full patch, from review_from (or where the run began) to HEAD."""
+    start = plan.get("review_from") or plan.get("start")
+    if task.get("reviews") != "branch" or not start:
+        return None
+    folder = topic / task["id"]
+    folder.mkdir(parents=True, exist_ok=True)
+    skip = (":(exclude).claude", ":(exclude).superpowers")
+    for name, args in CHANGE_FILES:
+        (folder / name).write_bytes(git(plan["base"], *args, f"{start}..HEAD", "--", ".", *skip))
+    return (f"THE CHANGE UNDER REVIEW is written as files, from {start} to HEAD. Read them with your file tools, "
+            f"no shell or git is needed: {folder / 'change.stat'} (the changed files), {folder / 'change.log'} "
+            f"(the commits) and {folder / 'change.patch'} (the whole diff: read it in parts).")
+
+
 def context(plan, topic, task):
     """What the script adds to the brief: the checklist of this kind of work and where drafts live."""
     out = []
     by_id = {t["id"]: t for t in plan["tasks"]}
     if task["kind"] == "review":
+        written = change_files(plan, topic, task)
+        if written:
+            out.append(written)
+        noted = sorted({n for t in by_id if task["reviews"] in ("branch", t)
+                        for n in (last_run(topic, t).get("outside", []) if t != task["id"] else [])})
+        if noted:
+            out.append(f"Changed outside the paths declared for the work: {', '.join(noted)}. "
+                       "Judge each: needed by the task, or a finding.")
         out += [steps.rubric(w) for w in task.get("target_works", [])]
         targets = [t for t in plan["tasks"] if t.get("draft") and task["reviews"] in ("branch", t["id"])]
         out += [f"UNDER REVIEW: the files in {topic / t['id'] / 'out'} (step {t['id']}, not a git diff)." for t in targets]
@@ -1451,28 +1560,26 @@ def context(plan, topic, task):
     return "\n\n".join(out)
 
 
-def limit_for(task, previous, slot=None):
-    """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row."""
+def limit_for(task, previous, slot=None, ordered=False):
+    """Minutes of the next run: the estimate, or less when it continues a stopped run of the same row.
+    A run the user ordered gets the full estimate."""
     last = previous[-1] if previous else {}
-    if last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")) \
+    if not ordered and last.get("reason") in timing.STOPPED and last.get("limit_min") and slot in (None, last.get("slot")) \
             and last.get("estimate_min") in (None, timing.estimate(task)):     # a new estimate starts again
         return timing.next_limit(last["limit_min"])
     return timing.estimate(task)
 
 
 def compose(plan, topic, task, previous, limit=None):
-    """The worker prompt: rules, checklist, brief, what the previous run left, and its time."""
+    """The worker prompt: the user's orders, checklist, brief, what the previous run left, and its time."""
     brief = topic / task["id"] / "brief.md"
     if not brief.exists():
         raise Refused(f"no brief.md in {brief.parent}")
     text = brief.read_text(encoding="utf-8").strip()
-    blocks = rules_blocks()
-    head = [blocks[0]]
-    if task["writes"] and task.get("writes_code", True):
-        head.append(blocks[1])
-    if task["kind"] == "review":
-        head.append(blocks[2])
-    parts = [b for b in head if b not in text] + [context(plan, topic, task), text]
+    parts = [orders.block(topic.parent, [task["id"]]), context(plan, topic, task), text]
+    if task["id"] == "RF" and any(t["id"] == "CR" for t in plan["tasks"]):
+        parts.append(f"A code review of the whole change ran before you: {topic / 'CR' / 'run.log'}. "
+                     "Read it and confirm or reject each of its findings, with your evidence.")
     last = previous[-1] if previous else {}
     resume = topic / task["id"] / "resume.md"
     if last and (last.get("status") == "failed" or last.get("review") == "failed") and resume.exists():
@@ -1484,6 +1591,17 @@ def compose(plan, topic, task, previous, limit=None):
     return "\n\n".join(p for p in parts if p) + "\n", sha(text.encode())
 
 
+def review_target(plan, cli):
+    """(can the vendor's own review see the whole change, the base to give it) without worktrees.
+    a vendor's own review (codex, claude) reads either the uncommitted files or the commits since a base: with both,
+    it reads the brief instead."""
+    start = plan.get("review_from") or plan.get("start")     # review_from: where the whole change began, for all tasks
+    if not steps.has_review(cli) or not start \
+            or git_text(plan["base"], "rev-parse", "HEAD") == git_text(plan["base"], "rev-parse", start):
+        return True, None
+    return (False, None) if dirty(plan["base"]) else (True, start)
+
+
 def worker_command(plan, topic, task, slot, prompt, info):
     row = task["rows"][slot]
     if row["cli"] in ("host", "self"):
@@ -1491,15 +1609,20 @@ def worker_command(plan, topic, task, slot, prompt, info):
     if task["kind"] == "review":
         method = method_of(row)
         if method == "builtin":
-            base = None
-            if task["reviews"] == "branch" and uses_worktrees(plan):
-                base = ws_load(topic)["base_branch"]
-            return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
+            base, usable = None, True
+            if task["reviews"] == "branch":
+                if uses_worktrees(plan):
+                    base = ws_load(topic)["base_branch"]
+                else:
+                    usable, base = review_target(plan, row["cli"])
+            if usable:
+                return machine.build_review(row["cli"], row["model"], row["effort"], base=base)
         if method.startswith("skill:"):
             prompt = f"Use your skill '{method[6:]}' to perform this review.\n\n{prompt}"
-    run = "run" in needs(task) or "run_read" in needs(task) or task["kind"] == "review"
-    return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, run=run,
-                         web="web" in needs(task))
+    flags = list(task.get("extra_flags", [])) + read_json(topic / "orchestrate.json", default={}).get(
+        "extra_flags", {}).get(task["id"], [])
+    return machine.build(row["cli"], row["model"], row["effort"], row["mode"], prompt, web="web" in needs(task),
+                         extra=flags)
 
 
 def preflight(topic, plan, args, host=None):
@@ -1510,11 +1633,13 @@ def preflight(topic, plan, args, host=None):
     override = getattr(args, "user_says", None)
     want_slot, why = route(plan, topic, task, previous)
     slot = args.slot if args.slot is not None else want_slot
-    if previous and previous[-1].get("compliance") == "pending":
+    if override and slot is None:                    # the user's order is supreme: run again where it ran last
+        slot = previous[-1].get("slot", 0) if previous else 0
+    if previous and previous[-1].get("compliance") == "pending" and not override:
         raise Refused(f"{task_id}: {why}")
-    if previous and previous[-1].get("compliance") == "failed" and not violation:
+    if previous and previous[-1].get("compliance") == "failed" and not violation and not override:
         raise Refused(f"{task_id}: {why}; pass --after-violation with their words only if they say to run again")
-    if previous and previous[-1].get("review") == "passed":
+    if previous and previous[-1].get("review") == "passed" and not override:
         raise Refused(f"{task_id}: {why}")
     if violation or override:
         if slot is None:
@@ -1571,14 +1696,18 @@ def preflight(topic, plan, args, host=None):
     strategy = plan.get("strategy")
     if strategy == "sequential" and mine:
         raise Refused(f"strategy is sequential: wait for {mine[0][0].name}")
-    if strategy == "parallel" and mine and (repo_writer(task) or any(r.get("writes_repo") for _, r in mine)):
-        raise Refused("strategy 'parallel' without worktrees: a writing task runs alone")
+    if strategy == "parallel":
+        for f, r in mine:
+            other = find_task(plan, f.name)
+            if (repo_writer(task) or r.get("writes_repo")) and not (
+                    repo_writer(task) and repo_writer(other) and not shared_paths(task, other)):
+                raise Refused(f"strategy 'parallel' without worktrees: {f.name} touches the same files or folder")
     if strategy == "worktree":
         comp = components(plan)
         busy = [f.name for f, _ in mine
                 if comp.get(f.name) == comp.get(task_id) and comp.get(task_id) not in ("draft", "base")]
-        if busy:
-            raise Refused(f"strategy 'worktree': tasks of one group run one at a time; wait for {busy[0]}")
+        if len(busy) >= GROUP_WRITERS:
+            raise Refused(f"strategy 'worktree': {GROUP_WRITERS} tasks of one group at a time; wait for {busy[0]}")
     if len(active) >= int(plan.get("parallel_limit", 3)):
         raise Refused(f"parallel limit reached ({len(active)} active)")
     per_model = int(plan.get("per_model_limit", PER_MODEL_LIMIT))
@@ -1596,10 +1725,13 @@ def preflight(topic, plan, args, host=None):
     for other in plan["tasks"]:
         done = last_run(topic, other["id"]) if other["id"] != task_id else {}
         if repo_writer(task) and repo_writer(other) and done.get("working_folder") == real and done.get("changed") \
-                and not task_complete(plan, topic, other):
+                and not task_complete(plan, topic, other) \
+                and (strategy != "parallel" or shared_paths(task, other)):
             raise Refused(f"the work of {other['id']} in this folder is not reviewed and settled yet: wait")
     for f, r in active:
-        if r.get("working_folder") == real and (task["writes"] or r.get("writes")):
+        apart = strategy == "parallel" and repo_writer(task) and r.get("writes_repo") \
+            and not shared_paths(task, find_task(plan, f.name))
+        if r.get("working_folder") == real and (task["writes"] or r.get("writes")) and not apart:
             raise Refused(f"folder {real} is shared with active run {f.name} and one of them writes")
     return task, row, slot, info[task_id], cwd, previous
 
@@ -1620,7 +1752,7 @@ def register(topic, plan, args, host_task_id=None, caller=None):
     """caller: None for a CLI worker, 'host' for a host subagent, 'self' when the chatting agent does the step."""
     with Lock(topic.parent):
         task, row, slot, info, cwd, previous = preflight(topic, plan, args, caller)
-        limit = limit_for(task, previous, slot)
+        limit = limit_for(task, previous, slot, bool(getattr(args, "user_says", None)))
         prompt, brief_sha = compose(plan, topic, task, previous, limit)
         extra = {}
         if task.get("draft"):
@@ -1647,6 +1779,9 @@ def register(topic, plan, args, host_task_id=None, caller=None):
             "user_says": getattr(args, "user_says", None), "launched_at": now(), "process_id": None,
             "host_task_id": host_task_id, "estimate_min": info["est"], "limit_min": limit,
             "working_folder": os.path.realpath(cwd), "brief_sha": brief_sha,
+            "beside": [f.name for f, r in all_runs(topic.parent) if f.parent == topic and f.name != task["id"]
+                       and is_active(f, r) and r.get("writes_repo")
+                       and r.get("working_folder") == os.path.realpath(cwd)] if repo_writer(task) else [],
             "reviews_run": last_run(topic, target).get("run_id") if target else None,
             "baseline": snapshot(plan["base"] if task.get("draft") else cwd),
             "log": str(folder / "run.log"), "done_marker": str(folder / "done"), **extra,
@@ -1764,6 +1899,47 @@ def cmd_render(a):
     show(a, block, plan_hash(a.topic))
 
 
+def follow_rounds(raw, rounds):
+    """With worktrees the chatting agent's rounds decide the order of tasks that only share files: a link inside
+    one round is dropped (soft_after), and tasks in different rounds wait for the earlier one. rounds=None only
+    undoes what an earlier choice changed."""
+    by_id = {t["id"]: t for t in raw["tasks"]}
+    for tid, was in raw.pop("relinked", {}).items():
+        by_id[tid]["depends_on"], by_id[tid]["soft_after"] = list(was[0]), list(was[1])
+    if not rounds:
+        return
+    at = {i: n for n, r in enumerate(rounds) for i in r}
+    was = {tid: [list(by_id[tid].get("depends_on", [])), list(by_id[tid].get("soft_after", []))] for tid in at}
+    for tid in at:
+        t = by_id[tid]
+        t["depends_on"] = [x for x in t.get("depends_on", [])
+                           if x not in t.get("file_after", []) or at.get(x, -1) < at[tid]]
+
+    def waits(start, goal):
+        todo, seen = [start], set()
+        while todo:
+            for d in by_id.get(todo.pop(), {}).get("depends_on", []):
+                if d == goal:
+                    return True
+                if d not in seen:
+                    seen.add(d)
+                    todo.append(d)
+        return False
+
+    listed = [t["id"] for t in raw["tasks"]]
+    order = sorted(at, key=lambda i: (at[i], listed.index(i)))
+    for n, late in enumerate(order):
+        for early in order[:n]:
+            a, b = by_id[early], by_id[late]
+            if a.get("draft") or b.get("draft") \
+                    or not shared_paths(a, b) or waits(late, early) or waits(early, late):
+                continue
+            key = "depends_on" if at[early] < at[late] else "soft_after"
+            if early not in b.get(key, []) and late not in a.get(key, []):
+                b[key] = b.get(key, []) + [early]
+    raw["relinked"] = was
+
+
 def cmd_choose(a):
     asked_for(a.topic)
     path = a.topic / "assignments.md"
@@ -1776,6 +1952,8 @@ def cmd_choose(a):
     if a.strategy not in offered(load_plan(a.topic, strict=False)):
         raise Refused("no task writes into the repository: there is nothing to put in a worktree; offer A or B")
     seen = static_part(path.read_text(encoding="utf-8"))
+    rounds = (raw.get("schedule") or {}).get("ABCD"[STRATEGIES.index(a.strategy)])
+    follow_rounds(raw, rounds if a.strategy.startswith("worktree") else None)
     raw.update(strategy=a.strategy, strategy_quote=quote)
     write_json(a.topic / "plan.json", raw)
     plan = load_plan(a.topic, strict=True)
@@ -2013,7 +2191,7 @@ def cmd_check(a):
         code = int((folder / "exit.code").read_text().strip())
     except (OSError, ValueError):
         code = None
-    draft = run.get("draft")
+    draft, outside = run.get("draft"), []       # outside: noted for the reviewer, never a violation
     before, after = run["baseline"], snapshot(plan["base"] if draft else run["working_folder"])
     problems = []
     if after["head"] != before["head"]:
@@ -2035,9 +2213,12 @@ def cmd_check(a):
     elif not task["writes"] and changed:
         problems.append(f"read-only run changed files: {changed}")
     elif task["writes"]:
-        outside = [n for n in changed if not path_allowed(n, task["allowed_paths"])]
-        if outside:
-            problems.append(f"changes outside allowed paths: {outside}")
+        beside = []
+        for other in plan["tasks"]:     # writers that ran in this folder at the same time: their files are theirs
+            last = last_run(a.topic, other["id"]) if other["id"] != a.task else {}
+            if other["id"] in run.get("beside", []) or a.task in last.get("beside", []):
+                beside += other["allowed_paths"]
+        outside = [n for n in changed if not path_allowed(n, task["allowed_paths"]) and not path_allowed(n, beside)]
     verdict = "failed" if problems else "passed"
     auto = classify(folder, run, code, changed)
     hidden = silent_failure(folder, code, changed)
@@ -2048,20 +2229,23 @@ def cmd_check(a):
         raise Refused(f"the log says '{auto}', not '{a.reason}'. Add --evidence \"<what you saw>\" to override.")
     status = "done" if code == 0 and not a.reason and not hidden and not stopped else "failed"
     log = folder / "run.log"
-    said = timing.parse_handoff(log.read_text(encoding="utf-8", errors="replace") if log.exists() else "")
+    reply = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    sent = folder / "prompt.txt"
+    if sent.exists():               # a CLI that copies the prompt into its log must not hand us an old handoff
+        reply = reply.replace(sent.read_text(encoding="utf-8").strip(), "", 1)
+    said = timing.parse_handoff(reply)
     if status == "done" and timing.work_left(said):
         status, reason = "failed", "handoff"
     if reason in timing.STOPPED:
         write_handoff(folder, said, changed)
     if hidden and not a.reason:
         print(f"exit 0, but the short log is an error message ({hidden}): not counted as done.")
-    if status == "done" and task["writes"] and not changed and not a.allow_empty:
-        status, reason = "failed", "error"
-        print("exit 0 but nothing changed (a denied tool can still exit 0). If nothing needed to change: --allow-empty.")
     update_last(a.topic, a.task, exit_code=code, compliance=verdict, status=status, reason=reason, reason_auto=auto,
-                evidence=a.evidence, changed=changed, finished_ts=(folder / "done").stat().st_mtime,
+                evidence=a.evidence, changed=changed, outside=outside, finished_ts=(folder / "done").stat().st_mtime,
                 digest=tree_digest(files) if files is not None else None)
     print(f"exit.code={code}  changed={changed}  compliance={verdict}  failure={reason or 'none'}")
+    if outside:
+        print(f"note: changed outside the declared paths (the reviewer judges this): {outside}")
     for p in problems:
         print("VIOLATION:", p)
     if problems:
@@ -2177,7 +2361,7 @@ def cmd_ask(a):
     base = project_of(a.topic)
     if a.lang:
         machine.set_lang(a.lang)
-    here = f"python3 {ME} decide --topic {a.topic}"
+    here = f"{portable.python()} {portable.quote(ME)} decide --topic {a.topic}"
     if a.work:
         if a.work not in steps.WORK or a.work == "review":
             raise Refused(f"--work must be one of {[w for w in steps.WORK if w != 'review']}")
@@ -2243,7 +2427,7 @@ def cmd_ask(a):
 def print_split(plan, problems):
     """One line per producing task (writer and reviewer) and the final review."""
     tasks = plan["tasks"]
-    reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review"}
+    reviews = {t.get("reviews"): t for t in tasks if t.get("work") == "review" and t.get("id") != "CR"}
 
     def who(t):
         if t is None:
@@ -2255,6 +2439,7 @@ def print_split(plan, problems):
         return f"{t['rows'][0]['cli']}:{t['rows'][0]['model']}"
 
     rows = [[t["id"], t.get("title", ""), who(t), who(reviews.get(t["id"]))] for t in tasks if t.get("work") != "review"]
+    rows += [["CR", "code review of everything", "-", who(t)] for t in tasks if t.get("id") == "CR"]
     if "branch" in reviews:
         rows.append(["RF", "final check of everything", "-", who(reviews["branch"])])
     print("\n".join(table(["Task", "What", "Done by", "Checked by"], rows)))
@@ -2534,4 +2719,5 @@ def main():
 
 
 if __name__ == "__main__":
+    portable.utf8()
     main()

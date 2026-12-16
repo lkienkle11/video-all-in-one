@@ -1,6 +1,17 @@
+import json
 import unittest
 
 from . import helpers
+
+
+def registry(p):
+    return json.loads((p.home / "machine.json").read_text())
+
+
+def outdate(p, key, **entry):
+    data = registry(p)
+    data["models"][key].update(confirmed=False, **entry)
+    p.save("machine.json", data)
 
 
 class Setup(unittest.TestCase):
@@ -32,6 +43,73 @@ class Setup(unittest.TestCase):
             self.assertEqual(p.pending()["id"], "models")
             p.orch("answer", "--model", "fake:m1", "--model", "fake2:m2", "--quote", "these two")
             self.assertEqual(p.pending()["id"], "probe")
+
+
+class Untested(unittest.TestCase):
+    """The user vouches for models and skips the test."""
+
+    def test_updated_cli_models_can_be_used_without_a_test_on_the_users_word(self):
+        with helpers.Project() as p:
+            outdate(p, "fake:m1", status="stale", version="fake 0.9.0", confirm_quote="ok", tested_at="then")
+            out = p.orch()
+            self.assertEqual(p.pending()["id"], "probe")
+            self.assertIn("skip", out)
+            p.orch("answer", "--choice", "skip", "--quote", "I vouch for it")
+            model = registry(p)["models"]["fake:m1"]
+            self.assertEqual((model["status"], model["version"], model["confirmed"]), ("usable", "fake 1.0.0", True))
+            self.assertEqual(model["vouched"]["quote"], "I vouch for it")
+            self.assertEqual(model["tested_at"], "then")            # nothing was tested
+            self.assertNotIn("Models to test", p.orch())
+            self.assertIn("not tested", p.must("machine.py", "report"))
+
+    def test_a_never_tested_model_is_assumed_able_and_is_still_confirmed_by_the_user(self):
+        with helpers.Project() as p:
+            outdate(p, "fake:m1", status="untested", caps={}, tier="Small")
+            p.orch()
+            p.orch("answer", "--choice", "skip", "--quote", "trust me")
+            model = registry(p)["models"]["fake:m1"]
+            self.assertEqual({model["caps"][k] for k in ("read", "write", "run", "run_read")}, {"yes"})
+            self.assertEqual(model["caps"]["web"], "untested")
+            self.assertFalse(model["confirmed"])
+            p.orch()
+            self.assertEqual(p.pending()["id"], "confirm")
+
+    def test_skipping_holds_for_the_topic_it_was_said_in_and_no_longer(self):
+        with helpers.Project() as p:
+            p.orch("new", "--topic", "2026-01-01-a")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            outdate(p, "fake:m1", status="stale", version="fake 0.9.0", confirm_quote="ok")
+            p.orch()
+            p.orch("answer", "--choice", "skip", "--quote", "only for this one")
+            self.assertNotIn("Models to test", p.orch())
+            self.assertEqual(registry(p)["models"]["fake:m1"]["status"], "usable")
+            p.orch("new", "--topic", "2026-01-02-b")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            self.assertIn("Models to test", p.orch())
+            model = registry(p)["models"]["fake:m1"]
+            self.assertEqual((model["status"], model["version"], model["confirmed"]), ("stale", "fake 0.9.0", False))
+            self.assertNotIn("vouched", model)
+
+    def test_skipping_before_any_topic_goes_to_the_first_topic_only(self):
+        with helpers.Project() as p:
+            outdate(p, "fake:m1", status="untested", caps={}, tier="Small")
+            p.orch()
+            p.orch("answer", "--choice", "skip", "--quote", "trust me")
+            p.orch("new", "--topic", "2026-01-01-a")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            self.assertNotIn("Models to test", p.orch())
+            p.orch("new", "--topic", "2026-01-02-b")
+            p.orch("host", "--name", "h", "--family", "hostfam")
+            self.assertIn("Models to test", p.orch())
+            self.assertEqual(registry(p)["models"]["fake:m1"]["status"], "untested")
+
+    def test_refusing_the_test_names_the_skip_choice(self):
+        with helpers.Project() as p:
+            outdate(p, "fake:m1", status="stale")
+            p.orch()
+            out = p.orch("answer", "--choice", "no", "--quote", "no")
+            self.assertIn("REFUSED", out)
+            self.assertIn("skip", out)
 
 
 class Intake(unittest.TestCase):

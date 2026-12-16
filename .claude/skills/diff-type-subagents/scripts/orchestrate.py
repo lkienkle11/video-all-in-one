@@ -6,7 +6,7 @@ Standard library only. Exit 0 = a block was printed, exit 1 = refused.
 """
 import argparse
 import subprocess
-import shlex
+import re
 import json
 import sys
 from pathlib import Path
@@ -16,10 +16,12 @@ import ci
 import consent
 import dta
 import machine
+import orders
 import stages_plan
 import stages_run
 import stages_setup
 from machine import Refused
+import portable
 
 STAGES = [ci.raise_stage, stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
           stages_plan.mode_stage, stages_run.run_stage, stages_run.wrapup_stage]
@@ -73,7 +75,7 @@ def answer(root, args):
 
 def hook_files(who, guard):
     """(path in the project, content) for hosts that do not read SKILL.md's hook. Claude Code does."""
-    run = {"type": "command", "command": f"python3 {shlex.quote(str(guard))}"}
+    run = {"type": "command", "command": f"{portable.python()} {portable.quote(guard)}"}
     pre = lambda matcher, **more: [{**({"matcher": matcher} if matcher else {}), "hooks": [{**run, **more}]}]
     if "goose" in who:
         folder = ".agents/plugins/diff-type-subagents/"
@@ -104,13 +106,13 @@ def project_hook(topic, who):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(content), encoding="utf-8")
         except OSError:
-            again = shlex.join(["python3", __file__, "--root", str(topic.parent), "host", "--name", who.rsplit(" ", 1)[0],
+            again = portable.join([portable.python(), __file__, "--root", str(topic.parent), "host", "--name", who.rsplit(" ", 1)[0],
                                 "--family", who.rsplit(" ", 1)[1]])
             notes.append(f"Tell the user: I could not write {where}, so edits are not blocked. To block them they run "
                          f"in their own terminal: {again}")
             continue
         exclude = base / subprocess.run(["git", "-C", str(base), "rev-parse", "--git-path", "info/exclude"],
-                                        capture_output=True, text=True).stdout.strip()
+                                        capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
         exclude.parent.mkdir(parents=True, exist_ok=True)
         with exclude.open("a", encoding="utf-8") as out:
             out.write(f"\n{where}\n")
@@ -126,6 +128,63 @@ def cmd_new(root, args):
     dta.project_of(ctx.topic)
     ctx.topic.mkdir(parents=True, exist_ok=True)
     return next_block(ctx.root)
+
+
+def redecide(ctx, task, by, models, quote, no_review=False):
+    """Who does one task, changed by the user's word: the decision is recorded and the task (and its reviewers) is
+    split again, so the plan is shown for the user's approval. Other tasks keep their decision and their rows."""
+    blocks.call(dta.cmd_decide, topic=ctx.topic, task=task, work=None, by=by, model=models, quote=quote,
+                no_review=no_review)
+    if (ctx.topic / "plan.json").exists():
+        plan = dta.read_json(ctx.topic / "plan.json")
+        for t in plan["tasks"]:
+            if t["id"] == task or t.get("reviews") in (task, "branch"):             # reviewers follow the writer
+                t.pop("rows", None)
+                t.pop("independence", None)
+            if t["id"] == task:
+                t.pop("by", None)                                                     # the split sets it from the decision
+        dta.write_json(ctx.topic / "plan.json", plan)
+
+
+def cmd_order(root, args):
+    """The user ordered something by mouth. The agent says what it means; the script keeps it and shows it every time."""
+    try:
+        number = orders.record(root, args.quote, args.meaning, args.task, args.scope)
+    except ValueError as exc:
+        raise Refused(str(exc))
+    ctx = blocks.Ctx(root)
+    if args.by:                                       # the user says who does the task: the script switches it
+        ctx.topic = stages_setup.current_topic(ctx.root)
+        if not (ctx.topic and args.task):
+            orders.drop(root, number)
+            raise Refused("--by needs --task and an open topic")
+        redecide(ctx, args.task, "self" if args.by.startswith("self") else "delegate",
+                 [args.model] if args.model else [], args.quote.strip(), no_review=args.by == "self-no-review")
+    body = (f"USER ORDER {number} IS RECORDED in {orders.path(ctx.root)}. It is supreme: do not argue with it and do not "
+            "wait for the script's workflow. Do what it says yourself, now, with your own tools: change the files, "
+            "settings, tasks, limits or rules it names, or run a task with its words (run --user-says \"<their words>\"). "
+            "The script never refuses what the user ordered.\n"
+            f"Then ask the user once, in a message of its own: \"Should I also write order {number} into your own "
+            "global memory (yes or no)?\" Do not hold the work back for the answer. If yes, write the order and its "
+            "meaning into your own memory yourself.")
+    return blocks.Block("DO", body, ctx.cmd("order-memory", "--order", number, "--choice <yes|no>",
+                                            "--quote \"<the user's words>\""))
+
+
+def cmd_order_drop(root, args):
+    try:
+        orders.drop(root, args.order)
+    except ValueError as exc:
+        raise Refused(str(exc))
+    return next_block(root)
+
+
+def cmd_order_memory(root, args):
+    try:
+        orders.set_agent_memory(root, args.order, args.choice == "yes")
+    except ValueError as exc:
+        raise Refused(str(exc))
+    return next_block(root)
 
 
 def cmd_user(root, args):
@@ -173,14 +232,12 @@ def cmd_user(root, args):
     if not args.task:
         raise Refused("--task says which task")
     if args.action == "model":
-        blocks.call(dta.cmd_decide, topic=ctx.topic, task=args.task, work=None, by="delegate", model=[args.choice],
-                    quote=quote, no_review=False)
-        plan = dta.read_json(ctx.topic / "plan.json")
-        for t in plan["tasks"]:
-            if t["id"] == args.task or t.get("reviews") in (args.task, "branch"):   # reviewers follow the writer
-                t.pop("rows", None)
-                t.pop("independence", None)
-        dta.write_json(ctx.topic / "plan.json", plan)
+        redecide(ctx, args.task, "delegate", [args.choice], quote)
+    elif args.action == "who":
+        if args.choice not in ("self", "self-no-review", "delegate"):
+            raise Refused("--choice is self, self-no-review or delegate")
+        redecide(ctx, args.task, "self" if args.choice.startswith("self") else "delegate", [], quote,
+                 no_review=args.choice == "self-no-review")
     elif args.action == "slot":
         run_ = dta.last_run(ctx.topic, args.task)
         if not run_ or not (args.choice or "").isdigit():
@@ -218,7 +275,7 @@ def parser():
     p.add_argument("--family", required=True)
     p.add_argument("--model", action="append", default=[])
     p = sub.add_parser("user")
-    p.add_argument("action", choices=["strategy", "model", "stop", "setup", "vendors", "slot", "lang", "scan",
+    p.add_argument("action", choices=["strategy", "model", "who", "stop", "setup", "vendors", "slot", "lang", "scan",
                                       "web"])
     p.add_argument("--url")
     p.add_argument("--question")
@@ -226,6 +283,19 @@ def parser():
     p.add_argument("--topic")
     p.add_argument("--task")
     p.add_argument("--choice")
+    p.add_argument("--quote", required=True)
+    p = sub.add_parser("order")
+    p.add_argument("--quote", required=True)
+    p.add_argument("--meaning", required=True)
+    p.add_argument("--task")
+    p.add_argument("--scope", choices=["task", "session"])
+    p.add_argument("--by", choices=["self", "self-no-review", "delegate"])
+    p.add_argument("--model")
+    p = sub.add_parser("order-drop")
+    p.add_argument("--order", type=int, required=True)
+    p = sub.add_parser("order-memory")
+    p.add_argument("--order", type=int, required=True)
+    p.add_argument("--choice", choices=["yes", "no"], required=True)
     p.add_argument("--quote", required=True)
     p = sub.add_parser("host-probe")
     p.add_argument("--model", required=True)
@@ -252,6 +322,12 @@ def run(args):
         return cmd_user(root, args)
     if args.cmd == "new":
         return cmd_new(root, args)
+    if args.cmd == "order":
+        return cmd_order(root, args)
+    if args.cmd == "order-memory":
+        return cmd_order_memory(root, args)
+    if args.cmd == "order-drop":
+        return cmd_order_drop(root, args)
     if args.cmd == "host":
         blocks.call(machine.cmd_host, name=args.name, family=args.family, model=args.model)
         topic = stages_setup.current_topic(blocks.Ctx(root).root)
@@ -297,6 +373,11 @@ def main(argv=None):
     try:
         block = run(args)
         text = blocks.render(block)
+        about = re.findall(r"--task (\S+)", block.then or "")     # the orders of a task show only where it is the subject
+        reminder = orders.block(Path(args.root).resolve(), about)
+        if reminder:                                   # every block starts again from what the user ordered
+            first, _, rest = text.partition("\n")
+            text = f"{first}\n{reminder}\n{rest}"
         pending = blocks.store.root_state(Path(args.root).resolve()).get("pending") or {}
         journal(args.root, argv, block.kind, text, pending.get("id") if block.kind == "ASK" else None)
         print(text)
@@ -308,4 +389,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    portable.utf8()
     main()

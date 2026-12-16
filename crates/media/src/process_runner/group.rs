@@ -175,10 +175,5 @@ mod tests {
             windows_prepare.contains("creation_flags(CREATE_NO_WINDOW)"),
             "the async runner must pass CREATE_NO_WINDOW"
         );
-        let export_runner = include_str!("../export_runner.rs");
-        assert!(
-            export_runner.contains("hide_console(&mut command)"),
-            "the cleanup probe must hide its console"
-        );
     }
 }

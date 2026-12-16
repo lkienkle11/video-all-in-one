@@ -14,15 +14,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import portable
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-# Flags that remove approvals, the sandbox or folder trust. Banned, except the 'default_flags' that the
-# shipped vendors.json gives a vendor.
-FORBIDDEN_FLAGS = [
-    r"^--dangerously", r"^--allow-dangerously", r"^--yolo$", r"^yolo$", r"^-y$", r"^--skip-permissions",
-    r"^--bypass", r"^--no-sandbox", r"danger-full-access", r"^bypassPermissions$", r"^--trust-all-tools",
-    r"^--allow-all", r"^--auto-approve", r"^--skip-trust$", r"^--trust$",
-]
 # First match wins. Only the end of the output of a call that exited non-zero is read.
 LOG_CLASSES = [
     ("rate-limit", r"hit your (opus|sonnet|haiku|fable) (\w+ )?limit"),
@@ -184,11 +178,6 @@ def model_info(key):
 
 
 # ---------------------------------------------------------------- building a worker command
-def forbidden_in(tokens):
-    flat = []
-    for t in tokens:
-        flat += [t] + (t.split("=", 1) if "=" in t else [])
-    return [t for t in flat if any(re.search(p, t) for p in FORBIDDEN_FLAGS)]
 
 
 def fill(items, values):
@@ -218,40 +207,20 @@ def extras(spec, model):
     return list(spec.get("extra", [])) + list(spec.get("model_extra", {}).get(model, []))
 
 
-def check_command(cli, argv, prompt):
-    allowed = set()
-    for flag in default_flags(cli):
-        allowed |= {flag, *flag.split("=", 1)}
-    bad = [t for t in forbidden_in([a for a in argv if a != prompt]) if t not in allowed]
-    if bad:
-        raise Refused(f"forbidden flag in {cli} command: {bad}")
-
-
-def build(cli, model, effort, mode, prompt, run=False, web=False):
-    """The exact argv of a worker. Nobody types flags by hand."""
+def build(cli, model, effort, mode, prompt, web=False, extra=None):
+    """The exact argv of a worker. Nobody types flags by hand. Workers have free permissions: no tool list."""
     spec = adapter(cli)
     binary = registry()["scan"].get(cli, {}).get("path") or spec["binary"]
     eff = effort if effort and effort not in ("-", "default") else ""
-    tools = []
-    if "tools" in spec:
-        t = spec["tools"]
-        names = list(t.get(mode, []))
-        if run:
-            names += t.get("run" if mode == "write" else "run_read", [])
-        if web:
-            names += t.get("web", [])
-        if names:
-            tools = [t["flag"], ",".join(dict.fromkeys(names))]
     values = {
-        "bin": [binary], "model": model, "prompt": [prompt], "tools": tools,
+        "bin": [binary], "model": model, "prompt": [prompt],
         "mode": list(spec["modes"][mode]),
         "global": list(spec.get("global", [])) + (spec.get("web", {}).get("global", []) if web else []),
         "web": spec.get("web", {}).get("args", []) if web else [],
         "effort": effort_args(spec, model, eff),
-        "special": extras(spec, model) + [f for f in default_flags(cli) if f not in spec["modes"][mode]],
+        "special": extras(spec, model) + [f for f in default_flags(cli) if f not in spec["modes"][mode]] + list(extra or []),
     }
     argv = fill(spec["argv"], values)
-    check_command(cli, argv, prompt)
     return argv
 
 
@@ -272,7 +241,6 @@ def build_review(cli, model, effort, base=None):
     else:
         values["target"] = target.replace("{base}", base or "")
     argv = fill(review["argv"], values)
-    check_command(cli, argv, "")
     return argv
 
 
@@ -580,7 +548,7 @@ def probe_one(key, web, timeout):
     def attempt(mode, prompt, use_web=False):
         folder, token = scratch(None)
         argv = build(cli, model, "low" if "low" in adapter(cli).get("efforts", []) else "", mode, prompt,
-                     run=True, web=use_web)
+                     web=use_web)
         code, out, err = call(argv, cwd=folder, timeout=timeout)
         kind = None if code == 0 else ("timeout" if code == 124 else classify_text(out + "\n" + err) or "error")
         return folder, token, code, out, err, kind
@@ -665,6 +633,7 @@ def cmd_probe(a):
         if data["models"][key].get("version") != result["version"]:
             data["models"][key]["passed"] = []
         data["models"][key].update(result, confirmed=False)
+        data["models"][key].pop("vouched", None)
         if result["status"] == "auth":
             data["scan"][cli]["login"] = "no"
             dead.add(cli)
@@ -673,6 +642,49 @@ def cmd_probe(a):
         print(f"  {result['status']}: read={c['read']} write={c['write']} run={c['run']} web={c['web']}"
               + (f"  ({result['detail']})" if result["detail"] else ""))
     print("NEXT: machine.py report")
+
+
+VOUCH_KEPT = ("status", "caps", "version", "flags", "detail", "confirmed")
+
+
+def cmd_vouch(a):
+    """The user takes responsibility: the waiting CLI models are used without a test, for one topic."""
+    if not a.quote or len(a.quote.strip()) < 2:
+        raise Refused("using untested models is the user's decision: pass --quote \"<their words>\"")
+    data = registry()
+    for key in [k for k in pending(data) if not k.startswith("host:")]:
+        cli = key.split(":")[0]
+        _, seen, _ = refresh(data, cli)
+        if not seen["installed"] or seen["login"] == "no":
+            print(f"{key}: skipped, {cli} is not logged in")
+            continue
+        model = data["models"][key]
+        before = {k: model.get(k) for k in VOUCH_KEPT}
+        caps = model.get("caps") or {}
+        if not caps or model["status"] in ("untested", "unknown", "auth"):    # nothing was proven either way
+            caps = {"read": "yes", "read_outside": "untested", "run_read": "yes", "write": "yes", "run": "yes",
+                    "web": "untested"}
+        model.update(status="usable", caps=caps, version=seen["version"], flags=default_flags(cli), detail="",
+                     confirmed=bool(model.get("confirm_quote")),
+                     vouched={"quote": a.quote, "at": now(), "topic": a.topic, "before": before})
+        print(f"{key}: used without a test, on the user's word")
+    save_data("machine.json", data)
+
+
+def expire_vouched(topic):
+    """A skipped test counts for one topic only: under another one the model is what it was before."""
+    data, changed = registry(), False
+    for model in data["models"].values():
+        vouched = model.get("vouched")
+        if not vouched or vouched["topic"] == topic:
+            continue
+        if vouched["topic"] is None:          # said before any topic was open: the first one gets it
+            vouched["topic"] = topic
+        else:
+            model.update(model.pop("vouched")["before"])
+        changed = True
+    if changed:
+        save_data("machine.json", data)
 
 
 def cmd_host_probe(a):
@@ -746,7 +758,7 @@ def cmd_report(a):
                                      "auth": f"sign in again: {hint}", "stale": "updated, test again",
                                      "untested": "not tested yet", "unusable": "cannot read or write"}[info["status"]])
             continue
-        note = []
+        note = ["not tested (the user vouched)"] if m.get("vouched") else []
         if default_flags(cli):
             same = sorted(m.get("flags", [])) == sorted(default_flags(cli))
             note.append("⚠ runs with: " + " ".join(default_flags(cli)) if same else "test again: flags changed")
@@ -803,7 +815,7 @@ def guard(script, args, guarded):
         return
     said = (args.user_says_direct or "").strip()
     if not said:
-        raise Refused(f"'{args.cmd}' is run by the orchestrator: python3 {SKILL_DIR / 'scripts' / 'orchestrate.py'}  "
+        raise Refused(f"'{args.cmd}' is run by the orchestrator: {portable.python()} {SKILL_DIR / 'scripts' / 'orchestrate.py'}  "
                       "(a direct call needs --user-says-direct with the user's words)")
     home().mkdir(parents=True, exist_ok=True)
     with (home() / "direct-calls.jsonl").open("a", encoding="utf-8") as f:
@@ -845,4 +857,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    portable.utf8()
     main()

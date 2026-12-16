@@ -219,7 +219,54 @@ def set_chain(task, first, pool, weight):
             rows.append(row_of(found[0], weight, role))
         else:
             task[f"no_{role}_reason"] = "no other model on this machine fits"
+    # the task's own 'effort' was said for the first model, so backups keep the one from the weight;
+    # a model that lacks that level keeps its own too
+    want = task.get("effort")
+    if want and want not in machine.policy()["banned_efforts"]:
+        if want in (machine.model_info(first["key"]).get("efforts") or []):
+            rows[0]["effort"] = want
     task["rows"] = rows
+
+
+# what the plan or a task may say about a review; a changed value gets the review assigned again
+REVIEW_KEYS = ("estimate_min", "effort", "review_model", "depends_on")
+
+
+def review_settings(plan, rid, target, task):
+    """The declared minutes, effort and model of one review. A code review step comes before the final review."""
+    if target == "branch":
+        cr = rid == "CR"      # the code review may name its own model and effort
+        out = {"estimate_min": cr and plan.get("code_review_min") or plan.get("final_review_min"),
+               "effort": cr and plan.get("code_review_effort") or plan.get("final_review_effort"),
+               "review_model": cr and plan.get("code_review_model") or plan.get("final_review_model"),
+               "depends_on": ["CR"] if rid == "RF" else None}
+    else:
+        out = {"estimate_min": task.get("review_min"), "effort": task.get("review_effort"),
+               "review_model": task.get("review_model")}
+    return {k: v for k, v in out.items() if v}
+
+
+def has_review(cli):
+    return bool(machine.adapters().get(cli, {}).get("review"))
+
+
+def wanted_reviews(plan, producing):
+    """The review entries a plan needs: one per writing task, then the reviews of the whole change."""
+    writes = [t for t in producing if WORK[t["work"]]["kind"] == "write"]
+    wanted = [(f"R{t['id']}", t["id"], t) for t in writes if not t.get("no_review_reason")]
+    if writes and not plan.get("no_final_review_reason"):
+        wanted += [(rid, "branch", {}) for rid in ("CR", "RF")]       # both always: the code review is never left out
+    return [{"id": rid, "work": "review", "reviews": target, **review_settings(plan, rid, target, task)}
+            for rid, target, task in wanted]
+
+
+def missing_reviews(plan):
+    """The review entries the plan needs and does not hold."""
+    tasks = plan["tasks"]
+    made = [t for t in tasks if t.get("work", t.get("kind")) == "review"]
+    covered = {(t.get("reviews"), t.get("id") == "CR") for t in made}
+    producing = [t for t in tasks if t not in made]
+    return [r for r in wanted_reviews(plan, producing) if (r["reviews"], r["id"] == "CR") not in covered]
 
 
 def split(topic, raw, base, again=False, ask_first=True):
@@ -283,15 +330,13 @@ def split(topic, raw, base, again=False, ask_first=True):
 
     kind = lambda t: WORK[t["work"]]["kind"]
     writes = [t for t in producing if kind(t) == "write"]
-    covered = {t.get("reviews") for t in tasks if t["work"] == "review"}
-    wanted = [(f"R{t['id']}", t["id"]) for t in writes if not t.get("no_review_reason")]
-    if writes and not plan.get("no_final_review_reason"):
-        wanted.append(("RF", "branch"))
-    for rid, target in wanted:
-        if target not in covered:
-            if rid in by_id:
-                raise Refused(f"cannot add the review of {target}: the id {rid} is taken")
-            tasks.append({"id": rid, "work": "review", "reviews": target})
+    # one review per writing task; the whole change may have two: the code review and the final review
+    covered = {(t.get("reviews"), t.get("id") == "CR") for t in tasks if t["work"] == "review"}
+    for review in wanted_reviews(plan, producing):
+        if (review["reviews"], review["id"] == "CR") not in covered:
+            if review["id"] in by_id:
+                raise Refused(f"cannot add the review of {review['reviews']}: the id {review['id']} is taken")
+            tasks.append(review)
 
     for t in [t for t in tasks if t["work"] == "review"]:
         t.setdefault("kind", "review")
@@ -300,6 +345,13 @@ def split(topic, raw, base, again=False, ask_first=True):
             continue
         worst = max(targets, key=lambda w: TIERS.index(w["weight"]))
         t.setdefault("weight", worst["weight"])
+        # the plan may set the final review's effort for this run only; a changed value picks its rows again
+        want = review_settings(plan, t["id"], "branch", {}).get("effort")
+        if t["reviews"] == "branch" and t.get("effort") != want:
+            t.pop("rows", None)
+            t.pop("effort", None)
+            if want:
+                t["effort"] = want
         if t.get("rows") or t.get("by") == "self":
             continue
         if worst.get("by") == "self":
@@ -311,18 +363,35 @@ def split(topic, raw, base, again=False, ask_first=True):
             continue
         caps = ["read"] + (["read_outside"] if any(WORK[w["work"]]["output"] == "draft" for w in targets) else [])
         limit = named_limit(topic, targets)
+        own = t["id"] == "CR"       # the code review prefers the vendor's own command; a vendor without one reads instead
         allowed = lambda found: [c for c in found if not limit or c["key"] in limit]
-        found = allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family))
+        own_first = lambda found: [c for c in found if has_review(c["key"].split(":", 1)[0])] or found if own else found
+        found = own_first(allowed(candidates(base, "review", t["weight"], caps=caps, exclude_family=family)))
+        if t.get("review_model"):
+            found = [c for c in found if c["key"] == t["review_model"]]
+            if not found:       # the user named this reviewer: the writer's vendor is allowed, and warned about
+                found = [c for c in allowed(candidates(base, "review", t["weight"], caps=caps))
+                         if c["key"] == t["review_model"]]
+                if found:
+                    t["independence"] = "low"
+            if not found:
+                problems[t["id"]] = f"{t['review_model']} cannot review {t['reviews']} (confirmed, strong enough)"
+                continue
         if not found:
-            found = allowed(candidates(base, "review", t["weight"], caps=caps))
+            found = own_first(allowed(candidates(base, "review", t["weight"], caps=caps)))
             if not found:
                 problems[t["id"]] = f"no confirmed model can review at {t['weight']}"
                 continue
             t["independence"] = "low"
         first = pick(found, reviewing, spread)
         set_chain(t, first, found, t["weight"])
+        if t["id"] == "RF" and plan.get("code_review_min"):
+            for row in t["rows"]:       # the vendor's own review already ran as CR; this one reads the brief
+                row["review_method"] = "manual"
         count(reviewing, t["rows"][0])
         t.setdefault("why", "split by script: another vendor than the writer")
+        if own and not has_review(t["rows"][0]["cli"]):
+            t["why"] += f"; {t['rows'][0]['cli']} has no review command of its own, so it reads the whole change as a manual review"
     return plan, problems
 
 

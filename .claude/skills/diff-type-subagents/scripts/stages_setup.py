@@ -31,6 +31,8 @@ def selectable(data):
 
 
 def machine_stage(ctx):
+    if ctx.topic:
+        machine.expire_vouched(str(ctx.topic))
     data = machine.registry()
     if not data.get("host") or ctx.topic and not store.topic_state(ctx.topic).get("host"):
         return Block("DO", "Register yourself, the chatting agent (family: the vendor of your model, such as "
@@ -57,7 +59,8 @@ def machine_stage(ctx):
     fresh = [k for k in todo if data["models"][k]["status"] in ("untested", "stale")]
     if fresh or (todo and not any(data["models"][k]["status"] == "usable" for k in selected)):
         return ask(ctx, "probe", f"Models to test: {', '.join(todo)}. Testing costs 2 short calls per model "
-                                 "(1 more with a web check). May I test them?", ["yes", "no"])
+                                 "(1 more with a web check). May I test them? (skip = use them without a test, on "
+                                 "your responsibility, for this topic only)", ["yes", "no", "skip"])
     if any(data["models"][k]["status"] == "usable" and not data["models"][k].get("confirmed") for k in selected):
         return ask(ctx, "confirm", call(machine.cmd_report) + "\n\nUse these as shown (Strength: Small, Medium, Heavy or Very heavy), or change something?", hint="--model <cli:model=Tier> (repeat)")
     return None
@@ -131,7 +134,8 @@ def who_stage(ctx):
         plan["tasks"] = producing(plan)
         dta.write_json(ctx.topic / "plan.json", plan)
     if any(not t.get("rows") and t.get("by") != "self" for t in producing(plan)) \
-            or any(not t.get("rows") for t in plan["tasks"] if t.get("work") == "review"):
+            or any(not t.get("rows") for t in plan["tasks"] if t.get("work") == "review") \
+            or steps.missing_reviews(plan):
         table = call(dta.cmd_split, topic=ctx.topic, again=False)
         missing = [t["id"] for t in dta.read_json(ctx.topic / "plan.json")["tasks"]
                    if not t.get("rows") and t.get("by") != "self"]
@@ -151,8 +155,12 @@ def answer_models(ctx, q, a):
 
 
 def answer_probe(ctx, q, a):
+    if a.choice == "skip":
+        call(machine.cmd_vouch, quote=a.quote, topic=str(ctx.topic) if ctx.topic else None)
+        return
     if a.choice != "yes":
-        raise Refused("without a test no new model can be used: ask the user to pick other models")
+        raise Refused("without a test no new model can be used: ask the user to pick other models, or to answer "
+                      "skip and take responsibility")
     call(machine.cmd_probe, **{**PROBE, "quote": a.quote})
 
 

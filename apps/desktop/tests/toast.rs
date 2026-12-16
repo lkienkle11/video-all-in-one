@@ -8,11 +8,11 @@ use std::{
 };
 use tokio::{runtime::Runtime, sync::mpsc};
 use vaio_core::{
-    domain::job::{JobId, JobState},
+    domain::job::{FailureKind, FailureStage, JobId, JobState},
     feedback::ToastId,
     i18n::{tr, tr_fmt, Language, Text},
     ports::{
-        events::{EventSender, JobEvent},
+        events::{EventSender, FailureReport, JobEvent},
         JobStore,
     },
     services::job_scheduler::{JobScheduler, Limits},
@@ -31,7 +31,8 @@ use vaio_desktop::{
 use vaio_media::{export_runner::FfmpegExportRunner, ffmpeg::FfmpegPaths};
 use vaio_platform::{channel::Channel, settings_store::SettingsStore};
 use vaio_storage::{Database, SqliteJobStore};
-
+#[path = "toast/actions.rs"]
+mod actions;
 #[test]
 fn app_owned_icons_resolve_to_vendored_phosphor() {
     use gpui_kit::AssetSource;
@@ -614,40 +615,6 @@ fn the_close_button_closes_a_toast_while_a_dialog_is_open(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn an_action_toast_runs_its_action_and_closes(cx: &mut TestAppContext) {
-    let harness = open(cx, Language::English);
-    let ran = std::rc::Rc::new(std::cell::Cell::new(0));
-    let counter = ran.clone();
-    let id = cx
-        .update_window(harness.handle, |_, window, cx| {
-            notify_action(
-                window,
-                cx,
-                ToastLevel::Info,
-                "Saved",
-                "The video is ready.",
-                "Open folder",
-                move |_, _| counter.set(counter.get() + 1),
-            )
-        })
-        .unwrap();
-    cx.run_until_parked();
-    cx.update_window(harness.handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(element_id(id, "action")).label(),
-            Some("Open folder")
-        );
-    })
-    .unwrap();
-    advance(cx, 9_000);
-    assert_eq!(toast_count(cx, &harness), 1, "an action toast lasts 10 s");
-    click_id(cx, &harness, element_id(id, "action"));
-    assert_eq!(ran.get(), 1);
-    assert_eq!(toast_count(cx, &harness), 0);
-}
-
-#[gpui_kit::test]
 fn a_burst_of_errors_never_shows_more_than_three_toasts(cx: &mut TestAppContext) {
     let harness = open(cx, Language::English);
     for _ in 0..20 {
@@ -809,12 +776,21 @@ fn fifty_failed_jobs_are_summarized_in_one_toast(cx: &mut TestAppContext) {
     for id in 1..=50 {
         for event in [
             JobEvent::StateChanged(JobId(id), JobState::Failed),
-            JobEvent::Failed(JobId(id), "disk full".into()),
+            JobEvent::Failed(
+                JobId(id),
+                FailureReport {
+                    message: "disk full".into(),
+                    kind: FailureKind::DiskFull,
+                    stage: FailureStage::Execution,
+                    duration: None,
+                    rejected_command: false,
+                },
+            ),
         ] {
             harness.events.send(event).unwrap();
         }
-        cx.run_until_parked();
     }
+    cx.run_until_parked();
     assert_eq!(toast_count(cx, &harness), 1);
     assert_eq!(
         label(cx, &harness, "toast-title").as_deref(),
@@ -844,6 +820,7 @@ fn a_failed_job_toast_names_the_video_and_gives_the_kind_specific_reason(cx: &mu
             segments: vec![(0, 1000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: None,
             out_dir: "/tmp".into(),
             stem: "clip".into(),
         }
@@ -888,6 +865,7 @@ fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_sch
         segments: vec![(0, 1000)],
         cut: CutMode::Fast,
         export: ExportMode::Separate,
+        format: None,
         out_dir: "/tmp".into(),
         stem: "clip".into(),
     }
@@ -926,7 +904,16 @@ fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_sch
     cx.run_until_parked();
     harness
         .events
-        .send(JobEvent::Failed(id, "disk full".into()))
+        .send(JobEvent::Failed(
+            id,
+            FailureReport {
+                message: "disk full".into(),
+                kind: FailureKind::DiskFull,
+                stage: FailureStage::Execution,
+                duration: None,
+                rejected_command: false,
+            },
+        ))
         .unwrap();
     cx.run_until_parked();
 
@@ -977,6 +964,7 @@ fn one_new_failure_is_named_even_when_an_old_failed_job_is_in_the_history(cx: &m
             segments: vec![(0, 1000)],
             cut: CutMode::Fast,
             export: ExportMode::Separate,
+            format: None,
             out_dir: "/tmp".into(),
             stem: "Family".into(),
         }

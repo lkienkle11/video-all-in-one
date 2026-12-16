@@ -289,7 +289,7 @@ fn the_worker_is_silent_while_nothing_changes_and_stops_with_its_view(cx: &mut T
 
     // Playback sends the new pictures and goes silent on the last one.
     commands.send(Command::Toggle).unwrap();
-    quiet(&mut snapshots, |s| s.playing && s.position.0 >= 1_800);
+    quiet(&mut snapshots, |s| !s.playing && s.position.0 >= 1_800);
 
     // The view drops its receiver while the command channel is still open.
     drop(snapshots);
@@ -351,3 +351,5 @@ fn publishing_stops_when_the_view_drops_its_receiver() {
     // Also for a snapshot that changes nothing.
     assert!(!publish(&sender, &first));
 }
+
+include!("tests/playback_tests.rs");
