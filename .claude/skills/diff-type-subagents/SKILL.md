@@ -9,7 +9,8 @@ hooks:
           command: >-
             for d in "$CLAUDE_PROJECT_DIR/.claude/skills" "$HOME/.claude/skills"; do
             f="$d/diff-type-subagents/scripts/guard_hook.py";
-            [ -f "$f" ] && exec python3 "$f";
+            [ -f "$f" ] || continue;
+            for p in python3 python py; do "$p" -c "" 2>/dev/null && exec "$p" "$f"; done;
             done;
             echo "diff-type-subagents: guard_hook.py not found" >&2; exit 1
 ---
@@ -23,7 +24,7 @@ python3 <this skill's folder>/scripts/orchestrate.py [--root .superpowers/diff-a
 new work first:  ... orchestrate.py new --topic YYYY-MM-DD-<name>     (the root must be git-ignored)
 ```
 
-It prints one block. Do that, then run its `THEN:`. Never read the scripts.
+On Windows use `python` or `py` where this file says `python3`; the printed commands already do. It prints one block. Do that, then run its `THEN:`. Never read the scripts.
 
 | Block | You |
 |---|---|

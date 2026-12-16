@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+import portable
+
 DIRECT = (r"(^|[;&|]\s*)(claude\s+([^;&|]*\s)?(-p|--print)\b|codex\s+([^;&|]*\s)?(exec|review)\b|"
           r"(gemini|agy)\s+([^;&|]*\s)?(-p|--print|--prompt)\b)")
 FETCH = (r"(^|[;&|]\s*)(?:sudo\s+)?((?:brew|apt|apt-get|pip|pip3|npm|pnpm|yarn|cargo|gem|go)\s+install\b|npm\s+i\b|"
@@ -164,4 +166,5 @@ def main():
 
 
 if __name__ == "__main__":
+    portable.utf8(sys.stdin, sys.stdout, sys.stderr)
     main()

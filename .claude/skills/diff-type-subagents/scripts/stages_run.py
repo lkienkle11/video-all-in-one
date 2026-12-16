@@ -3,7 +3,6 @@ import argparse
 import datetime as dt
 import os
 import re
-import shlex
 import signal
 import time
 from pathlib import Path
@@ -19,6 +18,7 @@ from blocks import Block, ask, call
 from machine import Refused
 from stages_plan import may_ask
 from stages_setup import producing
+import portable
 
 
 BRIEF_LINES = 1000        # the longest brief the script accepts
@@ -540,7 +540,7 @@ HANDLERS = {"stopped": answer_stopped, "violation": answer_violation, "taste": a
 def cmd_run(ctx, args):
     if args.extra_flags:                                 # flags for the worker of this task, until it passes review
         state = store.topic_state(ctx.topic)
-        state.setdefault("extra_flags", {})[args.task] = shlex.split(args.extra_flags)
+        state.setdefault("extra_flags", {})[args.task] = portable.split(args.extra_flags)
         store.save_topic(ctx.topic, state)
     if args.user_says:                                   # the user ordered this run: it overrides the script's stops
         run = last(ctx, args.task)

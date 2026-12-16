@@ -7,7 +7,6 @@ Standard library only. Exit 0 = a block was printed, exit 1 = refused.
 import argparse
 import subprocess
 import re
-import shlex
 import json
 import sys
 from pathlib import Path
@@ -22,6 +21,7 @@ import stages_plan
 import stages_run
 import stages_setup
 from machine import Refused
+import portable
 
 STAGES = [ci.raise_stage, stages_setup.machine_stage, stages_setup.topic_stage, stages_setup.who_stage, stages_plan.plan_stage,
           stages_plan.mode_stage, stages_run.run_stage, stages_run.wrapup_stage]
@@ -75,7 +75,7 @@ def answer(root, args):
 
 def hook_files(who, guard):
     """(path in the project, content) for hosts that do not read SKILL.md's hook. Claude Code does."""
-    run = {"type": "command", "command": f"python3 {shlex.quote(str(guard))}"}
+    run = {"type": "command", "command": f"{portable.python()} {portable.quote(guard)}"}
     pre = lambda matcher, **more: [{**({"matcher": matcher} if matcher else {}), "hooks": [{**run, **more}]}]
     if "goose" in who:
         folder = ".agents/plugins/diff-type-subagents/"
@@ -106,13 +106,13 @@ def project_hook(topic, who):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(content), encoding="utf-8")
         except OSError:
-            again = shlex.join(["python3", __file__, "--root", str(topic.parent), "host", "--name", who.rsplit(" ", 1)[0],
+            again = portable.join([portable.python(), __file__, "--root", str(topic.parent), "host", "--name", who.rsplit(" ", 1)[0],
                                 "--family", who.rsplit(" ", 1)[1]])
             notes.append(f"Tell the user: I could not write {where}, so edits are not blocked. To block them they run "
                          f"in their own terminal: {again}")
             continue
         exclude = base / subprocess.run(["git", "-C", str(base), "rev-parse", "--git-path", "info/exclude"],
-                                        capture_output=True, text=True).stdout.strip()
+                                        capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
         exclude.parent.mkdir(parents=True, exist_ok=True)
         with exclude.open("a", encoding="utf-8") as out:
             out.write(f"\n{where}\n")
@@ -389,4 +389,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    portable.utf8()
     main()

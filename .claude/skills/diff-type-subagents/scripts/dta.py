@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -19,6 +18,7 @@ import orders
 import steps
 import timing
 from machine import Refused, now, TIERS
+import portable
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 ME = Path(__file__).resolve()
@@ -1140,7 +1140,7 @@ def ws_save(topic, data):
 
 def default_branch(base):
     out = subprocess.run(["git", "-C", base, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                         capture_output=True, text=True)
+                         capture_output=True, encoding="utf-8", errors="replace")
     if out.returncode == 0:
         return [out.stdout.strip().split("/", 1)[1]]
     return ["main", "master"]
@@ -1201,7 +1201,7 @@ def ws_ensure(plan, topic, folder):
     if plan.get("setup_command"):
         # Through the platform shell (/bin/sh on macOS and Linux, cmd.exe via COMSPEC on Windows): a plain split
         # runs "cd x && npm ci" as a cd program, which does nothing and exits 0.
-        out = subprocess.run(plan["setup_command"], shell=True, cwd=folder, capture_output=True, text=True)
+        out = subprocess.run(plan["setup_command"], shell=True, cwd=folder, capture_output=True, encoding="utf-8", errors="replace")
         if out.returncode:
             raise Refused(f"setup command failed in {folder}: {out.stderr.strip()[-500:]}")
         print(f"setup command ran in {folder}: {(out.stdout.strip().splitlines() or ['(no output)'])[-1]}")
@@ -2361,7 +2361,7 @@ def cmd_ask(a):
     base = project_of(a.topic)
     if a.lang:
         machine.set_lang(a.lang)
-    here = f"python3 {ME} decide --topic {a.topic}"
+    here = f"{portable.python()} {portable.quote(ME)} decide --topic {a.topic}"
     if a.work:
         if a.work not in steps.WORK or a.work == "review":
             raise Refused(f"--work must be one of {[w for w in steps.WORK if w != 'review']}")
@@ -2719,4 +2719,5 @@ def main():
 
 
 if __name__ == "__main__":
+    portable.utf8()
     main()

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import portable
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 # First match wins. Only the end of the output of a call that exited non-zero is read.
@@ -814,7 +815,7 @@ def guard(script, args, guarded):
         return
     said = (args.user_says_direct or "").strip()
     if not said:
-        raise Refused(f"'{args.cmd}' is run by the orchestrator: python3 {SKILL_DIR / 'scripts' / 'orchestrate.py'}  "
+        raise Refused(f"'{args.cmd}' is run by the orchestrator: {portable.python()} {SKILL_DIR / 'scripts' / 'orchestrate.py'}  "
                       "(a direct call needs --user-says-direct with the user's words)")
     home().mkdir(parents=True, exist_ok=True)
     with (home() / "direct-calls.jsonl").open("a", encoding="utf-8") as f:
@@ -856,4 +857,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    portable.utf8()
     main()
