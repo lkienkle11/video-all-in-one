@@ -222,5 +222,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::ExportFormatMp4 => 215,
         Text::ExportFormatWav => 216,
         Text::ExportWavAudioOnly => 217,
+        Text::ProcessAllBusy => 218,
+        Text::ProcessAllDone => 219,
     }
 }

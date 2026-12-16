@@ -31,10 +31,11 @@ impl JobScheduler {
         if !self.inner.retrying().insert(id) {
             return;
         }
-        // Dropped on every early return before the failure is reported, so its listener
-        // sees a settled job.
+        // Dropped on every early return after the failure is counted and before it is reported,
+        // so a listener sees a settled job and knows its report is on the way.
         let pending = Pending(self.inner.clone(), id);
         self.inner.command(id, move |queue| {
+            let mut pending = Some(pending);
             let result = (|| -> Result<(), FailureReport> {
                 let unknown = |error: StoreError| FailureReport::unknown(error.to_string());
                 let rejected =
@@ -58,7 +59,7 @@ impl JobScheduler {
                 job.transition(JobState::Queued, None)
                     .map_err(|error| rejected(StoreError::InvalidTransition(error)))?;
                 // Stored as Queued: unlist before the job can run or report anything.
-                drop(pending);
+                drop(pending.take());
                 queue
                     .events
                     .send(JobEvent::StateChanged(id, JobState::Queued));
@@ -70,6 +71,7 @@ impl JobScheduler {
                 let entry = counts.entry(id).or_insert(0);
                 *entry = entry.saturating_add(1);
             }
+            drop(pending);
             result
         });
     }
@@ -127,6 +129,26 @@ mod tests {
         assert!(h.scheduler.retrying().is_empty());
         run.finish.send(Outcome::Success).ok().unwrap();
         h.state(id, JobState::Succeeded).await;
+    }
+
+    // A listener must never see the job settled while its failure is still uncounted.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn failed_retry_is_counted_before_it_is_unlisted() {
+        let mut h = Harness::new();
+        let id = failed_job(&mut h).await;
+        *h.runner.cleanup_error.lock().unwrap() = true;
+        let counts = h.scheduler.inner.retry_failures();
+        h.scheduler.retry(id);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            h.scheduler.retrying().contains(&id),
+            "unlisted before the failure was counted"
+        );
+        drop(counts);
+        h.failed(id).await;
+        assert!(h.scheduler.retrying().is_empty());
+        assert_eq!(h.scheduler.retry_failure_count(id), 1);
     }
 
     #[tokio::test]

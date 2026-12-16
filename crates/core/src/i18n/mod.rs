@@ -253,6 +253,8 @@ pub enum Text {
     ExportFormatMp4,
     ExportFormatWav,
     ExportWavAudioOnly,
+    ProcessAllBusy,
+    ProcessAllDone,
 }
 
 /// Returns the plain-language reason to show for a failed export.

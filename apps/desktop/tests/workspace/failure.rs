@@ -18,7 +18,7 @@ use vaio_core::{
         export_runner::{ExportRunner, RunFailure, RunFuture},
         JobStore,
     },
-    services::job_scheduler::{JobScheduler, Limits},
+    services::job_scheduler::{JobScheduler, Limits, NewJob},
 };
 use vaio_desktop::ui::workspace::{
     failure_action, newly_failed_sources, row_percent, FailureAction, PickReexportFolder,
@@ -1748,4 +1748,68 @@ async fn schedule_store_write_failure_on_running_job_reaches_support_text() {
         failure: state.latest_failure(),
     });
     assert!(text.contains("stage: unknown\nreason: unknown\n"), "{text}");
+}
+
+#[test]
+fn a_failed_retry_is_not_reported_until_its_failure_event_arrives() {
+    let dir = directory("retry-report-pending");
+    let store = Arc::new(SqliteJobStore::new(
+        Database::open(&dir.join("jobs.db")).unwrap(),
+    ));
+    let gate = Arc::new(Semaphore::new(1));
+    let faults = Arc::new(ControlledFaults::default());
+    *faults.kind.lock().unwrap() = Some(FailureKind::DiskFull);
+    *faults.cleanup_failure.lock().unwrap() =
+        Some(RunFailure::new(FailureKind::Unknown, "locked".into()));
+    let (tx, rx) = mpsc::unbounded_channel();
+    let _guard = runtime().enter();
+    let scheduler = Arc::new(JobScheduler::new(
+        store.clone(),
+        Arc::new(ControlledRunner { gate, faults }),
+        EventSender(tx),
+        Limits {
+            downloads: 1,
+            encodes: 1,
+        },
+    ));
+    let mut state = AppState::new(
+        runtime().handle().clone(),
+        None,
+        mpsc::unbounded_channel().1,
+    )
+    .with_scheduler(scheduler.clone())
+    .with_job_store(store.clone());
+    let id = scheduler
+        .submit(NewJob {
+            kind: JobKind::Cut,
+            payload: "{}".into(),
+        })
+        .unwrap();
+    let wait = |done: &dyn Fn() -> bool| {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out");
+    };
+    wait(&|| store.get(id).unwrap().job.state() == JobState::Failed);
+    state.apply_event(JobEvent::StateChanged(id, JobState::Failed));
+    let mut rx = rx;
+    while rx.try_recv().is_ok() {}
+    assert!(!state.retry_report_pending(id));
+    scheduler.retry(id);
+    wait(&|| scheduler.retry_failure_count(id) == 1 && scheduler.retrying().is_empty());
+    assert!(state.retry_report_pending(id));
+    let mut event = None;
+    for _ in 0..500 {
+        if let Ok(next) = rx.try_recv() {
+            event = Some(next);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    state.apply_event(event.expect("no failure event"));
+    assert!(!state.retry_report_pending(id));
 }

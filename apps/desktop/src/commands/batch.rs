@@ -182,10 +182,12 @@ pub fn outcome_message(language: Language, outcome: &BatchOutcome) -> String {
         ));
     }
     if outcome.busy > 0 {
-        parts.push(tr(language, Text::ExportBusy).to_owned());
+        let busy = outcome.busy.to_string();
+        parts.push(tr_fmt(language, Text::ProcessAllBusy, &[&busy]));
     }
     if outcome.done > 0 {
-        parts.push(tr(language, Text::ExportAgainTitle).to_owned());
+        let done = outcome.done.to_string();
+        parts.push(tr_fmt(language, Text::ProcessAllDone, &[&done]));
     }
     parts.join(" ")
 }

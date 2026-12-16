@@ -110,6 +110,8 @@ pub fn text(text: Text) -> &'static str {
         Text::ProcessAllButton => "Export all {0} videos",
         Text::ProcessAllQueued => "{0} exports started.",
         Text::ProcessAllSkipped => "{0} without segments skipped.",
+        Text::ProcessAllBusy => "{0} already exporting.",
+        Text::ProcessAllDone => "{0} already exported.",
         Text::ProcessAllFailed => "Nothing was started. “{0}” can’t be exported: {1}",
         Text::MissingToolTitle => "{0} is missing",
         Text::MissingToolBody => {

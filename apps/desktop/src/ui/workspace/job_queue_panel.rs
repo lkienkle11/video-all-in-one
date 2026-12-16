@@ -380,6 +380,7 @@ pub(super) fn job_results(state: &Entity<AppState>, cx: &App) -> (HashSet<JobId>
         .filter(|j| {
             j.state()
                 .is_some_and(|s| effective_state(j.id(), s, &retrying) == JobState::Failed)
+                && !state.retry_report_pending(j.id())
         })
         .map(|j| j.id())
         .collect();

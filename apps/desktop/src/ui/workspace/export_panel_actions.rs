@@ -194,9 +194,19 @@ impl ExportPanel {
                     }
                     Ok(Submitted::Busy) => Status::Idle,
                     Ok(Submitted::Exported { folder }) => {
-                        // The question is about the video that was on screen at the press.
+                        // The question is about the video that was on screen at the press;
+                        // after a switch the press is still answered, by name.
                         if this.source.as_ref() == Some(&requested) {
                             this.ask_again(folder, window, cx);
+                        } else {
+                            let language = this.settings.read(cx).language();
+                            notify_titled(
+                                window,
+                                cx,
+                                ToastLevel::Info,
+                                tr(language, Text::ExportAgainTitle).to_owned(),
+                                file_name(&requested),
+                            );
                         }
                         Status::Idle
                     }

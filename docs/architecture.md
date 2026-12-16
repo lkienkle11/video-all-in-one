@@ -44,7 +44,7 @@ apps/desktop/src/ui | Presents the workspace, language selection, Settings and e
 apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
 apps/desktop/src/ui/toast | Draws the app-owned toasts with a countdown and close button above every dialog, runs their one timer, and shows the activity log.
 apps/desktop/src/ui/workspace | Composes resizable local-source, preview, details, timeline and job queue panels, with asynchronous analysis and playback.
-apps/desktop/src/ui/workspace/details | Shows a short summary of the selected video and provides full metadata in a copyable dialog.
+apps/desktop/src/ui/workspace/details | Holds the export panel’s output fields and the keyframe probe behind its re-encode note.
 apps/desktop/src/ui/workspace/preview | Runs the preview player on a blocking worker and draws its play, mute and seek controls.
 apps/desktop/src/ui/workspace/preview/tests | Holds the moved preview playback tests.
 apps/desktop/src/ui/workspace/preview/worker | Holds the moved preview worker tests and command tests.

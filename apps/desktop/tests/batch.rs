@@ -916,3 +916,24 @@ async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
     assert_eq!(a_job.output_format(), OutputFormat::Wav);
     assert_eq!(b_job.output_format(), OutputFormat::Mp4);
 }
+
+#[test]
+fn the_summary_says_how_many_videos_are_busy_or_already_exported() {
+    let outcome = vaio_desktop::commands::batch::BatchOutcome {
+        jobs: vec![],
+        skipped: 0,
+        unavailable: vec![],
+        busy: 1,
+        done: 2,
+    };
+    for language in [Language::English, Language::Vietnamese] {
+        assert_eq!(
+            outcome_message(language, &outcome),
+            format!(
+                "{} {}",
+                tr_fmt(language, Text::ProcessAllBusy, &["1"]),
+                tr_fmt(language, Text::ProcessAllDone, &["2"])
+            )
+        );
+    }
+}

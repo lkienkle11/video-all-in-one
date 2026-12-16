@@ -106,6 +106,8 @@ pub fn text(text: Text) -> &'static str {
         Text::ProcessAllButton => "Xuất cả {0} video",
         Text::ProcessAllQueued => "Đã bắt đầu xuất {0} video.",
         Text::ProcessAllSkipped => "Đã bỏ qua {0} video chưa có đoạn nào.",
+        Text::ProcessAllBusy => "{0} video đang xuất.",
+        Text::ProcessAllDone => "{0} video đã xuất rồi.",
         Text::ProcessAllFailed => "Chưa có gì được bắt đầu. Không thể xuất “{0}”: {1}",
         Text::MissingToolTitle => "Thiếu {0}",
         Text::MissingToolBody => "Không tìm thấy {0}. Hãy cài bằng lệnh: {1}, hoặc chọn thư mục chứa công cụ này.",

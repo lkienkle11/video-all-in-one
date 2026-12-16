@@ -16,7 +16,7 @@ use tokio::{runtime::Runtime, sync::mpsc, sync::Semaphore};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::job::{FailureKind, Job, JobKind, JobState},
-    i18n::{tr, Language, Text},
+    i18n::{tr, tr_fmt, Language, Text},
     ports::{
         events::EventSender,
         export_runner::{ExportRunner, RunFailure, RunFuture},
@@ -391,10 +391,59 @@ async fn a_second_export_all_does_not_retry_again(cx: &mut TestAppContext) {
     h.click(cx, "process-all-button");
     h.answer(cx, "batch-status");
     h.click(cx, "process-all-button");
-    let busy = tr(Language::Vietnamese, Text::ExportBusy);
+    let busy = tr_fmt(Language::Vietnamese, Text::ProcessAllBusy, &["2"]);
     assert_eq!(h.answer(cx, "batch-status"), busy);
     h.faults.hold_cleanup.store(false, Ordering::SeqCst);
     h.wait(cx, &[JobState::Running, JobState::Queued]);
     h.assert_no_errors(cx);
     assert_eq!(h.exports(), 2);
+}
+
+#[gpui_kit::test]
+async fn switching_videos_during_a_repeat_export_still_says_it_was_exported(
+    cx: &mut TestAppContext,
+) {
+    let (h, view, dir) = open(cx, "switched").await;
+    h.click(cx, "export-button");
+    h.gate.add_permits(2);
+    h.wait(cx, &[JobState::Succeeded]);
+    add(cx, &h, &view, clip(&dir, "b.mp4")).await;
+    let source =
+        |name: &str| gpui_kit::SharedString::from(format!("source:{}", dir.join(name).display()));
+    cx.update_window(h.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(source("a.mp4"), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(h.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("export-button", cx);
+        window.render_frame(cx);
+        window.click(source("b.mp4"), cx);
+    })
+    .unwrap();
+    let told = |cx: &mut TestAppContext| {
+        cx.update_window(h.window, |_, window, cx| {
+            vaio_desktop::ui::toast::ToastCenter::for_window(window, cx)
+                .read(cx)
+                .queue()
+                .visible()
+                .into_iter()
+                .any(|(_, spec, _)| {
+                    spec.title.as_deref() == Some("Đoạn này đã xuất rồi") && spec.message == "a.mp4"
+                })
+        })
+        .unwrap()
+    };
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if told(cx) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(told(cx), "the press on a.mp4 went unanswered");
+    assert_eq!(h.label(cx, "modal-title"), None);
+    assert_eq!(h.exports(), 1);
 }

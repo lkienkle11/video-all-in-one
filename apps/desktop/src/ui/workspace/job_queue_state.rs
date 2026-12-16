@@ -238,6 +238,18 @@ impl AppState {
             .collect()
     }
 
+    /// A retry of `id` failed and its failure event has not been applied yet: the job is not
+    /// announced until it is, so the same failure is never announced twice.
+    pub fn retry_report_pending(&self, id: JobId) -> bool {
+        let seen = self
+            .jobs
+            .iter()
+            .find(|row| row.id == id)
+            .map_or(0, |row| row.seen_retry_failures);
+        self.scheduler()
+            .is_some_and(|scheduler| scheduler.retry_failure_count(id) > seen)
+    }
+
     /// Current failure-epoch sequence numbers for `ids`.
     pub(crate) fn failed_seqs(&self, ids: &HashSet<JobId>) -> HashMap<JobId, u64> {
         self.jobs

@@ -347,6 +347,7 @@ pub(crate) fn spawn_reexport(
         .detach();
 }
 
+#[cfg(test)]
 #[tokio::test]
 async fn scheduler_failure_reaches_diagnostics() {
     use crate::diagnostics::{diagnostics_text, Diagnostics};
