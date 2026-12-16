@@ -238,10 +238,9 @@ impl AppState {
             .collect()
     }
 
-    /// A retry of `id` failed and its failure event is not applied yet, so it is not announced.
     pub fn retry_report_pending(&self, id: JobId) -> bool {
-        let row = self.jobs.iter().find(|row| row.id == id);
-        let seen = row.map_or(0, |row| row.seen_retry_failures);
+        let seen = self.jobs.iter().find(|row| row.id == id);
+        let seen = seen.map_or(0, |row| row.seen_retry_failures);
         self.scheduler()
             .is_some_and(|s| s.retry_failure_count(id) > seen)
     }

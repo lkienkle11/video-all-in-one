@@ -43,7 +43,6 @@ fn fast_merge_mkv_into_own_folder_with_same_stem_is_allowed() {
 
 #[test]
 fn reexport_changes_only_what_was_asked() {
-    // Absolute on every platform: "/a" is not on Windows.
     let dir = std::env::temp_dir().join("vaio-reexport-test");
     let old = ExportJobPayload {
         source: dir.join("video.mkv"),
