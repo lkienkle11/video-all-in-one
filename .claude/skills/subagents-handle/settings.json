@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "big_job": { "min_tasks": 2, "min_minutes_single_task": 21 },
+  "sizes": {
+    "small":      { "minutes": 10, "effort": "low" },
+    "medium":     { "minutes": 20, "effort": "medium" },
+    "heavy":      { "minutes": 30, "effort": "high" },
+    "very_heavy": { "minutes": 40, "effort": "xhigh" }
+  },
+  "banned_efforts_unless_user_asks": ["max", "ultra"],
+  "time": { "min_minutes": 5, "max_minutes": 65, "continue_factor": 0.75, "max_continues": 2, "handoff_before_end_minutes": 1 },
+  "workers": { "max_parallel": 3, "max_per_model": 2, "max_research_helpers": 2 },
+  "retry": { "max_failed_starts": 3, "server_wait_seconds": 120, "server_retries": 1, "max_fix_rounds": 3 },
+  "work_kinds": {
+    "code":     { "writes": "project", "review_focus": "behaviour against done-when; bugs with a failing input; tests that fail without the change; broken callers and types; security and data loss" },
+    "docs":     { "writes": "project", "review_focus": "every command, name, path and claim matches the code or source; nothing missing; a reader can follow without guessing" },
+    "writing":  { "writes": "drafts",  "review_focus": "reader and goal; facts that need a source; structure; repetition; tone, language and length" },
+    "spec":     { "writes": "drafts",  "review_focus": "each requirement testable; contradictions; error, empty and permission cases; non-goals; unconfirmed assumptions as open questions" },
+    "plan":     { "writes": "drafts",  "review_focus": "each step has owner, input, output and check; order and dependencies; irreversible steps; risks; goals no step delivers" },
+    "design":   { "writes": "drafts",  "review_focus": "all flows and states; consistency; accessibility; say what could not be judged without seeing it", "user_must_accept": true },
+    "mockup":   { "writes": "drafts",  "review_focus": "requested screens and states; small screens; realistic labels and data; say what could not be judged", "user_must_accept": true },
+    "research": { "writes": "none",    "review_focus": "each claim has a source that says it; current and official; counter-evidence; conclusions beyond the evidence" }
+  }
+}

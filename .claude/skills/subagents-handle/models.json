@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "models": [],
+  "last_choice": [],
+  "preferences": {},
+  "row_fields": {
+    "id": "number shown to the user",
+    "agent": "tool that runs the agent",
+    "provider": "who serves the model; rows sharing one account share quota",
+    "model": "exact model id as the tool accepts it",
+    "effort_levels": "levels the tool accepts, or empty",
+    "cost_rank": "1 = cheapest, from the user or official pricing; null = unknown",
+    "read": "pass | fail | unknown",
+    "write": "pass | fail | unknown",
+    "web": "pass | fail | unknown",
+    "commands": "exact commands that worked, keys: read, write, web, review",
+    "tool_version": "version when tested",
+    "tested_on": "date",
+    "quota_reset": "time, or null",
+    "note": "errors and limits seen"
+  }
+}
