@@ -671,6 +671,7 @@ fn identical_export_is_not_queued_twice() {
         format: None,
         out_dir: PathBuf::from("/v/clip-export"),
         stem: "clip".into(),
+        force_reencode: false,
     };
     let id = JobId(7);
     for (state, expected) in [
@@ -722,6 +723,7 @@ fn old_failed_job_is_still_identical() {
         format: None,
         out_dir: PathBuf::from("/v/clip-export"),
         stem: "clip".into(),
+        force_reencode: false,
     };
     let mut new_source = old_fast.clone();
     new_source.format = Some(OutputFormat::Source);
@@ -744,6 +746,7 @@ fn old_failed_job_is_still_identical() {
         format: None,
         out_dir: PathBuf::from("/v/clip-export"),
         stem: "clip".into(),
+        force_reencode: false,
     };
     let mut new_mp4 = old_precise.clone();
     new_mp4.format = Some(OutputFormat::Mp4);

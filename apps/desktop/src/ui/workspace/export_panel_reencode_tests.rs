@@ -1,5 +1,7 @@
 #[path = "details/export_panel_reimport_tests.rs"]
 mod reimport;
+#[path = "details/export_panel_wav_tests.rs"]
+mod wav;
 
 use super::*;
 use crate::ui::{settings::SettingsView, workspace::preview::PreviewView};
@@ -158,7 +160,7 @@ async fn probe_error_keeps_export_enabled(cx: &mut gpui_kit::TestAppContext) {
     configure_source(
         cx,
         &h,
-        "clip.mkv",
+        "clip.mp4",
         CutMode::Fast,
         ExportMode::Separate,
         &[(6_000, 21_000)],
@@ -186,7 +188,7 @@ async fn editing_a_cut_updates_the_preview(cx: &mut gpui_kit::TestAppContext) {
         &h,
         "clip.mp4",
         CutMode::Fast,
-        ExportMode::Merged,
+        ExportMode::Separate,
         &[(5_005, 15_000)],
         Ok(sample_keys()),
     );
@@ -255,7 +257,7 @@ async fn precise_shows_no_keyframe_messages(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn reencode_shows_mp4_name_and_note(cx: &mut gpui_kit::TestAppContext) {
+async fn reencode_shows_the_output_name_and_note(cx: &mut gpui_kit::TestAppContext) {
     let h = open_panel(cx);
     let cases = [
         (
@@ -269,7 +271,7 @@ async fn reencode_shows_mp4_name_and_note(cx: &mut gpui_kit::TestAppContext) {
             "mkv_sep_reencodes.mkv",
             ExportMode::Separate,
             vec![(6_000, 21_000)],
-            ".mp4",
+            ".mkv",
             true,
         ),
         (
@@ -277,27 +279,34 @@ async fn reencode_shows_mp4_name_and_note(cx: &mut gpui_kit::TestAppContext) {
             ExportMode::Merged,
             vec![(0, 4_000), (5_005, 21_000)],
             ".mp4",
-            false,
+            true,
         ),
         (
             "mp4_sep_off_key.mp4",
             ExportMode::Separate,
             vec![(6_000, 21_000)],
             ".mp4",
+            true,
+        ),
+        (
+            "mp4_sep_on_key.mp4",
+            ExportMode::Separate,
+            vec![(0, 4_000)],
+            ".mp4",
             false,
         ),
         (
-            "mkv_sep_on_key.mkv",
+            "webm_sep.webm",
             ExportMode::Separate,
             vec![(0, 4_000)],
-            ".mkv",
-            false,
+            ".mp4",
+            true,
         ),
         (
             "clip.mkv",
             ExportMode::Merged,
             vec![(0, 4_000)],
-            ".mp4",
+            ".mkv",
             true,
         ),
     ];
@@ -322,7 +331,7 @@ async fn reencode_shows_mp4_name_and_note(cx: &mut gpui_kit::TestAppContext) {
             if expect_note {
                 assert_eq!(
                     w.find("export-reencode-note").label(),
-                    Some("Đã mã hoá lại thành MP4 để đúng thời lượng."),
+                    Some("Đã mã hoá lại để đúng thời lượng."),
                     "case {name}"
                 );
             } else {
@@ -342,7 +351,7 @@ async fn touching_ranges_merge_before_predicting_reencode(cx: &mut gpui_kit::Tes
     configure_source(
         cx,
         &h,
-        "touching.mkv",
+        "touching.mp4",
         CutMode::Fast,
         ExportMode::Separate,
         &[(0, 6_000), (6_000, 12_000)],
@@ -350,51 +359,8 @@ async fn touching_ranges_merge_before_predicting_reencode(cx: &mut gpui_kit::Tes
     );
     cx.update_window(h.handle, |_, w, cx| {
         w.render_frame(cx);
-        assert_eq!(w.find("export-stem-extension").label(), Some(".mkv"));
+        assert_eq!(w.find("export-stem-extension").label(), Some(".mp4"));
         assert!(w.try_find("export-reencode-note").is_none());
     })
     .unwrap();
-}
-
-#[gpui_kit::test]
-async fn wav_preview_has_no_reencode_note(cx: &mut gpui_kit::TestAppContext) {
-    let h = open_panel(cx);
-    for (name, keys) in [
-        ("wav_ok.mkv", Ok(sample_keys())),
-        ("wav_err.mkv", Err(VerifyFailure::KeyframeUnavailable)),
-    ] {
-        let path = h.dir.join(name);
-        let info = sample_info();
-        let dur = info.duration;
-        cx.update_window(h.handle, |_, w, cx| {
-            h.state.update(cx, |state, cx| {
-                state.add_source(path.clone(), info, cx);
-                state.edit_draft(&path, cx, |d| {
-                    d.cut = CutMode::Fast;
-                    d.mode = ExportMode::Separate;
-                    d.format = OutputFormat::Wav;
-                    d.folder = h.dir.to_string_lossy().into_owned();
-                    let _ = d.times.create_drag(
-                        TimeMs(6_000),
-                        TimeMs(21_000),
-                        dur,
-                        TimeUnit::Milliseconds,
-                    );
-                });
-            });
-            h.panel.update(cx, |panel, cx| {
-                panel.keys.insert(path.clone(), keys);
-                panel.follow_source(w, cx);
-            });
-        })
-        .unwrap();
-        cx.run_until_parked();
-        cx.update_window(h.handle, |_, w, cx| {
-            w.render_frame(cx);
-            assert_eq!(w.find("export-stem-extension").label(), Some(".wav"));
-            assert!(w.try_find("export-reencode-note").is_none());
-            assert!(w.try_find("export-keyframe-error").is_none());
-        })
-        .unwrap();
-    }
 }

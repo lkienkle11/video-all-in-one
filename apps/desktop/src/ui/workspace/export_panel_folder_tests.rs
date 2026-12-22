@@ -60,7 +60,7 @@ fn output_extension_matches_cut_mode_and_source() {
     );
     assert_eq!(
         output_extension(
-            Some(Path::new("/tmp/clip.MKV")),
+            Some(Path::new("/tmp/clip.WEBM")),
             CutMode::Fast,
             OutputFormat::Source,
             true

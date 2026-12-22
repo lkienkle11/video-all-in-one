@@ -132,6 +132,7 @@ mod tests {
                 format,
                 out_dir: dir.0.clone(),
                 stem: "clip".into(),
+                force_reencode: false,
             };
             let temp_paths = [
                 dir.0.join("clip.vaio-job17.partial.wav"),

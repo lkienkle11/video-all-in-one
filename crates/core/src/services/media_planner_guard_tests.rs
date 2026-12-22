@@ -32,7 +32,10 @@ fn outputs_never_equal_the_source() {
         CutMode::Fast,
         ExportMode::Separate,
     );
-    assert_eq!(separate, Err(PlanError::OutputEqualsSource));
+    assert_eq!(
+        separate.unwrap().outputs,
+        vec![PathBuf::from("/out/clip-01 (2).mp4")]
+    );
 
     let merged = plan(
         &info,
@@ -41,7 +44,10 @@ fn outputs_never_equal_the_source() {
         CutMode::Precise,
         ExportMode::Merged,
     );
-    assert_eq!(merged, Err(PlanError::OutputEqualsSource));
+    assert_eq!(
+        merged.unwrap().outputs,
+        vec![PathBuf::from("/out/clip (2).mp4")]
+    );
 }
 
 #[test]
@@ -193,7 +199,7 @@ fn temp_outputs_keep_the_extension() {
 fn source_with_uppercase_extension_is_never_overwritten() {
     let info = full_info();
     // The Fast output extension is lowercased, so `/out/clip.mp4` is the same file as the
-    // source `/out/clip.MP4` on a case-insensitive file system: refuse instead of renaming.
+    // source `/out/clip.MP4` on a case-insensitive file system: take a number.
     let merged = plan(
         &info,
         "/out/clip.MP4",
@@ -201,11 +207,14 @@ fn source_with_uppercase_extension_is_never_overwritten() {
         CutMode::Fast,
         ExportMode::Merged,
     );
-    assert_eq!(merged.unwrap_err(), PlanError::OutputEqualsSource);
+    assert_eq!(
+        merged.unwrap().outputs,
+        vec![PathBuf::from("/out/clip (2).mp4")]
+    );
 }
 
 #[test]
-fn output_equal_to_source_ignoring_case_is_rejected_before_numbering() {
+fn output_equal_to_source_ignoring_case_takes_a_number() {
     let info = full_info();
     let separate = plan(
         &info,
@@ -214,7 +223,10 @@ fn output_equal_to_source_ignoring_case_is_rejected_before_numbering() {
         CutMode::Fast,
         ExportMode::Separate,
     );
-    assert_eq!(separate, Err(PlanError::OutputEqualsSource));
+    assert_eq!(
+        separate.unwrap().outputs,
+        vec![PathBuf::from("/out/clip-01 (2).mp4")]
+    );
 
     let merged = plan(
         &info,
@@ -223,7 +235,10 @@ fn output_equal_to_source_ignoring_case_is_rejected_before_numbering() {
         CutMode::Fast,
         ExportMode::Merged,
     );
-    assert_eq!(merged, Err(PlanError::OutputEqualsSource));
+    assert_eq!(
+        merged.unwrap().outputs,
+        vec![PathBuf::from("/out/clip (2).mp4")]
+    );
 }
 
 #[test]

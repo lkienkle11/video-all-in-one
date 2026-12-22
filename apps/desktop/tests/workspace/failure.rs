@@ -294,6 +294,7 @@ fn wav_failure_never_offers_precise() {
         format: Some(OutputFormat::Wav),
         out_dir: PathBuf::from("/a"),
         stem: "clip".into(),
+        force_reencode: false,
     };
     let moved = reexport_payload(&wav_job, Reexport::Folder(PathBuf::from("/b")));
     assert_eq!(moved.output_format(), OutputFormat::Wav);
@@ -501,6 +502,7 @@ async fn failure_toast_offers_precise_folder_and_retry_actions(cx: &mut TestAppC
             format: None,
             out_dir: out_a.clone(),
             stem: "clip".into(),
+            force_reencode: false,
         }
         .to_json()
         .unwrap();
@@ -561,7 +563,8 @@ async fn failure_toast_offers_precise_folder_and_retry_actions(cx: &mut TestAppC
     let jobs = store.list().unwrap();
     assert_eq!(jobs.len(), count_before + 1);
     let new_payload = ExportJobPayload::from_json(&jobs.last().unwrap().payload).unwrap();
-    assert_eq!(new_payload.cut, CutMode::Precise);
+    assert!(new_payload.force_reencode);
+    assert_eq!(new_payload.cut, CutMode::Fast);
     // Let the re-exported job succeed cleanly.
     *faults.kind.lock().unwrap() = None;
     gate.add_permits(1);
@@ -727,6 +730,7 @@ async fn failure_toast_counts_distinct_sources_renotifies_and_skips_pending_retr
             format: None,
             out_dir: dir.clone(),
             stem: "clip".into(),
+            force_reencode: false,
         }
         .to_json()
         .unwrap();
@@ -845,6 +849,7 @@ async fn batched_retry_refailure_notifies_again(cx: &mut TestAppContext) {
         format: None,
         out_dir: dir,
         stem: "clip".into(),
+        force_reencode: false,
     }
     .to_json()
     .unwrap();
@@ -912,15 +917,16 @@ async fn reexport_toast_button_dedups_retries_and_asks_again(cx: &mut TestAppCon
         })));
     });
 
-    let submit_payload = |cut: CutMode, source: &str| {
+    let submit_payload = |force_reencode: bool, source: &str| {
         let payload = ExportJobPayload {
             source: PathBuf::from(source),
             segments: vec![(0, 1_000)],
-            cut,
+            cut: CutMode::Fast,
             export: ExportMode::Separate,
             format: None,
             out_dir: out_a.clone(),
             stem: "clip".into(),
+            force_reencode,
         }
         .to_json()
         .unwrap();
@@ -959,12 +965,12 @@ async fn reexport_toast_button_dedups_retries_and_asks_again(cx: &mut TestAppCon
     };
 
     // 1. Succeeded identical Precise export -> toast action opens "Already exported" modal.
-    let ok_precise = submit_payload(CutMode::Precise, "/tmp/re.mp4");
+    let ok_precise = submit_payload(true, "/tmp/re.mp4");
     gate.add_permits(1);
     wait_state(cx, ok_precise, JobState::Succeeded);
 
     *faults.kind.lock().unwrap() = Some(FailureKind::DurationMismatch);
-    let fast_fail_1 = submit_payload(CutMode::Fast, "/tmp/re.mp4");
+    let fast_fail_1 = submit_payload(false, "/tmp/re.mp4");
     gate.add_permits(1);
     wait_state(cx, fast_fail_1, JobState::Failed);
     cx.run_until_parked();
@@ -1005,7 +1011,7 @@ async fn reexport_toast_button_dedups_retries_and_asks_again(cx: &mut TestAppCon
 
     // 2. Clicking "Xuất thêm bản nữa" queues a new Precise job; a second click while it is
     //    Running/Queued does not queue another.
-    let fast_fail_2 = submit_payload(CutMode::Fast, "/tmp/re.mp4");
+    let fast_fail_2 = submit_payload(false, "/tmp/re.mp4");
     gate.add_permits(1);
     wait_state(cx, fast_fail_2, JobState::Failed);
     cx.run_until_parked();
@@ -1051,12 +1057,12 @@ async fn reexport_toast_button_dedups_retries_and_asks_again(cx: &mut TestAppCon
 
     // 3. While an identical Precise job is Running, toast click queues nothing and opens no modal.
     *faults.kind.lock().unwrap() = Some(FailureKind::DurationMismatch);
-    let fast_fail_3 = submit_payload(CutMode::Fast, "/tmp/re.mp4");
+    let fast_fail_3 = submit_payload(false, "/tmp/re.mp4");
     gate.add_permits(1);
     wait_state(cx, fast_fail_3, JobState::Failed);
     cx.run_until_parked();
     *faults.kind.lock().unwrap() = Some(FailureKind::Unknown);
-    let running_precise = submit_payload(CutMode::Precise, "/tmp/re.mp4");
+    let running_precise = submit_payload(true, "/tmp/re.mp4");
     for _ in 0..50 {
         cx.run_until_parked();
         if store.get(running_precise).unwrap().job.state() == JobState::Running {
@@ -1086,7 +1092,7 @@ async fn reexport_toast_button_dedups_retries_and_asks_again(cx: &mut TestAppCon
     gate.add_permits(1);
     wait_state(cx, running_precise, JobState::Failed);
     *faults.kind.lock().unwrap() = Some(FailureKind::DurationMismatch);
-    let fast_fail_4 = submit_payload(CutMode::Fast, "/tmp/re.mp4");
+    let fast_fail_4 = submit_payload(false, "/tmp/re.mp4");
     gate.add_permits(1);
     wait_state(cx, fast_fail_4, JobState::Failed);
     *faults.kind.lock().unwrap() = None;
@@ -1123,6 +1129,7 @@ async fn failed_report_without_state_change_notifies_and_updates_already_failed_
         format: None,
         out_dir: dir,
         stem: "clip".into(),
+        force_reencode: false,
     }
     .to_json()
     .unwrap();

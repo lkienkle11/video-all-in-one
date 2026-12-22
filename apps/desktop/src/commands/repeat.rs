@@ -52,6 +52,7 @@ fn identical(a: &ExportJobPayload, b: &ExportJobPayload) -> bool {
         && format_a == format_b
         && (format_a == OutputFormat::Wav || a.cut == b.cut)
         && a.export == b.export
+        && a.force_reencode == b.force_reencode
         && folder_key(&a.source, &a.out_dir) == folder_key(&b.source, &b.out_dir)
         && a.stem == b.stem
 }

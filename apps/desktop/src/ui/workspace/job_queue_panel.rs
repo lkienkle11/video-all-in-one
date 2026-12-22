@@ -305,7 +305,7 @@ pub(super) fn notify_failure(
                     spawn_reexport(
                         &view.state,
                         id,
-                        Reexport::Precise,
+                        Reexport::Reencode,
                         false,
                         language,
                         window,

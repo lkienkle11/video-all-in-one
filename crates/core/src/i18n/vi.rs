@@ -243,7 +243,7 @@ pub fn text(text: Text) -> &'static str {
         Text::ExportFailureReadMedia => "Không đọc hoặc giải mã được tệp.",
         Text::ExportFailureContainerMismatch => "Định dạng tệp xuất không đúng.",
         Text::ExportFailureStreamMismatch => "Luồng trong tệp xuất không đúng.",
-        Text::ExportReencodeNote => "Đã mã hoá lại thành MP4 để đúng thời lượng.",
+        Text::ExportReencodeNote => "Đã mã hoá lại để đúng thời lượng.",
         Text::ExportFailureRetryPrecise => "Xuất lại bằng Chính xác",
         Text::ExportFailureChooseFolder => "Chọn thư mục khác",
         Text::ExportFormat => "Định dạng",

@@ -1,10 +1,7 @@
 use super::*;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
-use vaio_core::{
-    domain::segment::normalize,
-    services::media_planner::{merged_output_matches_source, reencode_flags},
-};
+use vaio_core::{domain::segment::normalize, services::media_planner::reencode_flags};
 use vaio_media::{
     process_runner::RunError,
     verification::{source_keyframes, starts_on_keyframe},
@@ -146,7 +143,13 @@ impl ExportPanel {
             return (false, false);
         };
         if !needs_keyframes(source, self.mode) {
-            return (false, false);
+            let video = self
+                .state
+                .read(cx)
+                .selected()
+                .is_some_and(|selected| selected.info().video.is_some());
+            let reencode = reencode_flags(source, self.mode, &[false]) == [true];
+            return (video && reencode, false);
         }
         match self.keys.get(source) {
             None => (false, false),
@@ -173,22 +176,7 @@ impl ExportPanel {
                     })
                     .collect();
                 let flags = reencode_flags(source, self.mode, &on_keyframe);
-                let any_reencode = flags.into_iter().any(|flag| flag);
-                let collision_reencode =
-                    self.mode == ExportMode::Merged && selected.info().video.is_some() && {
-                        let folder = self.folder.read(cx).value();
-                        let stem = self.stem.read(cx).value();
-                        let out_dir = Path::new(folder.trim());
-                        let stem = stem.trim();
-                        merged_output_matches_source(source, out_dir, stem, CutMode::Fast)
-                            && !merged_output_matches_source(
-                                source,
-                                out_dir,
-                                stem,
-                                CutMode::Precise,
-                            )
-                    };
-                (any_reencode || collision_reencode, false)
+                (flags.into_iter().any(|flag| flag), false)
             }
         }
     }

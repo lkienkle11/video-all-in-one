@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "export_reexport_tests.rs"]
+mod reexport;
 use vaio_core::domain::{
     media::{MediaInfo, VideoStream},
     time::TimeMs,
@@ -35,58 +38,8 @@ fn fast_merge_mkv_into_own_folder_with_same_stem_is_allowed() {
     assert!(plan_export_job(&mkv, &sample_info(), &rows, &options).is_ok());
 
     let mp4 = dir.join("clip.mp4");
-    let err = plan_export_job(&mp4, &sample_info(), &rows, &options)
-        .err()
-        .expect("same-name mp4 into own folder must still be refused");
-    assert_eq!(err, ExportCommandError::Plan(PlanError::OutputEqualsSource));
-}
-
-#[test]
-fn reexport_changes_only_what_was_asked() {
-    let dir = std::env::temp_dir().join("vaio-reexport-test");
-    let old = ExportJobPayload {
-        source: dir.join("video.mkv"),
-        segments: vec![(6_000, 10_000)],
-        cut: CutMode::Fast,
-        export: ExportMode::Merged,
-        format: Some(OutputFormat::Source),
-        out_dir: dir.clone(),
-        stem: "result".into(),
-    };
-    let precise = reexport_payload(&old, Reexport::Precise);
-    assert_eq!(precise.cut, CutMode::Precise);
-    assert_eq!(precise.format, Some(OutputFormat::Mp4));
-    assert_eq!(precise.source, old.source);
-    assert_eq!(precise.segments, old.segments);
-    assert_eq!(precise.export, old.export);
-    assert_eq!(precise.out_dir, old.out_dir);
-    assert_eq!(precise.stem, old.stem);
-    let plan = plan_export(
-        &ExportRequest {
-            info: &sample_info(),
-            source: &precise.source,
-            segments: &[Segment::new(TimeMs(6_000), TimeMs(10_000))],
-            cut: precise.cut,
-            export: precise.export,
-            format: precise.output_format(),
-            out_dir: &precise.out_dir,
-            stem: &precise.stem,
-            precise_encoder: H264Encoder::OpenH264,
-            reencode: &[],
-            job_id: None,
-        },
-        &|_| false,
-    )
-    .unwrap();
-    assert_eq!(plan.outputs, vec![dir.join("result.mp4")]);
-
-    let moved = reexport_payload(&old, Reexport::Folder("/b".into()));
-    assert_eq!(moved.out_dir, Path::new("/b"));
-    assert_eq!(moved.source, old.source);
-    assert_eq!(moved.cut, old.cut);
-    assert_eq!(moved.segments, old.segments);
-    assert_eq!(moved.export, old.export);
-    assert_eq!(moved.stem, old.stem);
+    // The planner numbers the output, so a name equal to the source is accepted.
+    assert!(plan_export_job(&mp4, &sample_info(), &rows, &options).is_ok());
 }
 
 #[test]
@@ -118,6 +71,7 @@ fn submit_reexport_reads_stored_payload_and_queues_new_job() {
         format: None,
         out_dir: initial_out.clone(),
         stem: "result".into(),
+        force_reencode: false,
     };
     let old_id = store
         .insert(JobKind::Merge, &old.to_json().unwrap())
@@ -141,16 +95,22 @@ fn submit_reexport_reads_stored_payload_and_queues_new_job() {
         },
     );
 
-    let Submitted::Queued(precise_id) =
-        submit_reexport(&scheduler, store.as_ref(), old_id, Reexport::Precise, false).unwrap()
-    else {
+    let Submitted::Queued(precise_id) = submit_reexport(
+        &scheduler,
+        store.as_ref(),
+        old_id,
+        Reexport::Reencode,
+        false,
+    )
+    .unwrap() else {
         panic!("expected new precise job");
     };
     assert_ne!(precise_id, old_id);
     let stored_precise = store.get(precise_id).unwrap();
     assert_eq!(stored_precise.job.kind(), JobKind::Merge);
     let decoded_precise = ExportJobPayload::from_json(&stored_precise.payload).unwrap();
-    assert_eq!(decoded_precise.cut, CutMode::Precise);
+    assert!(decoded_precise.force_reencode);
+    assert_eq!(decoded_precise.cut, old.cut);
     assert_eq!(decoded_precise.out_dir, initial_out);
 
     let Submitted::Queued(folder_id) = submit_reexport(
@@ -204,6 +164,7 @@ fn submit_reexport_skips_duplicate_and_retries_failed_job() {
         format: None,
         out_dir: initial_out,
         stem: "result".into(),
+        force_reencode: false,
     };
     let old_id = store
         .insert(JobKind::Merge, &old.to_json().unwrap())
@@ -234,14 +195,28 @@ fn submit_reexport_skips_duplicate_and_retries_failed_job() {
 
     // First Precise re-export queues job 2.
     assert!(matches!(
-        submit_reexport(&scheduler, store.as_ref(), old_id, Reexport::Precise, false).unwrap(),
+        submit_reexport(
+            &scheduler,
+            store.as_ref(),
+            old_id,
+            Reexport::Reencode,
+            false
+        )
+        .unwrap(),
         Submitted::Queued(_)
     ));
     assert_eq!(store.list().unwrap().len(), 2);
 
     // Second Precise re-export while job 2 is Queued must queue nothing.
     assert_eq!(
-        submit_reexport(&scheduler, store.as_ref(), old_id, Reexport::Precise, false).unwrap(),
+        submit_reexport(
+            &scheduler,
+            store.as_ref(),
+            old_id,
+            Reexport::Reencode,
+            false
+        )
+        .unwrap(),
         Submitted::Busy
     );
     assert_eq!(store.list().unwrap().len(), 2);
@@ -353,6 +328,7 @@ fn submit_reexport_to_numbered_folder_queues_new_job() {
         format: None,
         out_dir: dir.join("video-export"),
         stem: "result".into(),
+        force_reencode: false,
     };
     let old_id = store
         .insert(JobKind::Merge, &old.to_json().unwrap())

@@ -592,6 +592,7 @@ fn export_payload_json(source: &str) -> String {
         format: None,
         out_dir: PathBuf::from("/tmp/out"),
         stem: "out".into(),
+        force_reencode: false,
     }
     .to_json()
     .unwrap()

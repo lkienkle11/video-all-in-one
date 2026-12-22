@@ -10,19 +10,14 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 use vaio_core::{
     domain::{
-        export::{
-            pick_h264_encoder, CutMode, ExportMode, ExportPlan, H264Encoder, OutputFormat,
-            PlanError,
-        },
+        export::{pick_h264_encoder, ExportPlan, H264Encoder, PlanError},
         job::{FailureKind, FailureStage, JobId},
         media::MediaInfo,
         segment::{normalize, Segment},
         time::TimeMs,
     },
     ports::export_runner::RunFailure,
-    services::media_planner::{
-        merged_output_matches_source, plan_export, reencode_flags, ExportRequest,
-    },
+    services::media_planner::{plan_export, reencode_flags, ExportRequest},
 };
 
 pub(super) struct PlanInput<'a> {
@@ -81,53 +76,28 @@ impl FfmpegExportRunner {
         input: PlanInput<'_>,
         state: &mut (&mut Option<H264Encoder>, &mut Vec<bool>),
         taken: &[PathBuf],
-        cancel: CancellationToken,
     ) -> Result<ExportPlan, RunFailure> {
-        let tools = self.tools.get();
-        loop {
-            let planned = {
-                let payload = input.payload.clone();
-                let info = input.info.clone();
-                let segments = input.segments.to_vec();
-                let reencode_snapshot = state.1.clone();
-                let taken = taken.to_vec();
-                let job_id = input.job_id;
-                let enc = state.0.unwrap_or(H264Encoder::OpenH264);
-                tokio::task::spawn_blocking(move || {
-                    plan(
-                        &payload,
-                        &info,
-                        &segments,
-                        enc,
-                        &reencode_snapshot,
-                        job_id,
-                        &taken,
-                    )
-                })
-                .await
-                .map_err(|error| failure(FailureStage::Planning, FailureKind::Unknown, error))?
-            };
-            match planned {
-                Ok(plan) => return Ok(plan),
-                Err(PlanError::OutputEqualsSource)
-                    if input.payload.output_format() == OutputFormat::Source
-                        && input.info.video.is_some() =>
-                {
-                    if !flip_conflicting_copy_to_reencode(input.payload, input.segments, state.1) {
-                        return Err(failure(
-                            FailureStage::Planning,
-                            FailureKind::Unknown,
-                            PlanError::OutputEqualsSource,
-                        ));
-                    }
-                    self.require_encoder(state.0, &tools.ffmpeg, cancel.clone())
-                        .await?;
-                }
-                Err(error) => {
-                    return Err(failure(FailureStage::Planning, FailureKind::Unknown, error));
-                }
-            }
-        }
+        let payload = input.payload.clone();
+        let info = input.info.clone();
+        let segments = input.segments.to_vec();
+        let reencode_snapshot = state.1.clone();
+        let taken = taken.to_vec();
+        let job_id = input.job_id;
+        let enc = state.0.unwrap_or(H264Encoder::OpenH264);
+        tokio::task::spawn_blocking(move || {
+            plan(
+                &payload,
+                &info,
+                &segments,
+                enc,
+                &reencode_snapshot,
+                job_id,
+                &taken,
+            )
+        })
+        .await
+        .map_err(|error| failure(FailureStage::Planning, FailureKind::Unknown, error))?
+        .map_err(|error| failure(FailureStage::Planning, FailureKind::Unknown, error))
     }
 
     /// Resolves an H.264 encoder during a Fast duration-mismatch fallback, returning the
@@ -160,22 +130,10 @@ impl FfmpegExportRunner {
     }
 }
 
-pub(super) fn needs_keyframe_probe(payload: &ExportJobPayload, info: &MediaInfo) -> bool {
-    if payload.output_format() != OutputFormat::Source || info.video.is_none() {
-        return false;
-    }
-    match payload.export {
-        ExportMode::Separate => {
-            reencode_flags(&payload.source, ExportMode::Separate, &[false])
-                != reencode_flags(&payload.source, ExportMode::Separate, &[true])
-        }
-        ExportMode::Merged => !merged_output_matches_source(
-            &payload.source,
-            &payload.out_dir,
-            &payload.stem,
-            CutMode::Fast,
-        ),
-    }
+/// Whether a keyframe can change the decision between stream copy and re-encode.
+pub(super) fn needs_keyframe_probe(payload: &ExportJobPayload) -> bool {
+    reencode_flags(&payload.source, payload.export, &[false])
+        != reencode_flags(&payload.source, payload.export, &[true])
 }
 
 pub(super) fn normalize_segments(
@@ -201,45 +159,6 @@ pub(super) fn copy_extension(source: &Path) -> String {
         .map(|e| e.to_string_lossy().to_lowercase())
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| "mkv".to_string())
-}
-
-/// Switches copy segments that would overwrite `payload.source` to MP4 re-encode.
-/// Returns `true` if at least one segment was switched.
-fn flip_conflicting_copy_to_reencode(
-    payload: &ExportJobPayload,
-    segments: &[Segment],
-    reencode: &mut Vec<bool>,
-) -> bool {
-    if reencode.len() < segments.len() {
-        reencode.resize(segments.len(), false);
-    }
-    match payload.export {
-        ExportMode::Merged => {
-            if reencode.iter().all(|&flag| flag) {
-                false
-            } else {
-                reencode.fill(true);
-                true
-            }
-        }
-        ExportMode::Separate => {
-            let ext = copy_extension(&payload.source);
-            let mut changed = false;
-            for (i, flag) in reencode.iter_mut().enumerate().take(segments.len()) {
-                if !*flag {
-                    let candidate =
-                        payload
-                            .out_dir
-                            .join(format!("{}-{:02}.{ext}", payload.stem, i + 1));
-                    if same_path(&candidate, &payload.source) {
-                        *flag = true;
-                        changed = true;
-                    }
-                }
-            }
-            changed
-        }
-    }
 }
 
 fn plan(

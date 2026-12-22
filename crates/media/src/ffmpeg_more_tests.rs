@@ -200,10 +200,10 @@ impl Drop for LongGopFixture {
 }
 
 #[tokio::test]
-async fn copy_tolerance_is_frame_plus_100ms() {
+async fn copy_tolerance_is_one_frame() {
     let f = LongGopFixture::new();
     let plan = f.plan(ExportMode::Separate, &[(6_000, 21_000)]);
-    let expected_e = Duration::from_secs_f64(1001.0 / 30000.0) + Duration::from_millis(100);
+    let expected_e = Duration::from_secs_f64(1001.0 / 30000.0);
     let expectations = super::durations::expectations(&plan, &f.tools, &CancellationToken::new())
         .await
         .unwrap();
@@ -237,17 +237,17 @@ async fn copy_piece_seconds_too_long_is_rejected() {
 }
 
 #[tokio::test]
-async fn merge_sums_allowances() {
+async fn merged_copy_gets_one_allowance_not_the_sum() {
     let f = LongGopFixture::new();
     let plan = f.plan(ExportMode::Merged, &[(5_000, 20_000), (30_000, 40_000)]);
-    let expected_e = Duration::from_secs_f64(1001.0 / 30000.0) + Duration::from_millis(100);
+    let expected_e = Duration::from_secs_f64(1001.0 / 30000.0);
     let expectations = super::durations::expectations(&plan, &f.tools, &CancellationToken::new())
         .await
         .unwrap();
     let (duration, tolerance) = *expectations.last().unwrap();
     assert_eq!(duration, Duration::from_secs(25));
     assert!(
-        tolerance.abs_diff(expected_e * 2) <= Duration::from_millis(2),
+        tolerance.abs_diff(expected_e) <= Duration::from_millis(2),
         "got merged tolerance {:?}, expected {:?}",
         tolerance,
         expected_e * 2

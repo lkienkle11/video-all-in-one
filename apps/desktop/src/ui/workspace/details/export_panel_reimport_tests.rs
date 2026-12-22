@@ -7,7 +7,7 @@ async fn reimporting_same_path_drops_keyframe_cache_and_ignores_inflight_probe(
 ) {
     use std::os::unix::fs::PermissionsExt;
     let h = open_panel(cx);
-    let path = h.dir.join("reimport.mkv");
+    let path = h.dir.join("reimport.mp4");
     std::fs::write(&path, b"v1").unwrap();
 
     // Part 1: cached keyframes are dropped when the same path is re-imported with updated MediaInfo.
