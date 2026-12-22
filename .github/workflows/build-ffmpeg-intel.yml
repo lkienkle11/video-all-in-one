@@ -1,0 +1,77 @@
+# Builds the FFmpeg command that the macOS Intel tests use. Homebrew has no Intel bottles, so
+# `brew install ffmpeg` compiles for up to half an hour. This compiles it once, publishes the
+# Homebrew folders as an asset of the pre-release `ffmpeg-intel-<n>` (never a `v*` tag, never
+# "latest"), and ci.yml restores them to the same paths, pinned by SHA-256. A test tool only:
+# it is never shipped. To rebuild, raise TAG; an existing release is never overwritten.
+name: Build FFmpeg (macOS Intel)
+
+# The push trigger exists because a workflow that only has workflow_dispatch cannot be started
+# from a branch that is not the default branch yet.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "fix/**"
+    paths:
+      - ".github/workflows/build-ffmpeg-intel.yml"
+
+permissions:
+  contents: write
+
+env:
+  TAG: "ffmpeg-intel-1"
+  FILE_NAME: "ffmpeg-macos-x86_64-homebrew.tar.gz"
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - name: Build FFmpeg with Homebrew
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install ffmpeg
+      - name: Pack FFmpeg and its runtime libraries
+        run: |
+          set -euo pipefail
+          prefix="$(brew --prefix)"
+          paths=()
+          for formula in ffmpeg $(brew deps ffmpeg); do
+            keg="$(cd "$prefix/opt/$formula" && pwd -P)"
+            paths+=("opt/$formula" "${keg#"$prefix"/}")
+          done
+          tar -C "$prefix" -czf "$FILE_NAME" "${paths[@]}"
+          shasum -a 256 "$FILE_NAME"
+      - name: Publish the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::the release $TAG already exists; it is never overwritten"; exit 1
+          fi
+          gh release create "$TAG" "$FILE_NAME" --prerelease --latest=false \
+            --title "FFmpeg for the macOS Intel tests" \
+            --notes "Homebrew FFmpeg and its libraries, built on macos-15-intel by build-ffmpeg-intel.yml. Used by CI only, never shipped. SHA-256 $(shasum -a 256 "$FILE_NAME" | cut -d' ' -f1)."
+
+  verify:
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - name: Restore on a clean runner and run it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern "$FILE_NAME"
+          prefix="$(brew --prefix)"
+          tar -C "$prefix" -xzf "$FILE_NAME"
+          for tool in ffmpeg ffprobe; do ln -sf "$prefix/opt/ffmpeg/bin/$tool" "$prefix/bin/$tool"; done
+          ffmpeg -version
+          ffprobe -version
+          encoders="$(ffmpeg -hide_banner -encoders)"
+          grep -q libx264 <<< "$encoders"
+          grep -q libmp3lame <<< "$encoders"
