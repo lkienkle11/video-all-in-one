@@ -20,6 +20,8 @@ permissions:
   contents: write
 
 env:
+  FFMPEG_URL: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+  FFMPEG_SHA256: "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
   TAG: "ffmpeg-intel-2"
   FILE_NAME: "ffmpeg-macos-x86_64-static.tar.gz"
   NASM_URL: "https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz"
@@ -37,12 +39,10 @@ jobs:
       - name: Download and verify the sources
         run: |
           set -euo pipefail
-          url="$(curl --fail --silent https://formulae.brew.sh/api/formula/ffmpeg.json | jq -r .urls.stable.url)"
-          sum="$(curl --fail --silent https://formulae.brew.sh/api/formula/ffmpeg.json | jq -r .urls.stable.checksum)"
-          curl --fail --location --retry 3 -o ffmpeg.tar.xz "$url"
+          curl --fail --location --retry 3 -o ffmpeg.tar.xz "$FFMPEG_URL"
           curl --fail --location --retry 3 -o nasm.tar.xz "$NASM_URL"
           curl --fail --location --retry 3 -o lame.tar.gz "$LAME_URL"
-          printf '%s  %s\n' "$sum" ffmpeg.tar.xz "$NASM_SHA256" nasm.tar.xz "$LAME_SHA256" lame.tar.gz | shasum -a 256 -c -
+          printf '%s  %s\n' "$FFMPEG_SHA256" ffmpeg.tar.xz "$NASM_SHA256" nasm.tar.xz "$LAME_SHA256" lame.tar.gz | shasum -a 256 -c -
           git init -q x264
           git -C x264 fetch -q --depth 1 "$X264_URL" "$X264_REVISION"
           git -C x264 checkout -q FETCH_HEAD
@@ -67,7 +67,13 @@ jobs:
             --extra-cflags="-I$out/include" --extra-ldflags="-L$out/lib" \
             --disable-autodetect --enable-zlib --enable-videotoolbox --enable-audiotoolbox \
             --enable-gpl --enable-libx264 --enable-libmp3lame \
-            --disable-doc --disable-ffplay --disable-debug
+            --disable-doc --disable-ffplay --disable-debug --disable-network \
+            --disable-encoders --disable-decoders --disable-muxers --disable-demuxers --disable-parsers \
+            --enable-encoder=libx264,h264_videotoolbox,libmp3lame,aac,alac,flac,pcm_s16le,pcm_s24le,pcm_f32le,mpeg1video,mpeg2video,mpeg4,mjpeg,png,bmp,rawvideo,wrapped_avframe,movtext,srt,subrip,ass,ssa,webvtt,dvdsub,dvbsub \
+            --enable-decoder=h264,hevc,mpeg1video,mpeg2video,mpeg4,mjpeg,png,bmp,rawvideo,wrapped_avframe,aac,mp3,mp3float,ac3,eac3,alac,flac,opus,vorbis,wmav2,pcm_s16le,pcm_s16be,pcm_s24le,pcm_f32le,pcm_u8,movtext,srt,subrip,ass,ssa,webvtt,dvdsub,dvbsub,pgssub \
+            --enable-muxer=mp4,mov,ipod,matroska,matroska_audio,webm,avi,mpegts,flv,wav,mp3,flac,ogg,adts,pcm_s16le,null,srt,ass,webvtt,sup,rawvideo,image2,image2pipe,md5,framemd5,framecrc,ffmetadata,h264,mpeg1video,mpeg2video \
+            --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,asf,wav,mp3,flac,ogg,aac,concat,srt,ass,webvtt,sup,vobsub,pcm_s16le,rawvideo,image2,image2pipe,image_png_pipe,image_jpeg_pipe,h264,hevc,m4v,ffmetadata \
+            --enable-parser=h264,hevc,mpeg4video,mpegvideo,mjpeg,png,aac,ac3,mpegaudio,flac,opus,vorbis,dvdsub,dvbsub
           make -j"$(sysctl -n hw.ncpu)" > ../ffmpeg.log
           make install >> ../ffmpeg.log
       - name: Check, pack and publish
