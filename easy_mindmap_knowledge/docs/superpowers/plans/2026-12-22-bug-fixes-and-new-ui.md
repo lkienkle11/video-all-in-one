@@ -60,6 +60,14 @@ No product code. Work in the scratch folder.
 - [ ] **Step 3:** Expected per output: duration 20 ±0.1 s, cues at those times ±0.1 s, ASS style kept in `.mkv`. Repeat with a bitmap (PGS or dvd_subtitle) stream in `.mkv`, trimming it with `-ss/-to -c:s copy`.
 - [ ] **Step 4:** Record commands and results in the plan ledger. **If any case fails, stop and ask the owner** (spec requirement).
 
+### Decisions after Task 1 (owner: cuts must be exact; the app picks copy or re-encode for speed)
+
+- Every output matches the requested length within one frame (±0.1 s at most), for separate and merged.
+- Stream copy is tried only for a separate mp4/mov segment that starts on a keyframe. The result is verified; if it is off by more than one frame, that segment is re-encoded. mkv and every merged export re-encode.
+- Merged subtitle offsets use the measured duration of each earlier segment, not the requested one.
+- Bitmap subtitles in mkv: PGS is kept by clipping the `.sup` stream (`ffmpeg -ss/-to -c:s copy` shifts it by 2 s; do not use it). DVD subtitles are dropped with a note to the user.
+- Spike recipe and measurements: subtitles are cut without the video (`-map -0:s`), extracted whole, clipped by the app, muxed back with language and title set per stream (mp4/mov report the title as `tags.name`). A clipped PGS stream must start with an empty display set at t=0.
+
 ### Task 2: Exact length for every container
 
 **Files:** Modify `crates/core/src/services/media_planner.rs` (`reencode_flags`, `free_name`, `segment_args`), `crates/core/src/domain/export.rs` (`OutputFormat::extension`), `crates/media/src/ffmpeg/runner_payload.rs`, `runner_planning.rs`, `apps/desktop/src/commands/reexport.rs`. Tests in the matching `media_planner_*_tests.rs`, `crates/media/tests/export_runner.rs`.
@@ -106,6 +114,14 @@ pub fn clip_cues(text: &str, format: CueFormat, segments: &[Segment]) -> Result<
 - [ ] **Step 1: Failing tests** `clips_and_shifts_srt` (B 8–13, C 15–18, D 28–34, segment 10–30 → 0–3, 5–8, 18–20), `keeps_ass_header_and_styles` (only `Start`/`End` of `Dialogue:` lines change; commas in the text survive), `cue_spanning_two_segments_appears_in_each` (cue 5–25, segments 0–10 and 20–30 → 5–10 and 10–15), `no_cue_in_range_gives_empty_output`, `broken_timestamp_is_an_error`.
 - [ ] **Step 2:** `rtk cargo test -p vaio-core subtitle_cues` — FAIL. **Step 3:** implement. **Step 4:** PASS.
 - [ ] **Step 5:** Commit `feat(export): clip subtitle cues to kept segments`.
+
+### Task 3b: PGS subtitle clipping
+
+**Files:** Create `crates/core/src/services/subtitle_pgs.rs`; modify `services/mod.rs`.
+
+**Interfaces — Produces:** `pub fn clip_pgs(data: &[u8], segments: &[Segment]) -> Result<Vec<u8>, CueError>` with the same clipping and offset rules as `clip_cues`; output starts with an empty display set at t=0.
+
+- [ ] Failing tests on byte fixtures built in the test: `clips_and_shifts_pgs` (B 8–13, C 15–18, D 28–34, segment 10–30 → 0–3, 5–8, 18–20), `starts_with_an_empty_display_set`, `truncated_segment_is_an_error`. Implement, pass, commit `feat(export): clip PGS subtitles to kept segments`.
 
 ### Task 4: Keep subtitles in exports
 

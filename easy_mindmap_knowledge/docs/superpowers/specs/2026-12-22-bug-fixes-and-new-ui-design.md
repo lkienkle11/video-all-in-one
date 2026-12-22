@@ -93,3 +93,9 @@ Theo mockup v3:
 Thứ tự đề xuất: (2) cắt, (3) một bản, (1) gỡ video, (4) giao diện. Mỗi phần build và test được riêng.
 
 Người làm tự quyết: thư viện hay tự viết cho khóa và IPC, cách trích và cache khung hình, cấu trúc module (tránh dồn phẳng).
+
+## Quyết định sau Task 1 (chủ dự án, 2026-12-22)
+
+- Cắt phải **chính xác**. Copy hay re-encode do app tự tính để nhanh nhất có thể, nhưng không được đánh đổi độ chính xác. Quy tắc này thay mọi chỗ nói khác ở trên.
+- Chỉ thử copy cho đoạn riêng mp4/mov bắt đầu đúng keyframe, và phải kiểm lại kết quả; lệch quá một khung hình thì re-encode. mkv và mọi lần gộp đều re-encode.
+- Phụ đề ảnh trong mkv: giữ PGS, bỏ phụ đề DVD và ghi chú cho người dùng.
