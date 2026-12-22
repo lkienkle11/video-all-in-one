@@ -291,6 +291,8 @@ pub enum Text {
     SourceCutsNone,
     SourceCutsOne,
     SourceCutsMany,
+    EmptyStateBody,
+    UpdateNewVersion,
 }
 
 /// Returns the plain-language reason to show for a failed export.

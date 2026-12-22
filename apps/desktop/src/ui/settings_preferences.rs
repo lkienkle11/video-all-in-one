@@ -1,6 +1,9 @@
 //! Time unit and theme preference controls for Settings.
 
-use super::settings::{label, SettingsView};
+use super::{
+    modal::{grouped_list, grouped_row, segmented_track, style_segmented_radio},
+    settings::{label, SettingsView},
+};
 use crate::{
     diagnostics::{diagnostics_text, last_audio, os_version, Diagnostics},
     state::AppState,
@@ -9,8 +12,8 @@ use crate::{
         toast::{notify, ToastLevel},
     },
 };
-use gpui_kit::base::TestSupportExt;
-use gpui_kit::component::{button::Button, radio::Radio, ActiveTheme, StyledExt};
+use gpui_kit::base::{Radio, TestSupportExt};
+use gpui_kit::component::{button::Button, ActiveTheme, StyledExt};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     div, AnyElement, App, ClipboardItem, Context, FocusHandle, IntoElement, Orientation, Role,
@@ -41,11 +44,8 @@ impl FailedSetting {
     }
 
     pub(crate) fn row_index(self) -> usize {
-        match self {
-            Self::Language | Self::Other => 1,
-            Self::TimeUnit => 2,
-            Self::Theme => 3,
-        }
+        let _ = self;
+        1
     }
 }
 
@@ -80,131 +80,74 @@ const THEMES: [(ThemePreference, &str, Text); 3] = [
     ),
 ];
 
-/// Renders the smallest time unit radio group.
-pub(crate) fn time_unit_section(
-    language: Language,
-    selected: TimeUnit,
-    error: Option<Text>,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
-    radio_group(
-        "settings-time-unit-group",
-        "time-unit-label",
-        tr(language, Text::SettingsTimeUnit),
-        &TIME_UNITS,
-        selected,
-        language,
-        error,
-        |this, unit, _, cx| {
-            this.choose_time_unit(unit, cx);
-        },
-        cx,
-    )
-}
+const LANGUAGES: [(Language, &str, Text); 2] = [
+    (Language::English, "settings-en", Text::LanguageEnglish),
+    (
+        Language::Vietnamese,
+        "settings-vi",
+        Text::LanguageVietnamese,
+    ),
+];
 
-/// Renders the theme preference radio group.
-pub(crate) fn theme_section(
-    language: Language,
-    selected: ThemePreference,
-    error: Option<Text>,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
-    radio_group(
-        "settings-theme-group",
-        "theme-label",
-        tr(language, Text::SettingsTheme),
-        &THEMES,
-        selected,
-        language,
-        error,
-        |this, preference, window, cx| {
-            if this.choose_theme(preference, window, cx) {
-                theme::apply(preference, Some(window), cx);
-            }
-        },
-        cx,
-    )
-}
-
+/// Renders one segmented radio option inside a pill track.
 #[allow(clippy::too_many_arguments)]
-fn radio_group<T: Copy + PartialEq + 'static>(
-    group_id: &'static str,
+fn segmented_option<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    text: &'static str,
+    value: T,
+    selected: T,
+    position: Option<(usize, usize)>,
+    on_select: impl Fn(&mut SettingsView, T, &mut Window, &mut Context<SettingsView>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Radio {
+    let active = selected == value;
+    let focus = window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+    let focused = focus.is_focused(window);
+    let radio = Radio::new(id)
+        .checked(active)
+        .track_focus(&focus)
+        .accessibility_label(text)
+        .when_some(position, |radio, (pos, total)| {
+            radio.set_position(pos, total)
+        });
+    style_segmented_radio(radio, active, focused, cx)
+        .on_change({
+            let listener = cx.listener(move |this, _, window, cx| {
+                on_select(this, value, window, cx);
+            });
+            move |_, event, window, cx| listener(event, window, cx)
+        })
+        .child(text)
+}
+
+fn pref_row(
     label_id: &'static str,
     title: &'static str,
-    options: &[(T, &'static str, Text)],
-    selected: T,
-    language: Language,
+    control: impl IntoElement,
     error: Option<Text>,
-    on_select: impl Fn(&mut SettingsView, T, &mut Window, &mut Context<SettingsView>) + Clone + 'static,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
-    let total = options.len();
-    let radios: Vec<_> = options
-        .iter()
-        .enumerate()
-        .map(|(ix, &(value, id, text))| {
-            let on_select = on_select.clone();
-            Radio::new(id)
-                .label(tr(language, text))
-                .checked(selected == value)
-                .aria_position_in_set(ix + 1)
-                .aria_size_of_set(total)
-                .on_change(cx.listener(move |this, _, window, cx| {
-                    on_select(this, value, window, cx);
-                }))
-        })
-        .collect();
-    radio_section(group_id, label_id, title, radios, language, error, cx)
-}
-
-/// Renders the language radio controls.
-pub(crate) fn language_section(
     language: Language,
-    error: Option<Text>,
-    cx: &mut Context<SettingsView>,
+    divider: bool,
+    cx: &App,
 ) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(label(
-            "language-label",
-            tr(language, Text::SettingsLanguage),
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_4()
-                .child(
-                    Radio::new("settings-en")
-                        .label(tr(language, Text::LanguageEnglish))
-                        .checked(language == Language::English)
-                        .on_change(cx.listener(|this, _, window, cx| {
-                            this.choose_language(Language::English, window, cx);
-                        })),
-                )
-                .child(
-                    Radio::new("settings-vi")
-                        .label(tr(language, Text::LanguageVietnamese))
-                        .checked(language == Language::Vietnamese)
-                        .on_change(cx.listener(|this, _, window, cx| {
-                            this.choose_language(Language::Vietnamese, window, cx);
-                        })),
-                ),
-        )
-        .when_some(error, |this, text| {
-            this.child(error_label(language, text, cx))
-        })
+    let err = error.map(|text| error_label(language, text, cx).into_any_element());
+    let title = label(label_id, title)
+        .min_w_0()
+        .text_color(cx.theme().muted_foreground);
+    grouped_row(title, control, err, divider, cx)
 }
 
 /// Renders the inline settings save error label.
 pub(crate) fn error_label(language: Language, text: Text, cx: &App) -> impl IntoElement {
-    label("settings-error", tr(language, text)).text_color(cx.theme().danger)
+    label("settings-error", tr(language, text))
+        .text_xs()
+        .text_color(cx.theme().danger)
 }
 
-/// Builds the top preference rows (title, language, time unit, theme, and any inline error).
+/// Builds the top preference rows (title, grouped preferences list, and any inline error).
 pub(crate) fn preference_rows(
     language: Language,
     time_unit: TimeUnit,
@@ -218,6 +161,99 @@ pub(crate) fn preference_rows(
             .filter(|failed| *failed == target)
             .map(FailedSetting::text)
     };
+    let lang_items: Vec<_> = LANGUAGES
+        .iter()
+        .map(|&(value, id, text)| {
+            segmented_option(
+                id,
+                tr(language, text),
+                value,
+                language,
+                None,
+                |this, chosen, window, cx| {
+                    this.choose_language(chosen, window, cx);
+                },
+                window,
+                cx,
+            )
+        })
+        .collect();
+    let unit_items: Vec<_> = TIME_UNITS
+        .iter()
+        .enumerate()
+        .map(|(ix, &(value, id, text))| {
+            segmented_option(
+                id,
+                tr(language, text),
+                value,
+                time_unit,
+                Some((ix + 1, TIME_UNITS.len())),
+                |this, unit, _, cx| {
+                    this.choose_time_unit(unit, cx);
+                },
+                window,
+                cx,
+            )
+        })
+        .collect();
+    let theme_items: Vec<_> = THEMES
+        .iter()
+        .enumerate()
+        .map(|(ix, &(value, id, text))| {
+            segmented_option(
+                id,
+                tr(language, text),
+                value,
+                theme,
+                Some((ix + 1, THEMES.len())),
+                |this, preference, window, cx| {
+                    if this.choose_theme(preference, window, cx) {
+                        theme::apply(preference, Some(window), cx);
+                    }
+                },
+                window,
+                cx,
+            )
+        })
+        .collect();
+    let grouped = grouped_list(cx)
+        .child(pref_row(
+            "language-label",
+            tr(language, Text::SettingsLanguage),
+            segmented_track(lang_items, cx),
+            error_for(FailedSetting::Language),
+            language,
+            true,
+            cx,
+        ))
+        .child(pref_row(
+            "time-unit-label",
+            tr(language, Text::SettingsTimeUnit),
+            segmented_track(unit_items, cx)
+                .id("settings-time-unit-group")
+                .test_support()
+                .role(Role::RadioGroup)
+                .aria_label(tr(language, Text::SettingsTimeUnit))
+                .aria_orientation(Orientation::Horizontal),
+            error_for(FailedSetting::TimeUnit),
+            language,
+            true,
+            cx,
+        ))
+        .child(pref_row(
+            "theme-label",
+            tr(language, Text::SettingsTheme),
+            segmented_track(theme_items, cx)
+                .id("settings-theme-group")
+                .test_support()
+                .role(Role::RadioGroup)
+                .aria_label(tr(language, Text::SettingsTheme))
+                .aria_orientation(Orientation::Horizontal),
+            error_for(FailedSetting::Theme),
+            language,
+            false,
+            cx,
+        ));
     let mut rows: Vec<(Option<FocusHandle>, AnyElement)> = vec![
         (
             None,
@@ -226,24 +262,7 @@ pub(crate) fn preference_rows(
                 .font_semibold()
                 .into_any_element(),
         ),
-        focus_row(
-            "settings-lang-row",
-            language_section(language, error_for(FailedSetting::Language), cx),
-            window,
-            cx,
-        ),
-        focus_row(
-            "settings-time-unit-row",
-            time_unit_section(language, time_unit, error_for(FailedSetting::TimeUnit), cx),
-            window,
-            cx,
-        ),
-        focus_row(
-            "settings-theme-row",
-            theme_section(language, theme, error_for(FailedSetting::Theme), cx),
-            window,
-            cx,
-        ),
+        focus_row("settings-pref-group-row", grouped, window, cx),
     ];
     if save_failed == Some(FailedSetting::Other) {
         rows.insert(
@@ -282,6 +301,8 @@ pub(crate) fn diagnostics_button(
     state: Option<gpui_kit::WeakEntity<AppState>>,
 ) -> impl IntoElement {
     Button::new("settings-copy-diagnostics")
+        .outline()
+        .w_full()
         .label(tr(language, Text::SettingsCopyDiagnostics))
         .on_click(move |_, window, cx| {
             let state = state.as_ref().and_then(|state| state.upgrade());
@@ -361,36 +382,4 @@ pub(crate) fn scroll_focused_row(
     } else {
         *last_focused = None;
     }
-}
-
-fn radio_section(
-    group_id: &'static str,
-    label_id: &'static str,
-    title: &'static str,
-    radios: impl IntoIterator<Item = Radio>,
-    language: Language,
-    error: Option<Text>,
-    cx: &App,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(label(label_id, title))
-        .child(
-            div()
-                .id(group_id)
-                .test_support()
-                .role(Role::RadioGroup)
-                .aria_label(title)
-                .aria_orientation(Orientation::Horizontal)
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap_4()
-                .children(radios),
-        )
-        .when_some(error, |this, text| {
-            this.child(error_label(language, text, cx))
-        })
 }

@@ -28,6 +28,10 @@ const PHOSPHOR_ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/mockup/skip-forward.svg"),
     ),
     (
+        AppIcon::Film.path(),
+        include_bytes!("../assets/icons/mockup/film.svg"),
+    ),
+    (
         AppIcon::SpeakerHigh.path(),
         include_bytes!("../assets/icons/phosphor/regular/speaker-high.svg"),
     ),

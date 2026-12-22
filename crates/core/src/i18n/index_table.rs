@@ -260,5 +260,7 @@ pub(super) fn index(t: Text) -> usize {
         Text::SourceCutsNone => 253,
         Text::SourceCutsOne => 254,
         Text::SourceCutsMany => 255,
+        Text::EmptyStateBody => 256,
+        Text::UpdateNewVersion => 257,
     }
 }

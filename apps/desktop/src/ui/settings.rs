@@ -284,12 +284,12 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let language = self.language();
         let rem = window.rem_size();
-        // Keep SettingsView's scroll viewport within the enclosing Dialog body so this view owns scrolling and can reveal focused controls.
+        // Leave room for dialog padding, title, gaps, and footer so only settings-scroll scrolls.
         let max_h = (window.viewport_size().height
             - cx.theme().spacing_tokens().lg * 2.
-            - px(52.)
-            - rem * 4.)
-            .max(rem * 8.);
+            - rem * 6.5
+            - px(52.))
+        .max(rem * 8.);
         let mut rows = preference_rows(
             language,
             self.time_unit(),
@@ -298,18 +298,12 @@ impl Render for SettingsView {
             window,
             cx,
         );
-        rows.push((
-            None,
-            label(
-                "version",
-                tr_fmt(
-                    language,
-                    Text::SettingsVersion,
-                    &[env!("CARGO_PKG_VERSION")],
-                ),
-            )
-            .into_any_element(),
-        ));
+        let version = tr_fmt(
+            language,
+            Text::SettingsVersion,
+            &[env!("CARGO_PKG_VERSION")],
+        );
+        rows.push((None, label("version", version).into_any_element()));
         if self.channel.updates_enabled() {
             rows.push(focus_row(
                 "settings-updates-row",
@@ -319,21 +313,15 @@ impl Render for SettingsView {
             ));
         }
         if let Some(uninstall) = self.uninstall.clone() {
-            rows.push(focus_row(
-                "settings-uninstall-row",
-                Button::new("settings-uninstall")
-                    .label(tr(language, Text::UninstallButton))
-                    .on_click(move |_, window, cx| uninstall(language, window, cx)),
-                window,
-                cx,
-            ));
+            let btn = Button::new("settings-uninstall")
+                .outline()
+                .w_full()
+                .label(tr(language, Text::UninstallButton))
+                .on_click(move |_, window, cx| uninstall(language, window, cx));
+            rows.push(focus_row("settings-uninstall-row", btn, window, cx));
         }
-        rows.push(focus_row(
-            "settings-diagnostics-row",
-            diagnostics_button(language, self.diagnostics_state.clone()),
-            window,
-            cx,
-        ));
+        let diag = diagnostics_button(language, self.diagnostics_state.clone());
+        rows.push(focus_row("settings-diagnostics-row", diag, window, cx));
         let history_focus = window
             .use_keyed_state("settings-release-history-focus", cx, |_, cx| {
                 cx.focus_handle()
@@ -341,15 +329,18 @@ impl Render for SettingsView {
             .read(cx)
             .clone();
         let focus_on_open = history_focus.clone();
+        let history = Button::new("settings-release-history")
+            .outline()
+            .w_full()
+            .label(tr(language, Text::SettingsReleaseHistory))
+            .track_focus(&history_focus)
+            .on_click(move |_, window, cx| {
+                focus_on_open.focus(window, cx);
+                super::release_history::open(language, window, cx);
+            });
         rows.push(focus_row(
             "settings-release-history-row",
-            Button::new("settings-release-history")
-                .label(tr(language, Text::SettingsReleaseHistory))
-                .track_focus(&history_focus)
-                .on_click(move |_, window, cx| {
-                    focus_on_open.focus(window, cx);
-                    super::release_history::open(language, window, cx);
-                }),
+            history,
             window,
             cx,
         ));
@@ -366,7 +357,7 @@ impl Render for SettingsView {
             .relative()
             .w_full()
             .max_h(max_h)
-            .bg(cx.theme().background)
+            .bg(cx.theme().popover)
             .text_color(cx.theme().foreground)
             .child(
                 div()
@@ -378,8 +369,7 @@ impl Render for SettingsView {
                     .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
-                    .p_4()
-                    .gap_3()
+                    .gap(rem * 0.85)
                     .children(rows.into_iter().map(|(_, row)| row)),
             )
             .vertical_scrollbar(&self.scroll)

@@ -179,3 +179,18 @@ fn every_quit_text_has_both_language_texts() {
         "2 lượt xuất chưa hoàn tất"
     );
 }
+
+#[gpui_kit::test]
+fn quit_dialog_buttons_share_the_footer_and_are_tall(cx: &mut TestAppContext) {
+    let (window, _, _runtime) = open(cx, &[JobState::Running]);
+    request_quit(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let stay = window.find("keep-exporting").bounds();
+        let quit = window.find("quit-anyway").bounds();
+        let difference = f32::from(stay.size.width - quit.size.width).abs();
+        assert!(difference <= 1., "{stay:?} {quit:?}");
+        assert!(f32::from(stay.size.height) >= 44., "{stay:?}");
+    })
+    .unwrap();
+}

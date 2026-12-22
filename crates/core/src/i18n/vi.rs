@@ -142,6 +142,8 @@ pub fn text(text: Text) -> &'static str {
         Text::SourceCutsNone => "Chưa cắt",
         Text::SourceCutsOne => "1 đoạn cắt",
         Text::SourceCutsMany => "{0} đoạn cắt",
+        Text::EmptyStateBody => "Video của bạn ở nguyên trên máy.",
+        Text::UpdateNewVersion => "Phiên bản mới",
         Text::ProcessAllFailed => "Chưa có gì được bắt đầu. Không thể xuất “{0}”: {1}",
         Text::MissingToolTitle => "Thiếu {0}",
         Text::MissingToolBody => "Không tìm thấy {0}. Hãy cài bằng lệnh: {1}, hoặc chọn thư mục chứa công cụ này.",

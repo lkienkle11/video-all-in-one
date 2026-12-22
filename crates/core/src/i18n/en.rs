@@ -146,6 +146,8 @@ pub fn text(text: Text) -> &'static str {
         Text::SourceCutsNone => "No cuts yet",
         Text::SourceCutsOne => "1 cut",
         Text::SourceCutsMany => "{0} cuts",
+        Text::EmptyStateBody => "Your videos stay on your computer.",
+        Text::UpdateNewVersion => "New version",
         Text::ProcessAllFailed => "Nothing was started. “{0}” can’t be exported: {1}",
         Text::MissingToolTitle => "{0} is missing",
         Text::MissingToolBody => {
