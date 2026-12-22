@@ -44,7 +44,7 @@ mod job_queue_panel;
 pub mod layout;
 mod preview;
 mod segments;
-mod source_list;
+mod sources;
 mod timeline;
 mod toolbar;
 
@@ -66,6 +66,9 @@ pub struct WorkspaceView {
     /// How many successes of this session already had a toast.
     reported_finished: usize,
     cancel: CancellationToken,
+    /// The analysis tokens of each path; removing the source cancels them.
+    probes: HashMap<PathBuf, Vec<CancellationToken>>,
+    source_focus: HashMap<PathBuf, sources::SourceFocus>,
     _subscriptions: Vec<Subscription>,
 }
 impl WorkspaceView {
@@ -134,6 +137,8 @@ impl WorkspaceView {
             old_finished,
             reported_finished: 0,
             cancel: CancellationToken::new(),
+            probes: HashMap::new(),
+            source_focus: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -161,6 +166,8 @@ impl WorkspaceView {
         let state = self.state.read(cx);
         let tools = state.tools();
         let cancel = self.cancel.child_token();
+        let probe = cancel.clone();
+        self.track_probe(&path, probe.clone());
         let source = path.clone();
         let analysis = state.runtime().spawn(async move {
             let probe_failed = |message: String| (message, Text::SourceErrorProbeFailed);
@@ -192,11 +199,16 @@ impl WorkspaceView {
                 .await
                 .map_err(|error| (error.to_string(), Text::SourceErrorProbeFailed))
                 .and_then(|result| result);
+            if probe.is_cancelled() {
+                // Removed while it was analysed: neither the list nor the preview changes.
+                return result.map_err(|(message, _)| message);
+            }
             let _ = view.update_in(cx, |view, window, cx| match &result {
                 Ok(info) => {
                     view.state.update(cx, |state, cx| {
                         state.add_source(path.clone(), info.clone(), cx)
                     });
+                    view.ensure_source_focus(&path, cx);
                     view.preview
                         .update(cx, |preview, cx| preview.load(path, window, cx));
                 }
@@ -204,12 +216,6 @@ impl WorkspaceView {
             });
             result.map_err(|(message, _)| message)
         })
-    }
-    fn select_source(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.select(path.clone(), cx));
-        self.preview
-            .update(cx, |preview, cx| preview.load(path, window, cx));
     }
     /// Tells the user which file could not be opened and why, as an error toast.
     fn show_source_error(
@@ -344,7 +350,7 @@ impl Render for WorkspaceView {
                                         resizable_panel()
                                             .size(rem * source_rem)
                                             .size_range(source_range)
-                                            .child(source_list::render(self, layout, cx)),
+                                            .child(sources::render(self, layout, cx)),
                                     )
                                     .child(
                                         resizable_panel()

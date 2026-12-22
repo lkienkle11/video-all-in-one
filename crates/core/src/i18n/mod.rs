@@ -277,6 +277,16 @@ pub enum Text {
     DetailsRawFormat,
     InspectorContainer,
     InspectorVideo,
+    SourceRemoveLabel,
+    RemoveTitle,
+    RemoveLength,
+    RemoveCuts,
+    RemoveCutOne,
+    RemoveFileKept,
+    RemoveExportRunning,
+    RemoveKeep,
+    RemoveConfirm,
+    RemoveToast,
 }
 
 /// Returns the plain-language reason to show for a failed export.

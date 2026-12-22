@@ -174,6 +174,18 @@ impl PreviewView {
         cx.notify();
     }
 
+    /// Stops the playback and shows the empty preview, for when no video is selected.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commands = None;
+        self.receiver_task = None;
+        self.selected = false;
+        self.scrubbing = false;
+        let old = std::mem::take(&mut self.snapshot).image;
+        self.release(old, window, cx);
+        self.pending_seek = None;
+        self.seek
+            .update(cx, |seek, cx| seek.set_value(0., window, cx));
+    }
     fn sync_slider(&self, position: TimeMs, window: &mut Window, cx: &mut Context<Self>) {
         if self.snapshot.duration.0 == 0 {
             return;
@@ -328,9 +340,13 @@ impl Render for PreviewView {
                                 .accessibility_label(play_label)
                                 .tooltip(play_label)
                                 .disabled(!self.snapshot.loaded)
-                                .on_click(cx.listener(|view, _, _, _| {
+                                .on_click(cx.listener(|view, _, _, cx| {
                                     if let Some(commands) = &view.commands {
                                         let _ = commands.send(Command::Toggle);
+                                        // The worker confirms the new state in its next snapshot;
+                                        // the label does not wait for that round trip.
+                                        view.snapshot.playing = !view.snapshot.playing;
+                                        cx.notify();
                                     }
                                 })),
                         )

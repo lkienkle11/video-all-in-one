@@ -246,5 +246,15 @@ pub(super) fn index(t: Text) -> usize {
         Text::DetailsRawFormat => 239,
         Text::InspectorContainer => 240,
         Text::InspectorVideo => 241,
+        Text::SourceRemoveLabel => 242,
+        Text::RemoveTitle => 243,
+        Text::RemoveLength => 244,
+        Text::RemoveCuts => 245,
+        Text::RemoveCutOne => 246,
+        Text::RemoveFileKept => 247,
+        Text::RemoveExportRunning => 248,
+        Text::RemoveKeep => 249,
+        Text::RemoveConfirm => 250,
+        Text::RemoveToast => 251,
     }
 }

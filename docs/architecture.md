@@ -50,6 +50,7 @@ apps/desktop/src/ui/workspace/preview | Runs the preview player on a blocking wo
 apps/desktop/src/ui/workspace/preview/tests | Holds the moved preview playback tests.
 apps/desktop/src/ui/workspace/preview/worker | Holds the moved preview worker tests and command tests.
 apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
+apps/desktop/src/ui/workspace/sources | Lists the local videos as cards, each with a remove button, and runs the dialog that removes one from the list and its draft; the file on disk stays.
 apps/desktop/src/ui/workspace/timeline | Draws the time ruler, segment track and draggable, keyboard-accessible playhead for the selected source.
 apps/desktop/src/window_raise | Brings the running app in front of the other apps when a later copy asks it to show itself.
 crates/core | Defines domain policy, services and ports independently of adapters.

@@ -2,6 +2,8 @@
 mod export_fit;
 #[path = "workspace/failure.rs"]
 mod failure;
+#[path = "workspace/remove_video.rs"]
+mod remove_video;
 mod watchdog;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
