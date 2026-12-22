@@ -34,6 +34,9 @@ env:
   # Windows only: libmpv for Windows from the LGPL build of zhongfly/mpv-winbuild.
   MPV_WIN_URL: "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-23-35efcf53d5/mpv-dev-lgpl-x86_64-20261123-git-35efcf53d5.7z"
   MPV_WIN_SHA256: "029892b3c3951bbb738d05a338698d330e0682b767ff7c142a4da68da68c175a"
+  # FFmpeg command for the macOS Intel tests only (build-ffmpeg-intel.yml).
+  FFMPEG_INTEL_URL: "https://github.com/${{ github.repository }}/releases/download/ffmpeg-intel-2/ffmpeg-macos-x86_64-static.tar.gz"
+  FFMPEG_INTEL_SHA256: "65cd08f5f4a411bd2f3c96062e32e4e6ecfe8db33ac8ac9978efd644523a5e2a"
 
 jobs:
   # Each OS runs two jobs side by side (lint and test), so a run takes as long as the slower one
@@ -41,9 +44,9 @@ jobs:
   check:
     name: ${{ matrix.task }} (${{ matrix.target }})
     runs-on: ${{ fromJSON('{"macos-apple-silicon":"macos-15","macos-intel":"macos-15-intel","windows":"windows-2025","ubuntu-22.04":"ubuntu-22.04"}')[matrix.target] }}
-    # The Ubuntu test job stops itself at 9 minutes, so GitHub ends it (and keeps the log) before
-    # the 10 minute rule cancels the run (a hanging test there is being traced).
-    timeout-minutes: ${{ (matrix.target == 'ubuntu-22.04' && matrix.task == 'test') && 9 || 30 }}
+    # The Ubuntu test job stops itself at 12 minutes, the release time limit, so GitHub ends it
+    # and keeps the log (a hanging test there is being traced).
+    timeout-minutes: ${{ (matrix.target == 'ubuntu-22.04' && matrix.task == 'test') && 12 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +132,18 @@ jobs:
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew install ffmpeg
+          # Homebrew has no Intel bottles and compiles FFmpeg for half an hour, so the Intel job
+          # takes our own build (build-ffmpeg-intel.yml, release ffmpeg-intel-2).
+          if [ "${{ matrix.target }}" = macos-intel ]; then
+            tools="$RUNNER_TEMP/ffmpeg-tools"
+            mkdir -p "$tools"
+            curl --fail --location --retry 3 -o "$tools/ffmpeg.tar.gz" "$FFMPEG_INTEL_URL"
+            echo "$FFMPEG_INTEL_SHA256  $tools/ffmpeg.tar.gz" | shasum -a 256 -c -
+            tar -C "$tools" -xzf "$tools/ffmpeg.tar.gz"
+            echo "$tools" >> "$GITHUB_PATH"
+          else
+            brew install ffmpeg
+          fi
           xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
       # Ubuntu 22.04: the libraries GPUI needs to build (list taken from Zed's script/linux).
