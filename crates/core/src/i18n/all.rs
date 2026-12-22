@@ -4,7 +4,7 @@ use super::Text;
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 248] = [
+    pub const ALL: [Text; 251] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -252,6 +252,9 @@ impl Text {
         Text::RemoveExportRunning,
         Text::RemoveKeep,
         Text::RemoveConfirm,
+        Text::PreviewSkipBack,
+        Text::PreviewSkipForward,
+        Text::TimelineKept,
         Text::RemoveToast,
     ];
 }

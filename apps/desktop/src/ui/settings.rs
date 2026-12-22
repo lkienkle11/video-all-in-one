@@ -31,7 +31,7 @@ type UpdateCallback = Rc<dyn Fn(UpdateCommand, &mut Window, &mut App)>;
 pub(crate) type UninstallHandler = Rc<dyn Fn(Language, &mut Window, &mut App)>;
 
 pub struct SettingsView {
-    store: SettingsStore,
+    pub(crate) store: SettingsStore,
     settings: Settings,
     channel: Channel,
     state: UpdateState,

@@ -1,4 +1,5 @@
 //! Retains preview controls; native calls and bitmap conversion run on a Tokio blocking worker.
+mod controls;
 mod worker;
 
 use crate::ui::icons::AppIcon;
@@ -296,33 +297,7 @@ impl Render for PreviewView {
                     }),
             )
             .when(self.selected && self.snapshot.audio_error, |this| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            label(
-                                "preview-audio-error",
-                                tr(language, Text::PreviewAudioFailed),
-                            )
-                            .text_xs()
-                            .text_color(cx.theme().danger),
-                        )
-                        .child(
-                            Button::new("preview-audio-retry")
-                                .small()
-                                .flex_none()
-                                .label(tr(language, Text::PreviewAudioRetry))
-                                .on_click(cx.listener(|view, _, _, _| {
-                                    if let Some(commands) = &view.commands {
-                                        let _ = commands.send(Command::RetryAudio);
-                                    }
-                                })),
-                        ),
-                )
+                this.child(self.audio_error(language, cx))
             })
             .when(self.selected, |this| {
                 this.child(
@@ -332,6 +307,7 @@ impl Render for PreviewView {
                         .min_w_0()
                         .items_center()
                         .gap_1()
+                        .child(self.skip_button(false, language, cx))
                         .child(
                             Button::new("preview-play")
                                 .small()
@@ -350,6 +326,7 @@ impl Render for PreviewView {
                                     }
                                 })),
                         )
+                        .child(self.skip_button(true, language, cx))
                         .child(
                             Button::new("preview-mute")
                                 .small()

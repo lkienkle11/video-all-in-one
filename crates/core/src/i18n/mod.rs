@@ -282,6 +282,9 @@ pub enum Text {
     RemoveExportRunning,
     RemoveKeep,
     RemoveConfirm,
+    PreviewSkipBack,
+    PreviewSkipForward,
+    TimelineKept,
     RemoveToast,
 }
 

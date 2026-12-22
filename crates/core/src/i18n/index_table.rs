@@ -251,6 +251,9 @@ pub(super) fn index(t: Text) -> usize {
         Text::RemoveExportRunning => 244,
         Text::RemoveKeep => 245,
         Text::RemoveConfirm => 246,
-        Text::RemoveToast => 247,
+        Text::PreviewSkipBack => 247,
+        Text::PreviewSkipForward => 248,
+        Text::TimelineKept => 249,
+        Text::RemoveToast => 250,
     }
 }

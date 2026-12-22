@@ -78,7 +78,7 @@ impl Source {
 /// Owns source selection, queue projections and the receiver task's lifetime.
 pub struct AppState {
     runtime: Handle,
-    tools: ToolPathsCell,
+    pub(crate) tools: ToolPathsCell,
     search: Option<ToolSearch>,
     sources: Vec<Source>,
     selected: Option<PathBuf>,

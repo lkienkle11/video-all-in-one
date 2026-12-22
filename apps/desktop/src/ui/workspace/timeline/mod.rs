@@ -1,7 +1,10 @@
 //! The video timeline: time ruler, segment track and playhead.
 
 pub(super) mod delete;
+mod filmstrip;
 pub mod geometry;
+mod header;
+mod playhead;
 pub mod view;
 
 pub use view::TimelineView;
@@ -137,7 +140,7 @@ fn render_segments(
                 .left(relative(left))
                 .w(relative(width))
                 .rounded(cx.theme().radius)
-                .bg(extra.timeline_segment)
+                .bg(extra.timeline_segment.opacity(0.35))
                 .border_1()
                 .border_color(edge)
                 .overflow_hidden()

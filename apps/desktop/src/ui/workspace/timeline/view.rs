@@ -5,8 +5,9 @@ use super::super::{
     segments::{add_error_text, text_node},
 };
 use super::{
+    filmstrip::Filmstrip,
     geometry::{self, render_ruler, TrackSurface},
-    render_drag_listener, render_segments, STEP_SMALL_MS,
+    header, render_drag_listener, render_segments, STEP_SMALL_MS,
 };
 use crate::{
     state::AppState,
@@ -17,8 +18,8 @@ use gpui_kit::{
     component::{ActiveTheme, StyledExt},
     div,
     prelude::*,
-    px, relative, AccessibleAction, Bounds, Context, CursorStyle, Entity, FocusHandle, MouseButton,
-    MouseDownEvent, Orientation, Pixels, Render, Role, Subscription, TestSupportExt, Window,
+    px, AccessibleAction, Bounds, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
+    Pixels, Render, Subscription, TestSupportExt, Window,
 };
 use std::{cell::Cell, rc::Rc};
 use vaio_core::{
@@ -27,8 +28,6 @@ use vaio_core::{
     i18n::{tr, Text},
 };
 
-const PLAYHEAD_HIT_WIDTH_PX: f32 = 24.0;
-const PLAYHEAD_CAP_HEIGHT_PX: f32 = 10.0;
 /// A press becomes a drag only after the pointer moved this far from where it started.
 const DRAG_THRESHOLD_PX: f32 = 4.0;
 
@@ -51,14 +50,15 @@ struct TrackDrag {
 /// Interactive timeline panel: time ruler, track with segments, and playhead.
 pub struct TimelineView {
     state: Entity<AppState>,
-    settings: Entity<SettingsView>,
+    pub(super) settings: Entity<SettingsView>,
     preview: Entity<PreviewView>,
-    playhead_focus: FocusHandle,
+    pub(super) playhead_focus: FocusHandle,
     /// Where the focus goes when a resize ends, so the Delete key still reaches the workspace.
     pub(in crate::ui::workspace) return_focus: Option<FocusHandle>,
     track_bounds: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<TrackDrag>,
     hint: Option<AddError>,
+    filmstrip: Filmstrip,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -70,8 +70,16 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let filmstrip = Filmstrip::new(&state, &settings, cx);
         let subscriptions = vec![
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe(&state, |this, _, cx| {
+                this.refresh_filmstrip(cx);
+                cx.notify();
+            }),
+            cx.observe(&filmstrip.thumbnails, |this, _, cx| {
+                this.refresh_filmstrip(cx);
+                cx.notify();
+            }),
             cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe_in(&preview, window, |this, preview, _, cx| {
                 if !preview.read(cx).is_ready() {
@@ -90,7 +98,21 @@ impl TimelineView {
             track_bounds: Rc::new(Cell::new(Bounds::default())),
             drag: None,
             hint: None,
+            filmstrip,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn refresh_filmstrip(&mut self, cx: &mut Context<Self>) {
+        let selected = self.state.read(cx).selected();
+        let source = selected.map(|s| (s.path().to_owned(), s.info().duration));
+        self.filmstrip.refresh(source, cx);
+    }
+
+    pub(super) fn fit_filmstrip(&mut self, width: f32, cx: &mut Context<Self>) {
+        if self.filmstrip.set_width(width) {
+            self.refresh_filmstrip(cx);
+            cx.notify();
         }
     }
 
@@ -139,7 +161,7 @@ impl TimelineView {
         self.drag.is_some()
     }
 
-    fn is_dragging_playhead(&self) -> bool {
+    pub(super) fn is_dragging_playhead(&self) -> bool {
         self.drag
             .is_some_and(|drag| matches!(drag.target, DragTarget::Playhead))
     }
@@ -239,95 +261,6 @@ impl TimelineView {
             _ => {}
         }
     }
-
-    pub(super) fn render_playhead(
-        &self,
-        duration: TimeMs,
-        position: TimeMs,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let settings = self.settings.read(cx);
-        let (language, unit, extra) = (settings.language(), settings.time_unit(), theme::extra(cx));
-        let is_focused = self.playhead_focus.is_focused(window);
-        let ratio = geometry::x_of(position, 1.0, duration);
-        let cursor = if self.is_dragging_playhead() {
-            CursorStyle::ClosedHand
-        } else {
-            CursorStyle::OpenHand
-        };
-        let on_press = || {
-            cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                this.playhead_focus.focus(window, cx);
-                this.start_drag(ev, DragTarget::Playhead, cx);
-            })
-        };
-        let mut playhead = div()
-            .id("timeline-playhead")
-            .test_support()
-            .track_focus(&self.playhead_focus)
-            .role(Role::Slider)
-            .aria_label(tr(language, Text::TimelinePlayhead))
-            .aria_value(position.format(unit))
-            .aria_numeric_value(position.0 as f64)
-            .aria_min_numeric_value(0.0)
-            .aria_max_numeric_value(duration.0 as f64)
-            .aria_numeric_value_step(STEP_SMALL_MS as f64)
-            .aria_orientation(Orientation::Horizontal)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(PLAYHEAD_HIT_WIDTH_PX))
-            .left(relative(ratio))
-            .ml(px(-PLAYHEAD_HIT_WIDTH_PX / 2.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .on_key_down(cx.listener(super::handle_playhead_key));
-        for action in [
-            AccessibleAction::Increment,
-            AccessibleAction::Decrement,
-            AccessibleAction::SetValue,
-        ] {
-            let view = cx.entity().clone();
-            playhead = playhead.on_a11y_action(action, move |data, window, cx| {
-                view.update(cx, |this, cx| {
-                    this.handle_playhead_a11y_action(action, data, window, cx)
-                });
-            });
-        }
-        playhead
-            .child(
-                div()
-                    .w_full()
-                    .h(px(PLAYHEAD_HIT_WIDTH_PX))
-                    .mt(px(PLAYHEAD_CAP_HEIGHT_PX - PLAYHEAD_HIT_WIDTH_PX))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_end()
-                    .justify_center()
-                    .cursor(cursor)
-                    .on_mouse_down(MouseButton::Left, on_press())
-                    .child(
-                        div()
-                            .w(px(12.))
-                            .h(px(PLAYHEAD_CAP_HEIGHT_PX))
-                            .rounded_b(px(3.))
-                            .bg(extra.timeline_playhead)
-                            .when(is_focused, |this| {
-                                this.border_2().border_color(cx.theme().ring)
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(2.))
-                    .flex_1()
-                    .bg(extra.timeline_playhead)
-                    .cursor(cursor)
-                    .on_mouse_down(MouseButton::Left, on_press()),
-            )
-    }
 }
 
 impl Render for TimelineView {
@@ -346,6 +279,15 @@ impl Render for TimelineView {
         let segs = render_segments(&self.state, active, duration, language, extra, cx);
         let playhead = active.then(|| self.render_playhead(duration, position, window, cx));
         let drag_listener = active.then(|| render_drag_listener(self.is_dragging_playhead(), cx));
+        let strip = self.filmstrip.render(cx);
+        let spans: Vec<_> = self
+            .state
+            .read(cx)
+            .selected_times()
+            .map_or_else(Vec::new, |times| {
+                let segments = times.list().segments().iter();
+                segments.map(|seg| (seg.start(), seg.end())).collect()
+            });
 
         let track = TrackSurface {
             inner: div()
@@ -368,6 +310,7 @@ impl Render for TimelineView {
                         }),
                     )
                 })
+                .child(strip)
                 .children(segs)
                 .children(playhead)
                 .children(drag_listener),
@@ -387,6 +330,10 @@ impl Render for TimelineView {
             .px_3()
             .py_2()
             .gap_0()
+            // An empty timeline stays free of text.
+            .when(self.state.read(cx).selected().is_some(), |this| {
+                this.child(header::render(spans.into_iter(), language, unit))
+            })
             .child(render_ruler(active, duration, unit, cx))
             .child(track)
             .when_some(self.hint.filter(|_| active), |this, error| {
