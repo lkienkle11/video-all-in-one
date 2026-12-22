@@ -7,6 +7,7 @@ pub mod quit_guard;
 pub mod splash;
 pub mod startup_error;
 pub mod state;
+pub mod thumbnails;
 pub mod ui;
 pub mod update_wiring;
 pub mod window_options;

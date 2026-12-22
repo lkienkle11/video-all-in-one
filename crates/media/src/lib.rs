@@ -3,6 +3,7 @@ pub mod export_runner;
 pub mod ffmpeg;
 pub mod ffprobe;
 pub mod folder_check;
+pub mod frames;
 pub mod player;
 pub mod process_runner;
 pub mod progress_parser;
