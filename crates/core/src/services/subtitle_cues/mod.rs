@@ -93,17 +93,26 @@ fn clip_to_segments(start: u64, end: u64, windows: &[Window], mut emit: impl FnM
 }
 
 fn clip_srt(text: &str, windows: &[Window]) -> Result<String, CueError> {
+    let lines: Vec<&str> = text.lines().collect();
     let mut clipped: Vec<(u64, u64, String)> = Vec::new();
     let mut block: Vec<&str> = Vec::new();
+    let mut i = 0;
 
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            if !block.is_empty() {
+    while i < lines.len() {
+        let start = i;
+        while i < lines.len() && lines[i].trim().is_empty() {
+            i += 1;
+        }
+        if i == start {
+            block.push(lines[i]);
+            i += 1;
+        } else if !block.is_empty() {
+            if i == lines.len() || starts_new_srt_cue(&lines[i..]) {
                 push_srt_block(&block, windows, &mut clipped)?;
                 block.clear();
+            } else {
+                block.extend_from_slice(&lines[start..i]);
             }
-        } else {
-            block.push(line);
         }
     }
     if !block.is_empty() {
@@ -134,6 +143,18 @@ fn clip_srt(text: &str, windows: &[Window]) -> Result<String, CueError> {
         }
     }
     Ok(out)
+}
+
+fn starts_new_srt_cue(lines: &[&str]) -> bool {
+    let timing = |s: &str| {
+        s.split_once("-->")
+            .is_some_and(|(l, _)| l.trim().starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let first = lines.first().map_or("", |s| s.trim());
+    timing(first)
+        || (!first.is_empty()
+            && first.bytes().all(|b| b.is_ascii_digit())
+            && lines.get(1).is_some_and(|l| timing(l)))
 }
 
 fn push_srt_block(

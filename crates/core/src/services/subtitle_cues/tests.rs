@@ -172,3 +172,40 @@ fn measured_lengths_place_later_segments() {
 
     assert!(out.contains("00:00:18,021 --> 00:00:19,021"), "{out}");
 }
+
+#[test]
+fn blank_line_inside_an_srt_cue_stays_in_that_cue() {
+    let input = "1\n00:00:01,000 --> 00:00:02,000\nfirst\n\nsecond\n\n\
+                 2\n00:00:03,000 --> 00:00:04,000\nB\n";
+
+    let out = clip_cues(input, CueFormat::Srt, &[seg(0, 10)]).unwrap();
+
+    assert_eq!(
+        out,
+        "1\n00:00:01,000 --> 00:00:02,000\nfirst\n\nsecond\n\n\
+         2\n00:00:03,000 --> 00:00:04,000\nB\n"
+    );
+}
+
+#[test]
+fn a_number_or_arrow_after_a_blank_line_is_still_cue_text() {
+    let input = "1\n00:00:01,000 --> 00:00:02,000\nthe year\n\n2024\n\nleft --> right\n";
+
+    let out = clip_cues(input, CueFormat::Srt, &[seg(0, 10)]).unwrap();
+
+    assert_eq!(out, input);
+}
+
+#[test]
+fn a_timing_line_without_an_index_still_starts_the_next_cue() {
+    let input = "00:00:01,000 --> 00:00:02,000\nA\n\nmore\n\n\
+                 00:00:03,000 --> 00:00:04,000\nB\n";
+
+    let out = clip_cues(input, CueFormat::Srt, &[seg(0, 10)]).unwrap();
+
+    assert_eq!(
+        out,
+        "1\n00:00:01,000 --> 00:00:02,000\nA\n\nmore\n\n\
+         2\n00:00:03,000 --> 00:00:04,000\nB\n"
+    );
+}
