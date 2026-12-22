@@ -3,6 +3,24 @@
 All notable changes to Video All-in-One are written here, newest first. Every version has an
 English part and a Vietnamese part; the update dialog and the GitHub Release show them.
 
+## 0.6.2
+
+### English
+
+Fixes to Settings and the version history.
+
+- The version history now scrolls, so you can read a long version and still reach the others.
+- "Follow system" and other long option names no longer spill out of their button.
+- Settings shows its title once.
+
+### Tiếng Việt
+
+Sửa lỗi ở Cài đặt và Lịch sử phiên bản.
+
+- Lịch sử phiên bản đã cuộn được: đọc bản dài vẫn xem được các bản khác.
+- "Theo hệ thống" và các tên lựa chọn dài không còn tràn ra ngoài nút.
+- Cài đặt chỉ còn một tiêu đề.
+
 ## 0.6.0
 
 ### English
