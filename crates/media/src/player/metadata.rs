@@ -19,6 +19,7 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
         bit_rate: None,
         video: None,
         audio: Vec::new(),
+        subtitles: Vec::new(),
     };
     let count: i64 = mpv.get_property("track-list/count").map_err(backend)?;
     for index in 0..count {

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat};
+use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat, SupportFile};
 use crate::services::media_planner::{plan_export, reencode_flags, ExportRequest};
 use crate::services::media_planner_fixtures::{full_info, never, plan, seg};
 
@@ -99,5 +99,61 @@ fn reencode_flags_follow_container_and_export_mode() {
     assert_eq!(
         reencode_flags(Path::new("/a.mp4"), ExportMode::Merged, &[true, true]),
         vec![true, true]
+    );
+}
+
+#[test]
+fn segment_steps_leave_subtitles_out() {
+    let planned = plan(
+        &full_info(),
+        "/in/a.mp4",
+        &[seg(0, 1_000)],
+        CutMode::Fast,
+        ExportMode::Separate,
+    )
+    .unwrap();
+    let args = planned.steps[0].args.join(std::ffi::OsStr::new(" "));
+    assert!(args.to_string_lossy().contains("-map 0 -map -0:s -c copy"));
+}
+
+#[test]
+fn concat_keeps_every_audio_track() {
+    let planned = plan(
+        &full_info(),
+        "/in/a.mp4",
+        &[seg(0, 1_000), seg(2_000, 3_000)],
+        CutMode::Fast,
+        ExportMode::Merged,
+    )
+    .unwrap();
+    let args = planned.steps[2].args.join(std::ffi::OsStr::new(" "));
+    assert!(args.to_string_lossy().contains("-map 0:v? -map 0:a?"));
+}
+
+#[test]
+fn concat_list_escapes_single_quotes() {
+    let info = full_info();
+    let segments = [seg(0, 1_000)];
+    let request = ExportRequest {
+        info: &info,
+        source: Path::new("/videos/in.mp4"),
+        segments: &segments,
+        cut: CutMode::Fast,
+        export: ExportMode::Merged,
+        format: OutputFormat::Source,
+        out_dir: Path::new("/out"),
+        stem: "it's",
+        precise_encoder: H264Encoder::X264,
+        reencode: &[],
+        job_id: None,
+    };
+    let plan = plan_export(&request, &never).unwrap();
+
+    assert_eq!(
+        plan.support_files,
+        vec![SupportFile {
+            path: PathBuf::from("/out/it's.concat.txt"),
+            contents: "file '/out/it'\\''s.piece-01.partial.mp4'\n".to_string(),
+        }]
     );
 }

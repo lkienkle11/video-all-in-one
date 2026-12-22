@@ -215,7 +215,8 @@ mod tests {
             )
             .unwrap();
             let result =
-                execute_with_failed_step(&plan, &tools, |_| {}, CancellationToken::new()).await;
+                execute_with_failed_step(&plan, None, &tools, |_| {}, CancellationToken::new())
+                    .await;
             if let Some(index) = failing_step {
                 assert!(
                     matches!(result, Err((ExecError::Verification(VerifyFailure::Duration { .. }), Some(step))) if step == index),

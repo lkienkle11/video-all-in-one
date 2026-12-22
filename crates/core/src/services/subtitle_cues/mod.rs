@@ -40,25 +40,45 @@ impl std::error::Error for CueError {}
 /// `segments` must already be normalized, sorted and non-overlapping. A leading UTF-8
 /// byte-order mark is stripped and line endings are normalized to `\n`.
 pub fn clip_cues(text: &str, format: CueFormat, segments: &[Segment]) -> Result<String, CueError> {
+    clip_cues_measured(text, format, segments, &[])
+}
+
+/// [`clip_cues`] for segments joined into one file: `measured[i]` is the real length in
+/// milliseconds of the output of segment `i`, which places the segments after it. A missing
+/// length falls back to the requested one.
+pub fn clip_cues_measured(
+    text: &str,
+    format: CueFormat,
+    segments: &[Segment],
+    measured: &[u64],
+) -> Result<String, CueError> {
+    let windows: Vec<_> = kept_windows(segments, measured).collect();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match format {
-        CueFormat::Srt => clip_srt(text, segments),
-        CueFormat::Ass => clip_ass(text, segments),
+        CueFormat::Srt => clip_srt(text, &windows),
+        CueFormat::Ass => clip_ass(text, &windows),
     }
 }
 
+/// Start, end and output offset in milliseconds.
+pub(super) type Window = (u64, u64, u64);
+
 /// The start, end and output offset in milliseconds of each segment: the output starts
 /// at 0 and each segment follows the previous one.
-pub(super) fn kept_windows(segments: &[Segment]) -> impl Iterator<Item = (u64, u64, u64)> + '_ {
-    segments.iter().scan(0u64, |offset, seg| {
+pub(super) fn kept_windows<'a>(
+    segments: &'a [Segment],
+    measured: &'a [u64],
+) -> impl Iterator<Item = Window> + 'a {
+    segments.iter().enumerate().scan(0u64, |offset, (i, seg)| {
         let window = (seg.start().0, seg.end().0, *offset);
-        *offset = offset.saturating_add(seg.len_ms());
+        let length = measured.get(i).copied().unwrap_or_else(|| seg.len_ms());
+        *offset = offset.saturating_add(length);
         Some(window)
     })
 }
 
-fn clip_to_segments(start: u64, end: u64, segments: &[Segment], mut emit: impl FnMut(u64, u64)) {
-    for (seg_start, seg_end, out_offset) in kept_windows(segments) {
+fn clip_to_segments(start: u64, end: u64, windows: &[Window], mut emit: impl FnMut(u64, u64)) {
+    for &(seg_start, seg_end, out_offset) in windows {
         let clip_start = start.max(seg_start);
         let clip_end = end.min(seg_end);
         if clip_start < clip_end {
@@ -69,14 +89,14 @@ fn clip_to_segments(start: u64, end: u64, segments: &[Segment], mut emit: impl F
     }
 }
 
-fn clip_srt(text: &str, segments: &[Segment]) -> Result<String, CueError> {
+fn clip_srt(text: &str, windows: &[Window]) -> Result<String, CueError> {
     let mut clipped: Vec<(u64, u64, String)> = Vec::new();
     let mut block: Vec<&str> = Vec::new();
 
     for line in text.lines() {
         if line.trim().is_empty() {
             if !block.is_empty() {
-                push_srt_block(&block, segments, &mut clipped)?;
+                push_srt_block(&block, windows, &mut clipped)?;
                 block.clear();
             }
         } else {
@@ -84,7 +104,7 @@ fn clip_srt(text: &str, segments: &[Segment]) -> Result<String, CueError> {
         }
     }
     if !block.is_empty() {
-        push_srt_block(&block, segments, &mut clipped)?;
+        push_srt_block(&block, windows, &mut clipped)?;
     }
 
     if clipped.is_empty() {
@@ -115,7 +135,7 @@ fn clip_srt(text: &str, segments: &[Segment]) -> Result<String, CueError> {
 
 fn push_srt_block(
     block: &[&str],
-    segments: &[Segment],
+    windows: &[Window],
     clipped: &mut Vec<(u64, u64, String)>,
 ) -> Result<(), CueError> {
     let (timing, body_lines) = if block[0].contains("-->") {
@@ -131,7 +151,7 @@ fn push_srt_block(
     let end = parse_srt_timestamp(end_text)?;
     let body = body_lines.join("\n");
 
-    clip_to_segments(start, end, segments, |out_start, out_end| {
+    clip_to_segments(start, end, windows, |out_start, out_end| {
         clipped.push((out_start, out_end, body.clone()));
     });
     Ok(())
@@ -203,7 +223,7 @@ fn parse_ass_events_format(payload: &str) -> Option<AssEventsFormat> {
     })
 }
 
-fn clip_ass(text: &str, segments: &[Segment]) -> Result<String, CueError> {
+fn clip_ass(text: &str, windows: &[Window]) -> Result<String, CueError> {
     let mut kept_lines: Vec<String> = Vec::new();
     let mut dialogues: Vec<(u64, u64, String)> = Vec::new();
     let mut in_events = false;
@@ -235,7 +255,7 @@ fn clip_ass(text: &str, segments: &[Segment]) -> Result<String, CueError> {
                     if insert_at.is_none() {
                         insert_at = Some(kept_lines.len());
                     }
-                    push_ass_dialogue(line, kind, rest, events_format, segments, &mut dialogues)?;
+                    push_ass_dialogue(line, kind, rest, events_format, windows, &mut dialogues)?;
                     continue;
                 }
             }
@@ -263,7 +283,7 @@ fn push_ass_dialogue(
     kind: &str,
     rest: &str,
     format: AssEventsFormat,
-    segments: &[Segment],
+    windows: &[Window],
     dialogues: &mut Vec<(u64, u64, String)>,
 ) -> Result<(), CueError> {
     let ws_len = rest.len() - rest.trim_start_matches(' ').len();
@@ -278,7 +298,7 @@ fn push_ass_dialogue(
     let start = parse_ass_timestamp(fields[format.start_idx])?;
     let end = parse_ass_timestamp(fields[format.end_idx])?;
 
-    clip_to_segments(start, end, segments, |out_start, out_end| {
+    clip_to_segments(start, end, windows, |out_start, out_end| {
         let mut rebuilt = String::with_capacity(line.len());
         rebuilt.push_str(prefix);
         for (i, field) in fields.iter().enumerate() {

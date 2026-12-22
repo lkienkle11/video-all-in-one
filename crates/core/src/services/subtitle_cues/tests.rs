@@ -161,3 +161,14 @@ fn ass_output_is_ordered_by_output_time() {
     );
     assert_eq!(out.trim_end(), expected.trim_end());
 }
+
+#[test]
+fn measured_lengths_place_later_segments() {
+    let input = "1\n00:00:28,000 --> 00:00:29,000\nD\n";
+    let segments = [seg(0, 10), seg(20, 30)];
+
+    let out =
+        super::clip_cues_measured(input, CueFormat::Srt, &segments, &[10_021, 10_000]).unwrap();
+
+    assert!(out.contains("00:00:18,021 --> 00:00:19,021"), "{out}");
+}

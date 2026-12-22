@@ -95,6 +95,7 @@ fn info() -> MediaInfo {
             frame_rate: None,
         }),
         audio: vec![],
+        subtitles: Vec::new(),
     }
 }
 

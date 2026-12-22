@@ -43,6 +43,7 @@ pub(crate) fn full_info() -> MediaInfo {
             channels: 2,
             sample_rate: None,
         }],
+        subtitles: Vec::new(),
     }
 }
 

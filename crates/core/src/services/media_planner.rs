@@ -149,6 +149,8 @@ pub fn plan_export(
             let mut args = common_args();
             args.extend(["-f", "concat", "-safe", "0", "-i"].map(OsString::from));
             args.push(list_path.clone().into_os_string());
+            // Without a map FFmpeg keeps only one audio track.
+            args.extend(["-map", "0:v?", "-map", "0:a?"].map(OsString::from));
             if any_reencode && ext == "mkv" && !request.info.audio.is_empty() {
                 // The pieces hold PCM: encoding the joined audio once adds no padding per piece.
                 args.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"].map(OsString::from));
@@ -338,7 +340,8 @@ fn segment_args(
             args.extend(["-movflags", "+faststart"].map(OsString::from));
         }
     } else {
-        args.extend(["-map", "0", "-c", "copy"].map(OsString::from));
+        // Subtitles are cut apart from the picture and added afterwards.
+        args.extend(["-map", "0", "-map", "-0:s", "-c", "copy"].map(OsString::from));
         if !(request.export == ExportMode::Separate && is_edit_list_container(request.source)) {
             args.extend(["-avoid_negative_ts", "make_zero"].map(OsString::from));
         }

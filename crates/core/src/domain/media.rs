@@ -26,6 +26,44 @@ pub struct AudioStream {
     pub sample_rate: Option<u32>,
 }
 
+/// One subtitle stream of a media file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleStream {
+    /// The codec name as FFprobe reports it, such as `subrip`.
+    pub codec: String,
+    /// The language tag, when the file has one.
+    pub language: Option<String>,
+    /// The title of the track, when the file has one.
+    pub title: Option<String>,
+    /// The disposition flags that are set, such as `default` or `forced`.
+    pub disposition: Vec<String>,
+}
+
+impl SubtitleStream {
+    /// Whether the cues are text, which every supported container can hold.
+    pub fn is_text(&self) -> bool {
+        matches!(
+            self.codec.as_str(),
+            "subrip" | "ass" | "ssa" | "mov_text" | "webvtt" | "text"
+        )
+    }
+
+    /// Whether the stream is a PGS bitmap stream.
+    pub fn is_pgs(&self) -> bool {
+        self.codec == "hdmv_pgs_subtitle"
+    }
+
+    /// Whether an export to a file with `extension` keeps this stream. Text goes into mp4,
+    /// mov and mkv and PGS into mkv; DVD and other bitmap subtitles are dropped.
+    pub fn is_kept_in(&self, extension: &str) -> bool {
+        match extension.to_ascii_lowercase().as_str() {
+            "mkv" => self.is_text() || self.is_pgs(),
+            "mp4" | "mov" => self.is_text(),
+            _ => false,
+        }
+    }
+}
+
 /// What the analysis found in a media file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaInfo {
@@ -41,4 +79,6 @@ pub struct MediaInfo {
     pub video: Option<VideoStream>,
     /// Every audio stream, in file order.
     pub audio: Vec<AudioStream>,
+    /// Every subtitle stream, in file order, including the ones an export drops.
+    pub subtitles: Vec<SubtitleStream>,
 }

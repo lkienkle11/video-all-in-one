@@ -309,3 +309,23 @@ fn audio_sample_rate_is_parsed_and_na_or_missing_is_none() {
     assert_eq!(info.audio[1].sample_rate, None);
     assert_eq!(info.audio[2].sample_rate, None);
 }
+
+#[test]
+fn ffprobe_lists_subtitle_streams() {
+    let info = parse_ffprobe_json(
+        r#"{"format":{"duration":"5"},"streams":[
+        {"codec_type":"audio","codec_name":"aac","channels":2},
+        {"codec_type":"subtitle","codec_name":"mov_text","disposition":{"default":1,"forced":0},
+         "tags":{"language":"eng","name":"English"}},
+        {"codec_type":"subtitle","codec_name":"dvd_subtitle"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(info.subtitles.len(), 2);
+    let first = &info.subtitles[0];
+    assert!(first.is_text() && first.is_kept_in("mp4"));
+    assert_eq!(first.language.as_deref(), Some("eng"));
+    assert_eq!(first.title.as_deref(), Some("English"));
+    assert_eq!(first.disposition, ["default"]);
+    let dvd = &info.subtitles[1];
+    assert!(!dvd.is_text() && !dvd.is_kept_in("mkv"));
+}

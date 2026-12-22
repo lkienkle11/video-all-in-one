@@ -21,6 +21,16 @@ const TICKS_PER_MS: u64 = 90;
 /// with an empty display set at time 0, without which FFmpeg moves the first picture to 0.
 /// An empty input gives an empty output.
 pub fn clip_pgs(data: &[u8], segments: &[Segment]) -> Result<Vec<u8>, CueError> {
+    clip_pgs_measured(data, segments, &[])
+}
+
+/// [`clip_pgs`] for segments joined into one file; `measured` as in
+/// [`clip_cues_measured`](crate::services::subtitle_cues::clip_cues_measured).
+pub fn clip_pgs_measured(
+    data: &[u8],
+    segments: &[Segment],
+    measured: &[u64],
+) -> Result<Vec<u8>, CueError> {
     let sets = stream::parse(data)?;
     let Some(first) = sets.first() else {
         return Ok(Vec::new());
@@ -39,7 +49,7 @@ pub fn clip_pgs(data: &[u8], segments: &[Segment]) -> Result<Vec<u8>, CueError> 
 
     let mut epoch = Epoch::default();
     let mut pending = sets.iter().peekable();
-    for (start_ms, end_ms, offset_ms) in kept_windows(segments) {
+    for (start_ms, end_ms, offset_ms) in kept_windows(segments, measured) {
         let start = ticks(start_ms)?;
         let end = ticks(end_ms)?;
         let offset = ticks(offset_ms)?;

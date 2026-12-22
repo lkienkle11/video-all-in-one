@@ -215,6 +215,11 @@ impl ExportRunner for FfmpegExportRunner {
                 max_progress = Some(clamped);
                 progress(clamped);
             };
+            let subtitles = ffmpeg::SubtitleSource {
+                source: &payload.source,
+                info: &info,
+                segments: &segments,
+            };
             if payload.export == ExportMode::Separate {
                 let mut current_plan = self
                     .plan_with_fallback(
@@ -255,6 +260,12 @@ impl ExportRunner for FfmpegExportRunner {
                             .await
                         {
                             Ok(()) => {
+                                if let Err(error) =
+                                    subtitles.add(&step.temp_output, i, &tools, &cancel).await
+                                {
+                                    let _ = staged.rollback();
+                                    return Err(execution_failure(error));
+                                }
                                 progress_state
                                     .advance(expectation.0.as_secs_f64(), &mut forward_progress);
                                 staged_steps[i] = Some(step);
@@ -344,6 +355,7 @@ impl ExportRunner for FfmpegExportRunner {
                     .await?;
                 match ffmpeg::execute_with_failed_step(
                     &current_plan,
+                    Some(subtitles),
                     &tools,
                     &mut forward_progress,
                     cancel.clone(),

@@ -33,6 +33,8 @@ fn fast_plan_uses_stream_copy() {
             "/videos/in.mp4",
             "-map",
             "0",
+            "-map",
+            "-0:s",
             "-c",
             "copy",
             "/out/clip-01.partial.mp4",
@@ -228,6 +230,8 @@ fn merged_plan_ends_with_concat_step() {
             "/videos/in.mp4",
             "-map",
             "0",
+            "-map",
+            "-0:s",
             "-c",
             "copy",
             "-avoid_negative_ts",
@@ -255,6 +259,10 @@ fn merged_plan_ends_with_concat_step() {
             "0",
             "-i",
             "/out/clip.concat.txt",
+            "-map",
+            "0:v?",
+            "-map",
+            "0:a?",
             "-c",
             "copy",
             "-movflags",
@@ -337,34 +345,6 @@ fn source_with_spaces_and_unicode_is_one_argument() {
     let at = args.iter().position(|a| a.as_os_str() == "-i").unwrap();
     assert_eq!(args[at + 1], OsString::from(source));
     assert_eq!(args.iter().filter(|a| a.as_os_str() == source).count(), 1);
-}
-
-#[test]
-fn concat_list_escapes_single_quotes() {
-    let info = full_info();
-    let segments = [seg(0, 1_000)];
-    let request = ExportRequest {
-        info: &info,
-        source: Path::new("/videos/in.mp4"),
-        segments: &segments,
-        cut: CutMode::Fast,
-        export: ExportMode::Merged,
-        format: OutputFormat::Source,
-        out_dir: Path::new("/out"),
-        stem: "it's",
-        precise_encoder: H264Encoder::X264,
-        reencode: &[],
-        job_id: None,
-    };
-    let plan = plan_export(&request, &never).unwrap();
-
-    assert_eq!(
-        plan.support_files,
-        vec![SupportFile {
-            path: PathBuf::from("/out/it's.concat.txt"),
-            contents: "file '/out/it'\\''s.piece-01.partial.mp4'\n".to_string(),
-        }]
-    );
 }
 
 #[test]

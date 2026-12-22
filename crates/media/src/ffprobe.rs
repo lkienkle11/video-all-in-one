@@ -8,7 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use vaio_core::domain::media::{AudioStream, MediaInfo, VideoStream};
+use vaio_core::domain::media::{AudioStream, MediaInfo, SubtitleStream, VideoStream};
 use vaio_core::domain::time::TimeMs;
 
 #[cfg(test)]
@@ -131,7 +131,32 @@ pub(crate) fn parse_media_info(
         bit_rate: format.and_then(|f| u64_field(f, "bit_rate")),
         video,
         audio,
+        subtitles: streams
+            .iter()
+            .filter(|s| text_field(s, "codec_type") == "subtitle")
+            .map(subtitle_stream)
+            .collect(),
     })
+}
+
+fn subtitle_stream(stream: &Value) -> SubtitleStream {
+    let tag = |key: &str| {
+        let value = stream.get("tags")?.get(key)?.as_str()?;
+        (!value.is_empty()).then(|| value.to_string())
+    };
+    let disposition = stream.get("disposition").and_then(Value::as_object);
+    SubtitleStream {
+        codec: text_field(stream, "codec_name").to_string(),
+        language: tag("language"),
+        // mp4 and mov report the track title as `name`.
+        title: tag("title").or_else(|| tag("name")),
+        disposition: disposition
+            .into_iter()
+            .flatten()
+            .filter(|(_, set)| set.as_i64() == Some(1))
+            .map(|(name, _)| name.clone())
+            .collect(),
+    }
 }
 
 /// True for a video stream that is not cover art (`disposition.attached_pic` is 1).

@@ -1,11 +1,11 @@
 //! Executes planned exports through the media process runner.
 use crate::{
-    process_runner::{run, ProcessSpec, RunError, Stream},
+    process_runner::{run, ProcessSpec, Stream},
     progress_parser::parse_progress_line,
-    verification::{self, VerifyFailure},
+    verification,
 };
 use std::{
-    fmt, io,
+    io,
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
@@ -14,10 +14,15 @@ use vaio_core::domain::tool::Tool;
 
 mod durations;
 mod encoders;
+mod error;
 mod files;
+mod subtitles;
 pub(crate) mod wav_verify;
 
 pub use encoders::{list_h264_encoders, parse_h264_encoders};
+pub use error::ExecError;
+pub(crate) use subtitles::SubtitleSource;
+pub use subtitles::{add_subtitles, SubtitleError};
 
 /// Caller-resolved executables; media does not depend on platform resolution.
 pub struct FfmpegPaths {
@@ -25,83 +30,6 @@ pub struct FfmpegPaths {
     pub ffmpeg: PathBuf,
     /// FFprobe executable.
     pub ffprobe: PathBuf,
-}
-
-/// An export failure.
-#[derive(Debug)]
-pub enum ExecError {
-    /// The caller cancelled execution.
-    Cancelled,
-    /// A final name was taken before publication.
-    OutputExists(PathBuf),
-    /// A filesystem operation failed in the named output folder.
-    Io { folder: PathBuf, source: io::Error },
-    /// FFmpeg could not start or finish.
-    Process(RunError),
-    /// FFmpeg exited unsuccessfully; `stderr_tail` is the redacted end of its error output.
-    StepFailed {
-        code: Option<i32>,
-        stderr_tail: String,
-    },
-    /// Output metadata or decoding failed validation.
-    Verification(VerifyFailure),
-    /// The plan is not a supported FFmpeg cut or concat plan.
-    InvalidPlan,
-}
-impl fmt::Display for ExecError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Cancelled => f.write_str("export cancelled"),
-            Self::OutputExists(path) => {
-                write!(f, "export name is already taken: {}", path.display())
-            }
-            Self::Io { folder, source } if source.kind() == io::ErrorKind::PermissionDenied => {
-                write!(f, "the folder is not writable: {}", folder.display())
-            }
-            Self::Io { folder, source } => write!(
-                f,
-                "export file operation failed in {}: {source}",
-                folder.display()
-            ),
-            Self::Process(e) => write!(f, "export process failed: {e}"),
-            Self::StepFailed { code, stderr_tail } if stderr_tail.trim().is_empty() => {
-                write!(f, "FFmpeg export failed (exit code {code:?})")
-            }
-            Self::StepFailed { code, stderr_tail } => write!(
-                f,
-                "FFmpeg export failed (exit code {code:?}): {}",
-                stderr_tail.trim()
-            ),
-            Self::Verification(e) => write!(f, "export verification failed: {e}"),
-            Self::InvalidPlan => f.write_str("invalid FFmpeg export plan"),
-        }
-    }
-}
-impl std::error::Error for ExecError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            Self::Process(e) => Some(e),
-            Self::Verification(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-impl From<RunError> for ExecError {
-    fn from(error: RunError) -> Self {
-        match error {
-            RunError::Cancelled => Self::Cancelled,
-            other => Self::Process(other),
-        }
-    }
-}
-impl From<VerifyFailure> for ExecError {
-    fn from(error: VerifyFailure) -> Self {
-        match error {
-            VerifyFailure::Process(RunError::Cancelled) => Self::Cancelled,
-            other => Self::Verification(other),
-        }
-    }
 }
 
 fn file_error(path: &Path, error: io::Error) -> ExecError {
@@ -129,7 +57,7 @@ pub async fn execute(
     on_progress: impl FnMut(f32),
     cancel: CancellationToken,
 ) -> Result<Vec<PathBuf>, ExecError> {
-    execute_with_failed_step(plan, tools, on_progress, cancel)
+    execute_with_failed_step(plan, None, tools, on_progress, cancel)
         .await
         .map_err(|(error, _)| error)
 }
@@ -137,6 +65,7 @@ pub async fn execute(
 /// Like [`execute`], also returning the index of the failing step when a step fails.
 pub(crate) async fn execute_with_failed_step(
     plan: &ExportPlan,
+    subtitles: Option<SubtitleSource<'_>>,
     tools: &FfmpegPaths,
     mut on_progress: impl FnMut(f32),
     cancel: CancellationToken,
@@ -145,7 +74,15 @@ pub(crate) async fn execute_with_failed_step(
     let mut created = files::Created::default();
     // Ownership is recorded only after exclusive file creation or publication.
     // Dropping the future also rolls back every file owned by this execution.
-    let result = execute_steps(plan, tools, &mut on_progress, &cancel, &mut created).await;
+    let result = execute_steps(
+        plan,
+        subtitles,
+        tools,
+        &mut on_progress,
+        &cancel,
+        &mut created,
+    )
+    .await;
     match result {
         Ok(()) => {
             created.cleanup(&plan.outputs).map_err(|e| (e, None))?;
@@ -335,6 +272,7 @@ async fn run_and_verify_step(
 
 async fn execute_steps(
     plan: &ExportPlan,
+    subtitles: Option<SubtitleSource<'_>>,
     tools: &FfmpegPaths,
     on_progress: &mut impl FnMut(f32),
     cancel: &CancellationToken,
@@ -372,6 +310,13 @@ async fn execute_steps(
         )
         .await
         .map_err(|e| (e, Some(step_index)))?;
+        // The last step of a merged plan joins the pieces of all the earlier ones.
+        if let Some(source) = subtitles.filter(|_| step_index + 1 == plan.steps.len()) {
+            source
+                .add_to_joined(&step.temp_output, &plan.steps[..step_index], tools, cancel)
+                .await
+                .map_err(|e| (e, Some(step_index)))?;
+        }
         if step.temp_output != step.final_output {
             created
                 .publish(&step.temp_output, &step.final_output)

@@ -68,6 +68,7 @@ mod tests {
             bit_rate: None,
             video,
             audio,
+            subtitles: Vec::new(),
         }
     }
 

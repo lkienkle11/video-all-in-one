@@ -1314,6 +1314,7 @@ async fn failed_retry_from_row_toast_and_repeat_export_notify_and_stay_retryable
             frame_rate: Some((30, 1)),
         }),
         audio: vec![],
+        subtitles: Vec::new(),
     };
     let segments = vec![Segment::new(TimeMs(0), TimeMs(1_000))];
 

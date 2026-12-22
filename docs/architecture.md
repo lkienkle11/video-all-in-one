@@ -65,7 +65,7 @@ crates/core/src/services/media_planner | Holds the export planner's output namin
 crates/core/src/services/subtitle_pgs | Clips PGS bitmap subtitle streams to the kept segments and shifts them onto the output timeline.
 crates/core/src/update | Parses and validates the update manifest and decides whether a newer version is offered, without I/O.
 crates/media | Implements media processing and playback integrations.
-crates/media/src/ffmpeg | Derives planned durations and owns exclusive output publication and rollback for export execution.
+crates/media/src/ffmpeg | Derives planned durations, adds the clipped subtitles and owns exclusive output publication and rollback for export execution.
 crates/media/src/frames | Extracts single PNG preview frames with FFmpeg via the shared process runner, with atomic replacement and cancellation.
 crates/media/src/player | Implements the VideoPlayer port with libmpv: a software render bridge, its render thread, stream metadata and the player type.
 crates/media/src/process_runner | Owns native process-tree cleanup and bounded, secret-redacted subprocess output decoding.
