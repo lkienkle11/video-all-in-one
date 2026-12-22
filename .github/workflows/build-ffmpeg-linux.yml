@@ -1,0 +1,95 @@
+# Builds the FFmpeg command that the Ubuntu 22.04 tests use: the same trimmed build as
+# build-ffmpeg-intel.yml. Installing it with Homebrew took 3 to 5 minutes of the job's 12.
+# It is published as an asset of the pre-release `ffmpeg-linux-<n>` (never a `v*` tag, never
+# "latest"); ci.yml downloads it, pinned by SHA-256. A test tool only: it is never shipped.
+# To rebuild, raise TAG; an existing release is never overwritten.
+name: Build FFmpeg (Ubuntu)
+
+# The push trigger exists because a workflow that only has workflow_dispatch cannot be started
+# from a branch that is not the default branch yet.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "fix/**"
+    paths:
+      - ".github/workflows/build-ffmpeg-linux.yml"
+
+permissions:
+  contents: write
+
+env:
+  FFMPEG_URL: "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+  FFMPEG_SHA256: "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+  TAG: "ffmpeg-linux-1"
+  FILE_NAME: "ffmpeg-ubuntu-x86_64-static.tar.gz"
+  NASM_URL: "https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz"
+  NASM_SHA256: "87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d"
+  LAME_URL: "https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz"
+  LAME_SHA256: "9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11"
+  X264_URL: "https://code.videolan.org/videolan/x264.git"
+  X264_REVISION: "b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Download and verify the sources
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 -o ffmpeg.tar.xz "$FFMPEG_URL"
+          curl --fail --location --retry 3 -o nasm.tar.xz "$NASM_URL"
+          curl --fail --location --retry 3 -o lame.tar.gz "$LAME_URL"
+          printf '%s  %s\n' "$FFMPEG_SHA256" ffmpeg.tar.xz "$NASM_SHA256" nasm.tar.xz "$LAME_SHA256" lame.tar.gz | sha256sum -c -
+          git init -q x264
+          git -C x264 fetch -q --depth 1 "$X264_URL" "$X264_REVISION"
+          git -C x264 checkout -q FETCH_HEAD
+          mkdir nasm lame ffmpeg
+          tar -C nasm --strip-components 1 -xf nasm.tar.xz
+          tar -C lame --strip-components 1 -xf lame.tar.gz
+          tar -C ffmpeg --strip-components 1 -xf ffmpeg.tar.xz
+      - name: Build nasm, LAME and x264
+        run: |
+          set -euo pipefail
+          out="$PWD/out"; jobs="$(nproc)"
+          (cd nasm && ./configure --prefix="$out" && make -j"$jobs" && make install) > nasm.log
+          export PATH="$out/bin:$PATH"
+          (cd lame && ./configure --prefix="$out" --disable-shared --disable-frontend --disable-decoder && make -j"$jobs" && make install) > lame.log
+          (cd x264 && ./configure --prefix="$out" --enable-static --disable-cli && make -j"$jobs" && make install) > x264.log
+      - name: Build FFmpeg
+        run: |
+          set -euo pipefail
+          out="$PWD/out"; export PATH="$out/bin:$PATH"
+          cd ffmpeg
+          PKG_CONFIG_PATH="$out/lib/pkgconfig" ./configure --prefix="$out" --pkg-config-flags=--static \
+            --extra-cflags="-I$out/include" --extra-ldflags="-L$out/lib" \
+            --disable-autodetect --enable-zlib \
+            --enable-gpl --enable-libx264 --enable-libmp3lame \
+            --disable-doc --disable-ffplay --disable-debug --disable-network \
+            --disable-encoders --disable-decoders --disable-muxers --disable-demuxers --disable-parsers \
+            --enable-encoder=libx264,libmp3lame,aac,alac,flac,pcm_s16le,pcm_s24le,pcm_f32le,mpeg1video,mpeg2video,mpeg4,mjpeg,png,bmp,rawvideo,wrapped_avframe,movtext,srt,subrip,ass,ssa,webvtt,dvdsub,dvbsub \
+            --enable-decoder=h264,hevc,mpeg1video,mpeg2video,mpeg4,mjpeg,png,bmp,rawvideo,wrapped_avframe,aac,mp3,mp3float,ac3,eac3,alac,flac,opus,vorbis,wmav2,pcm_s16le,pcm_s16be,pcm_s24le,pcm_f32le,pcm_u8,movtext,srt,subrip,ass,ssa,webvtt,dvdsub,dvbsub,pgssub \
+            --enable-muxer=mp4,mov,ipod,matroska,matroska_audio,webm,avi,mpegts,flv,wav,mp3,flac,ogg,adts,pcm_s16le,null,srt,ass,webvtt,sup,rawvideo,image2,image2pipe,md5,framemd5,framecrc,ffmetadata,h264,mpeg1video,mpeg2video \
+            --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,asf,wav,mp3,flac,ogg,aac,concat,srt,ass,webvtt,sup,vobsub,pcm_s16le,rawvideo,image2,image2pipe,image_png_pipe,image_jpeg_pipe,h264,hevc,m4v,ffmetadata \
+            --enable-parser=h264,hevc,mpeg4video,mpegvideo,mjpeg,png,aac,ac3,mpegaudio,flac,opus,vorbis,dvdsub,dvbsub
+          make -j"$(nproc)" > ../ffmpeg.log
+          make install >> ../ffmpeg.log
+      - name: Check, pack and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          encoders="$(out/bin/ffmpeg -hide_banner -encoders)"
+          grep -q libx264 <<< "$encoders"
+          grep -q libmp3lame <<< "$encoders"
+          tar -C out/bin -czf "$FILE_NAME" ffmpeg ffprobe
+          sum="$(sha256sum "$FILE_NAME" | cut -d' ' -f1)"
+          echo "SHA-256 $sum"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::the release $TAG already exists; it is never overwritten"; exit 1
+          fi
+          gh release create "$TAG" "$FILE_NAME" --prerelease --latest=false \
+            --title "FFmpeg for the Ubuntu tests" \
+            --notes "Static FFmpeg with x264 and LAME (GPL), built on ubuntu-22.04 by build-ffmpeg-linux.yml from the official sources named there. Used by CI only, never shipped. SHA-256 $sum."
