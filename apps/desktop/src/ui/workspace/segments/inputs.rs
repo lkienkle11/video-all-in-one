@@ -77,6 +77,8 @@ pub(super) struct RowView {
     pub(super) number: u64,
     pub(super) selected: bool,
     pub(super) is_short: bool,
+    /// The row's start and end, for its length label.
+    pub(super) span: (TimeMs, TimeMs),
     pub(super) start_error: Option<FieldError>,
     pub(super) end_error: Option<FieldError>,
     pub(super) preview_message: Option<(Edge, EditError)>,
@@ -147,6 +149,7 @@ pub(super) fn collect_rows(
                 number: segment.number(),
                 selected: draft.selected == Some(id),
                 is_short: segment.segment().len_ms() < 1_000,
+                span: (segment.start(), segment.end()),
                 start_error: draft.times.error(id, Edge::Start, duration),
                 end_error: draft.times.error(id, Edge::End, duration),
                 preview_message: preview_message

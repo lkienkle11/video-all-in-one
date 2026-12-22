@@ -18,7 +18,7 @@ pub enum CutMode {
 /// What container/codec format the user chose for an export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputFormat {
-    /// Stream copy keeping the source container (re-encodes to MP4 when needed in Fast mode).
+    /// Keeps an mp4, mov or mkv source container; other containers re-encode to MP4.
     #[default]
     Source,
     /// Re-encoded MP4 video + AAC audio.
@@ -51,14 +51,18 @@ impl OutputFormat {
         if self == Self::Wav {
             return "wav".to_string();
         }
-        if self == Self::Mp4 || cut == CutMode::Precise || reencode {
+        if self == Self::Mp4 || cut == CutMode::Precise {
+            return "mp4".to_string();
+        }
+        let ext = source
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| "mkv".to_string());
+        if reencode && !matches!(ext.as_str(), "mp4" | "mov" | "mkv") {
             "mp4".to_string()
         } else {
-            source
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .filter(|e| !e.is_empty())
-                .unwrap_or_else(|| "mkv".to_string())
+            ext
         }
     }
 }

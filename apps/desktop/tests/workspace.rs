@@ -1,7 +1,17 @@
+#[path = "workspace/cards.rs"]
+mod cards;
+#[path = "workspace/column_widths.rs"]
+mod column_widths;
+#[path = "workspace/empty_queue.rs"]
+mod empty_queue;
 #[path = "workspace/export_fit.rs"]
 mod export_fit;
 #[path = "workspace/failure.rs"]
 mod failure;
+#[path = "workspace/inspector.rs"]
+mod inspector;
+#[path = "workspace/remove_video.rs"]
+mod remove_video;
 mod watchdog;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -592,6 +602,7 @@ fn export_payload_json(source: &str) -> String {
         format: None,
         out_dir: PathBuf::from("/tmp/out"),
         stem: "out".into(),
+        force_reencode: false,
     }
     .to_json()
     .unwrap()
@@ -1387,7 +1398,7 @@ fn layout_for_thresholds_match_breakpoints() {
         Layout {
             toolbar_labels: true,
             details_tabs: true,
-            source_rail: false,
+            source_strip: true,
             queue_collapsed: true,
         }
     );
@@ -1396,7 +1407,7 @@ fn layout_for_thresholds_match_breakpoints() {
         Layout {
             toolbar_labels: true,
             details_tabs: false,
-            source_rail: false,
+            source_strip: false,
             queue_collapsed: false,
         }
     );
@@ -1405,7 +1416,7 @@ fn layout_for_thresholds_match_breakpoints() {
         Layout {
             toolbar_labels: false,
             details_tabs: true,
-            source_rail: true,
+            source_strip: true,
             queue_collapsed: true,
         }
     );
@@ -2702,7 +2713,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
 
                 let source_id = format!("source:{}", clip.display());
                 check_in_region(window, window_bounds, &tag, "workspace-sources", source_id);
-                if !layout.source_rail {
+                if !layout.source_strip {
                     check_in_region(window, window_bounds, &tag, "workspace-sources", "sources-title".into());
                 }
 
@@ -2779,7 +2790,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
                         panel.origin.x >= inspector.origin.x && panel.right() <= inspector.right(),
                         "{tag}: export-panel ({panel:?}) overflows inspector horizontally ({inspector:?})"
                     );
-                    for id in ["export-title", "export-cut-fast", "export-mode-separate"] {
+                    for id in ["export-title", "export-format", "export-mode-separate"] {
                         check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
                     }
                     for id in ["export-folder", "export-folder-pick", "export-stem"] {

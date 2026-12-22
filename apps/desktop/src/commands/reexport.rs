@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use vaio_core::{
     domain::{
-        export::{CutMode, ExportMode, OutputFormat},
+        export::ExportMode,
         job::{JobId, JobKind},
     },
     ports::JobStore,
@@ -15,17 +15,14 @@ use super::export::{ensure_output_dir, submit_checked, ExportCommandError, Submi
 /// A change to apply to a failed export before submitting it as a new job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reexport {
-    Precise,
+    Reencode,
     Folder(PathBuf),
 }
 
 pub fn reexport_payload(old: &ExportJobPayload, change: Reexport) -> ExportJobPayload {
     let mut payload = old.clone();
     match change {
-        Reexport::Precise => {
-            payload.cut = CutMode::Precise;
-            payload.format = Some(OutputFormat::Mp4);
-        }
+        Reexport::Reencode => payload.force_reencode = true,
         Reexport::Folder(folder) => payload.out_dir = folder,
     }
     payload

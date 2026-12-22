@@ -12,6 +12,11 @@ use crate::domain::segment::Segment;
 use crate::domain::time::TimeMs;
 use crate::domain::tool::Tool;
 
+mod exact_cut;
+mod names;
+pub use exact_cut::audio_tags;
+use names::{free_name, same_path};
+
 /// Everything the planner needs for one export.
 pub struct ExportRequest<'a> {
     /// What the analysis found in the source.
@@ -43,6 +48,10 @@ pub fn job_temp_tag(job_id: JobId) -> String {
     format!(".vaio-job{}.", job_id.0)
 }
 
+fn has_faststart(ext: &str) -> bool {
+    ext == "mp4" || ext == "mov"
+}
+
 fn temp_tag(job_id: Option<JobId>) -> String {
     job_id.map_or_else(|| ".".to_string(), job_temp_tag)
 }
@@ -55,16 +64,13 @@ fn is_edit_list_container(source: &Path) -> bool {
 }
 
 /// Decides which segments must re-encode in Fast mode given whether each starts on a keyframe.
+/// Stream copy is exact enough only for a separate mp4 or mov segment that starts on a keyframe.
 pub fn reencode_flags(source: &Path, export: ExportMode, on_keyframe: &[bool]) -> Vec<bool> {
     match export {
         ExportMode::Separate if is_edit_list_container(source) => {
-            vec![false; on_keyframe.len()]
+            on_keyframe.iter().map(|&on_key| !on_key).collect()
         }
-        ExportMode::Separate => on_keyframe.iter().map(|&on_key| !on_key).collect(),
-        ExportMode::Merged => {
-            let all_on_key = on_keyframe.iter().all(|&on_key| on_key);
-            vec![!all_on_key; on_keyframe.len()]
-        }
+        ExportMode::Separate | ExportMode::Merged => vec![true; on_keyframe.len()],
     }
 }
 
@@ -104,7 +110,7 @@ pub fn plan_export(
                 let temp_output = out_dir.join(format!("{name}{tag}partial.{ext}"));
                 steps.push(PlanStep {
                     program: Tool::Ffmpeg,
-                    args: segment_args(request, segment, reencode, &temp_output),
+                    args: segment_args(request, segment, reencode, None, &temp_output),
                     temp_output,
                     final_output: final_output.clone(),
                 });
@@ -127,12 +133,25 @@ pub fn plan_export(
                 request.source,
                 exists,
             )?;
+            // Pieces that are encoded, and audio alone, are cut to exact shares of the total.
+            let exact = request.format != OutputFormat::Wav
+                && (request.format == OutputFormat::Mp4
+                    || request.cut == CutMode::Precise
+                    || any_reencode
+                    || request.info.video.is_none());
+            let lengths = exact.then(|| exact_cut::pieces(request.info, request.segments));
             let mut pieces: Vec<PathBuf> = Vec::new();
             for (i, segment) in request.segments.iter().enumerate() {
                 let piece = out_dir.join(format!("{name}{tag}piece-{:02}.partial.{ext}", i + 1));
                 steps.push(PlanStep {
                     program: Tool::Ffmpeg,
-                    args: segment_args(request, segment, any_reencode, &piece),
+                    args: segment_args(
+                        request,
+                        segment,
+                        any_reencode,
+                        lengths.as_ref().map(|all| &all[i]),
+                        &piece,
+                    ),
                     temp_output: piece.clone(),
                     final_output: piece.clone(),
                 });
@@ -145,8 +164,14 @@ pub fn plan_export(
             let mut args = common_args();
             args.extend(["-f", "concat", "-safe", "0", "-i"].map(OsString::from));
             args.push(list_path.clone().into_os_string());
-            args.extend(["-c", "copy"].map(OsString::from));
-            if ext == "mp4" {
+            // Without a map FFmpeg keeps only one audio track.
+            args.extend(["-map", "0:v?", "-map", "0:a?"].map(OsString::from));
+            if exact {
+                args.extend(exact_cut::join_args(request.info, &ext));
+            } else {
+                args.extend(["-c", "copy"].map(OsString::from));
+            }
+            if has_faststart(&ext) {
                 args.extend(["-movflags", "+faststart"].map(OsString::from));
             } else if request.format == OutputFormat::Wav {
                 args.extend(["-rf64", "auto"].map(OsString::from));
@@ -230,63 +255,6 @@ pub fn merged_output_matches_source(
     same_path(&out_dir.join(format!("{stem}.{ext}")), source)
 }
 
-/// Returns `base` or `base (n)` for the first candidate whose derived paths are all free.
-fn free_name(
-    out_dir: &Path,
-    base: &str,
-    ext: &str,
-    piece_count: usize,
-    tag: &str,
-    source: &Path,
-    exists: &dyn Fn(&Path) -> bool,
-) -> Result<String, PlanError> {
-    if same_path(&out_dir.join(format!("{base}.{ext}")), source) {
-        return Err(PlanError::OutputEqualsSource);
-    }
-    let mut number = 1;
-    loop {
-        let name = if number == 1 {
-            base.to_string()
-        } else {
-            format!("{base} ({number})")
-        };
-        let free = derived_paths(out_dir, &name, ext, piece_count, tag)
-            .iter()
-            .all(|path| !same_path(path, source) && !exists(path));
-        if free {
-            return Ok(name);
-        }
-        number += 1;
-    }
-}
-
-/// Every path a candidate name creates: the output, its temp file and, for a merge, each piece and the concat list.
-fn derived_paths(
-    out_dir: &Path,
-    name: &str,
-    ext: &str,
-    piece_count: usize,
-    tag: &str,
-) -> Vec<PathBuf> {
-    let mut paths = vec![
-        out_dir.join(format!("{name}.{ext}")),
-        out_dir.join(format!("{name}{tag}partial.{ext}")),
-    ];
-    if piece_count > 0 {
-        paths.extend(
-            (1..=piece_count)
-                .map(|i| out_dir.join(format!("{name}{tag}piece-{i:02}.partial.{ext}"))),
-        );
-        paths.push(out_dir.join(format!("{name}{tag}concat.txt")));
-    }
-    paths
-}
-
-/// Whether two paths name the same file, ignoring case (macOS and Windows are case-insensitive by default).
-fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-}
-
 /// The arguments every FFmpeg step starts with.
 fn common_args() -> Vec<OsString> {
     [
@@ -313,6 +281,7 @@ fn segment_args(
     request: &ExportRequest<'_>,
     segment: &Segment,
     reencode: bool,
+    piece: Option<&exact_cut::Piece>,
     output: &Path,
 ) -> Vec<OsString> {
     let info = request.info;
@@ -335,7 +304,8 @@ fn segment_args(
         args.extend(["-t".into(), seconds(TimeMs(segment.len_ms()))]);
     } else {
         args.extend(["-ss".into(), seconds(segment.start())]);
-        args.extend(["-to".into(), seconds(segment.end())]);
+        let ahead = piece.map_or(0, |_| exact_cut::READ_AHEAD_MS);
+        args.extend(["-to".into(), seconds(TimeMs(segment.end().0 + ahead))]);
         args.extend(input);
     }
     if request.format == OutputFormat::Wav {
@@ -348,7 +318,11 @@ fn segment_args(
         args.push(rate.to_string().into());
         args.extend(["-ac".into(), channels.to_string().into()]);
         args.extend(["-rf64", "auto"].map(OsString::from));
-    } else if request.format == OutputFormat::Mp4 || request.cut == CutMode::Precise || reencode {
+    } else if request.format == OutputFormat::Mp4
+        || request.cut == CutMode::Precise
+        || reencode
+        || piece.is_some()
+    {
         if let Some(video) = &info.video {
             args.extend(["-map", "0:v:0", "-map", "0:a?"].map(OsString::from));
             args.extend(["-c:v"].map(OsString::from));
@@ -364,16 +338,26 @@ fn segment_args(
                     args.extend(["-b:v".into(), bitrate.to_string().into()]);
                 }
             }
+            args.extend(exact_cut::video_filter(video, piece));
             args.extend(["-pix_fmt", "yuv420p"].map(OsString::from));
         } else {
             args.extend(["-map", "0:a"].map(OsString::from));
         }
-        if !info.audio.is_empty() {
+        if let Some(piece) = piece {
+            args.extend(piece.args(info));
+        } else if !info.audio.is_empty() {
             args.extend(["-c:a", "aac", "-b:a", "192k"].map(OsString::from));
         }
-        args.extend(["-movflags", "+faststart"].map(OsString::from));
+        if output
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(has_faststart)
+        {
+            args.extend(["-movflags", "+faststart"].map(OsString::from));
+        }
     } else {
-        args.extend(["-map", "0", "-c", "copy"].map(OsString::from));
+        // Subtitles are cut apart from the picture and added afterwards.
+        args.extend(["-map", "0", "-map", "-0:s", "-c", "copy"].map(OsString::from));
         if !(request.export == ExportMode::Separate && is_edit_list_container(request.source)) {
             args.extend(["-avoid_negative_ts", "make_zero"].map(OsString::from));
         }
@@ -398,3 +382,7 @@ fn concat_list(pieces: &[PathBuf]) -> String {
 #[cfg(all(test, unix))]
 #[path = "media_planner_encoder_tests.rs"]
 mod encoder_tests;
+
+#[cfg(all(test, unix))]
+#[path = "media_planner/exact_tests.rs"]
+mod exact_tests;

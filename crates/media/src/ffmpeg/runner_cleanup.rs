@@ -80,6 +80,10 @@ fn is_job_temp(name: &str, tag: &str, copy_ext: &str, wav: bool) -> bool {
     if suffix == "concat.txt" {
         return true;
     }
+    // Subtitle work files are named after the output they belong to.
+    let suffix = suffix
+        .split_once(".subs")
+        .map_or(suffix, |(video, _)| video);
     let matches_extension = |ext: &str| match ext {
         "wav" => wav,
         "mp4" => true,
@@ -132,6 +136,7 @@ mod tests {
                 format,
                 out_dir: dir.0.clone(),
                 stem: "clip".into(),
+                force_reencode: false,
             };
             let temp_paths = [
                 dir.0.join("clip.vaio-job17.partial.wav"),
@@ -153,5 +158,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn subtitle_work_files_are_job_temps() {
+        let tag = job_temp_tag(JobId(17));
+        for suffix in ["partial.mkv.subs-0.sup", "partial.mkv.subs.mkv"] {
+            let name = format!("clip{tag}{suffix}");
+            assert!(is_job_temp(&name, &tag, "mkv", false), "{name}");
+        }
+        assert!(!is_job_temp(
+            &format!("clip{tag}notes.subs"),
+            &tag,
+            "mkv",
+            false
+        ));
     }
 }

@@ -3,7 +3,7 @@ use crate::splash::{window_marker, Marker};
 use crate::state::{plan_failure_notice, AppState, FailureNotice};
 use crate::ui::settings::SettingsView;
 use crate::ui::{
-    modal::{open_dynamic_modal, ModalAction},
+    modal::{open_wide_dynamic_modal, ModalAction},
     toast::{
         notify_grouped, notify_titled, FailedExports, FinishedExports, ToastCenter, ToastLevel,
     },
@@ -35,6 +35,7 @@ use vaio_media::analysis::{analyze_source, check_source, AnalyzeError};
 use vaio_platform::file_dialog::pick_video_files;
 
 pub mod details;
+mod empty;
 mod export_panel;
 pub use crate::state::{failure_action, newly_failed_sources, FailureAction, PickReexportFolder};
 pub(crate) use export_panel::ask_export_again;
@@ -44,7 +45,8 @@ mod job_queue_panel;
 pub mod layout;
 mod preview;
 mod segments;
-mod source_list;
+mod sources;
+pub(crate) use sources::file_name;
 mod timeline;
 mod toolbar;
 
@@ -55,7 +57,9 @@ pub struct WorkspaceView {
     timeline: Entity<timeline::TimelineView>,
     editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
+    thumbnails: Entity<crate::thumbnails::Thumbnails>,
     queue_collapsed_override: Option<bool>,
+    queue_height: Option<Pixels>,
     queue_scroll: ScrollHandle,
     reveal_job: Option<(JobId, Option<Bounds<Pixels>>)>,
     focus: FocusHandle,
@@ -66,6 +70,9 @@ pub struct WorkspaceView {
     /// How many successes of this session already had a toast.
     reported_finished: usize,
     cancel: CancellationToken,
+    /// The analysis tokens of each path; removing the source cancels them.
+    probes: HashMap<PathBuf, Vec<CancellationToken>>,
+    source_focus: HashMap<PathBuf, sources::SourceFocus>,
     _subscriptions: Vec<Subscription>,
 }
 impl WorkspaceView {
@@ -100,7 +107,9 @@ impl WorkspaceView {
             settings.diagnostics_state = Some(state.downgrade());
         });
         ToastCenter::set_language(window, settings.read(cx).language(), cx);
+        let (thumbnails, observe_thumbs) = sources::thumbnails(&state, &settings, window, cx);
         let subscriptions = vec![
+            observe_thumbs,
             cx.observe_in(&state, window, |view, _, window, cx| {
                 view.report_job_results(window, cx);
                 cx.notify();
@@ -125,7 +134,9 @@ impl WorkspaceView {
             timeline,
             editor,
             export,
+            thumbnails,
             queue_collapsed_override: None,
+            queue_height: None,
             queue_scroll: ScrollHandle::new(),
             reveal_job: None,
             focus,
@@ -134,6 +145,8 @@ impl WorkspaceView {
             old_finished,
             reported_finished: 0,
             cancel: CancellationToken::new(),
+            probes: HashMap::new(),
+            source_focus: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -161,6 +174,8 @@ impl WorkspaceView {
         let state = self.state.read(cx);
         let tools = state.tools();
         let cancel = self.cancel.child_token();
+        let probe = cancel.clone();
+        self.track_probe(&path, probe.clone());
         let source = path.clone();
         let analysis = state.runtime().spawn(async move {
             let probe_failed = |message: String| (message, Text::SourceErrorProbeFailed);
@@ -192,11 +207,16 @@ impl WorkspaceView {
                 .await
                 .map_err(|error| (error.to_string(), Text::SourceErrorProbeFailed))
                 .and_then(|result| result);
+            if probe.is_cancelled() {
+                // Removed while it was analysed: neither the list nor the preview changes.
+                return result.map_err(|(message, _)| message);
+            }
             let _ = view.update_in(cx, |view, window, cx| match &result {
                 Ok(info) => {
                     view.state.update(cx, |state, cx| {
                         state.add_source(path.clone(), info.clone(), cx)
                     });
+                    view.ensure_source_focus(&path, cx);
                     view.preview
                         .update(cx, |preview, cx| preview.load(path, window, cx));
                 }
@@ -204,12 +224,6 @@ impl WorkspaceView {
             });
             result.map_err(|(message, _)| message)
         })
-    }
-    fn select_source(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.state
-            .update(cx, |state, cx| state.select(path.clone(), cx));
-        self.preview
-            .update(cx, |preview, cx| preview.load(path, window, cx));
     }
     /// Tells the user which file could not be opened and why, as an error toast.
     fn show_source_error(
@@ -275,16 +289,11 @@ impl WorkspaceView {
     }
     fn open_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.settings.clone();
-        open_dynamic_modal(window, cx, self.settings.clone(), move |cx| {
+        open_wide_dynamic_modal(window, cx, self.settings.clone(), move |cx| {
             let language = settings.read(cx).language();
-            (
-                tr(language, Text::SettingsTitle).into(),
-                vec![ModalAction::new(
-                    "settings-close",
-                    tr(language, Text::Close),
-                    |_, _| true,
-                )],
-            )
+            let close = ModalAction::new("settings-close", tr(language, Text::Close), |_, _| true)
+                .primary();
+            (tr(language, Text::SettingsTitle).into(), vec![close])
         });
     }
     fn prompt_for_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -319,14 +328,57 @@ impl Render for WorkspaceView {
         let rem = window.rem_size();
         let (layout, width_rem, _) = layout::window_metrics(window);
         let (source_rem, details_rem) = layout::column_defaults_rem(width_rem, layout);
-        let source_range = if layout.source_rail {
-            rem * 4. ..rem * 4.
-        } else {
-            rem * 10. ..rem * 28.
-        };
+        let top_range = layout::top_range(layout, rem);
         let queue_collapsed = self
             .queue_collapsed_override
             .unwrap_or(layout.queue_collapsed);
+        let top_strip = layout
+            .source_strip
+            .then(|| sources::render(self, layout, window, cx).into_any_element());
+        let main_area = div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
+            v_resizable("workspace-vertical")
+                .child(
+                    resizable_panel().size_range(top_range).child(
+                        h_resizable(if layout.source_strip {
+                            "workspace-horizontal-strip"
+                        } else {
+                            "workspace-horizontal"
+                        })
+                        .when(!layout.source_strip, |this| {
+                            let panel = resizable_panel()
+                                .size(rem * source_rem)
+                                .size_range(rem * 10. ..rem * 28.)
+                                .child(sources::render(self, layout, window, cx));
+                            this.child(panel)
+                        })
+                        .child(
+                            resizable_panel()
+                                .size_range(rem * 16. ..rem * 1000.)
+                                .child(self.preview.clone()),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(rem * details_rem)
+                                .size_range(rem * 14. ..rem * 28.)
+                                .child(details::render(self, layout, window, cx)),
+                        ),
+                    ),
+                )
+                .child(timeline::panel(
+                    self.timeline.clone(),
+                    layout.queue_collapsed,
+                ))
+                .when(!queue_collapsed, |this| {
+                    let q = job_queue_panel::render(self, queue_collapsed, window, cx);
+                    this.child(
+                        resizable_panel()
+                            .size(rem * 10.)
+                            .size_range(rem * 6. ..rem * 24.)
+                            .child(q),
+                    )
+                }),
+        );
+        let body = empty::wrap_body(self, top_strip, main_area, queue_collapsed, window, cx);
         timeline::delete::wire(div(), &self.focus, cx)
             .size_full()
             .flex()
@@ -334,60 +386,13 @@ impl Render for WorkspaceView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(toolbar::render(self, layout, window, cx))
-            .child(
-                div().flex_1().min_h_0().min_w_0().child(
-                    v_resizable("workspace-vertical")
-                        .child(
-                            resizable_panel().size_range(rem * 12. ..rem * 1000.).child(
-                                h_resizable("workspace-horizontal")
-                                    .child(
-                                        resizable_panel()
-                                            .size(rem * source_rem)
-                                            .size_range(source_range)
-                                            .child(source_list::render(self, layout, cx)),
-                                    )
-                                    .child(
-                                        resizable_panel()
-                                            .size_range(rem * 16. ..rem * 1000.)
-                                            .child(self.preview.clone()),
-                                    )
-                                    .child(
-                                        resizable_panel()
-                                            .size(rem * details_rem)
-                                            .size_range(rem * 14. ..rem * 28.)
-                                            .child(details::render(self, layout, window, cx)),
-                                    ),
-                            ),
-                        )
-                        .child(timeline::panel(
-                            self.timeline.clone(),
-                            layout.queue_collapsed,
-                        ))
-                        .when(!queue_collapsed, |this| {
-                            this.child(
-                                resizable_panel()
-                                    .size(rem * 10.)
-                                    .size_range(rem * 6. ..rem * 24.)
-                                    .child(job_queue_panel::render(self, queue_collapsed, cx)),
-                            )
-                        }),
-                ),
-            )
+            .child(body)
             .when(queue_collapsed, |this| {
-                this.child(div().h(rem * 3.).child(job_queue_panel::render(
-                    self,
-                    queue_collapsed,
-                    cx,
-                )))
+                let q = job_queue_panel::render(self, queue_collapsed, window, cx);
+                this.child(div().min_h(gpui_kit::px(48.)).flex_shrink_0().child(q))
             })
             .child(ToastCenter::for_window(window, cx))
             // Last, so that nothing in the workspace covers it.
             .children(window_marker(cx, Marker::Main))
     }
-}
-
-/// The file name of `path`, or the whole path when it has none.
-pub(crate) fn file_name(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    name.to_string_lossy().into_owned()
 }

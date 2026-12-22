@@ -823,6 +823,7 @@ fn a_failed_job_toast_names_the_video_and_gives_the_kind_specific_reason(cx: &mu
             format: None,
             out_dir: "/tmp".into(),
             stem: "clip".into(),
+            force_reencode: false,
         }
         .to_json()
         .unwrap(),
@@ -868,6 +869,7 @@ fn a_failed_job_toast_has_the_kind_specific_reason_when_events_arrive_in_the_sch
         format: None,
         out_dir: "/tmp".into(),
         stem: "clip".into(),
+        force_reencode: false,
     }
     .to_json()
     .unwrap();
@@ -967,6 +969,7 @@ fn one_new_failure_is_named_even_when_an_old_failed_job_is_in_the_history(cx: &m
             format: None,
             out_dir: "/tmp".into(),
             stem: "Family".into(),
+            force_reencode: false,
         }
         .to_json()
         .unwrap(),

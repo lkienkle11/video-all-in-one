@@ -150,6 +150,7 @@ fn set_from_preview_saves_the_shown_frame_not_the_pending_target(cx: &mut TestAp
             bit_rate: None,
             video: None,
             audio: vec![],
+            subtitles: Vec::new(),
         };
         state.update(cx, |s, cx| s.add_source(path.clone(), info, cx));
         let id = state.update(cx, |s, cx| {

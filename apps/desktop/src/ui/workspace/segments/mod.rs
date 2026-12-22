@@ -371,16 +371,6 @@ impl Render for SegmentEditor {
                 )
             })
             .children(rows)
-            .when(!compact, |this| {
-                this.child(
-                    text_node(
-                        "segment-preview-hint",
-                        tr(language, Text::SegmentSetFromPreviewHint),
-                    )
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground),
-                )
-            })
             .child(
                 Button::new("segment-add")
                     .small()

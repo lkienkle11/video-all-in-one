@@ -196,6 +196,15 @@ pub(super) fn fitted_folder_text(full_path: SharedString) -> impl IntoElement {
 }
 
 /// Returns the dotted output extension shown next to the stem, matching `media_planner`.
+/// Whether a source with this file extension is saved as MP4 instead of in its own container.
+pub(super) fn needs_mp4_container(source: &Path) -> bool {
+    let ext = source
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    !matches!(ext.as_str(), "" | "mp4" | "mov" | "mkv")
+}
+
 pub(super) fn output_extension(
     source: Option<&Path>,
     cut: CutMode,

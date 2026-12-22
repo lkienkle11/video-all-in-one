@@ -1,0 +1,9 @@
+/* Cửa sổ vừa và tablet ngang (<1100px). */
+@container app (max-width:1099px){
+ .app{grid-template-columns:minmax(0,1fr) 19rem;grid-template-rows:3.25rem auto minmax(0,1fr) 8rem 2.75rem;grid-template-areas:"top top" "lib lib" "view insp" "time insp" "queue queue"}
+ .lib{border-right:0;border-bottom:1px solid var(--border)}
+ .lib h2{display:none}
+ .rows{flex-direction:row;padding:.5rem;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity}
+ .card{width:15.5rem;scroll-snap-align:start}
+ .empty{grid-row:2/5}
+}

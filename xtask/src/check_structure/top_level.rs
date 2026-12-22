@@ -19,6 +19,7 @@ pub(super) fn check(root: &Path, out: &mut Vec<Violation>) {
                         | "tests"
                         | "scripts"
                         | "spikes"
+                        | "easy_mindmap_knowledge"
                 )
             {
                 add(
@@ -42,6 +43,18 @@ mod tests {
         let root = fixture();
         fs::create_dir(root.join("strange")).unwrap();
         assert!(has(
+            &root,
+            &metadata("vaio-core", &[]),
+            &map(),
+            Rule::UnknownTopLevelDir
+        ));
+    }
+
+    #[test]
+    fn knowledge_dir_is_allowed() {
+        let root = fixture();
+        fs::create_dir(root.join("easy_mindmap_knowledge")).unwrap();
+        assert!(!has(
             &root,
             &metadata("vaio-core", &[]),
             &map(),

@@ -63,6 +63,9 @@ pub struct ExportJobPayload {
     pub out_dir: PathBuf,
     /// User-selected output name without an extension.
     pub stem: String,
+    /// Re-encodes every segment in the chosen format; older stored jobs omit it.
+    #[serde(default)]
+    pub force_reencode: bool,
 }
 impl ExportJobPayload {
     /// Returns the effective output format (`None` + Precise -> `Mp4`, `None` + Fast -> `Source`).
@@ -108,5 +111,6 @@ mod tests {
         let fast = ExportJobPayload::from_json(fast_json).unwrap();
         assert_eq!(precise.output_format(), OutputFormat::Mp4);
         assert_eq!(fast.output_format(), OutputFormat::Source);
+        assert!(!precise.force_reencode && !fast.force_reencode);
     }
 }

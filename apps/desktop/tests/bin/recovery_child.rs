@@ -49,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             format: None,
             out_dir,
             stem: "crash".into(),
+            force_reencode: false,
         }
         .to_json()?;
         let id = scheduler.submit(NewJob {

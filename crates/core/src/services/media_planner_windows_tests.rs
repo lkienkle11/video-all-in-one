@@ -26,7 +26,10 @@ fn info() -> MediaInfo {
             codec: "aac".to_string(),
             channels: 2,
             sample_rate: None,
+            title: None,
+            language: None,
         }],
+        subtitles: Vec::new(),
     }
 }
 
@@ -75,9 +78,12 @@ fn a_rooted_path_without_a_drive_is_not_absolute() {
 }
 
 #[test]
-fn output_equal_to_source_ignoring_case_is_rejected() {
+fn output_equal_to_source_ignoring_case_takes_a_number() {
     let result = plan(r"C:\OUT\CLIP-01.MP4", r"C:\out", &|_| false);
-    assert_eq!(result, Err(PlanError::OutputEqualsSource));
+    assert_eq!(
+        result.unwrap().outputs,
+        vec![PathBuf::from(r"C:\out\clip-01 (2).mp4")]
+    );
 }
 
 #[test]

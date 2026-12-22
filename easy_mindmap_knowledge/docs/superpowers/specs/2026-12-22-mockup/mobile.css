@@ -1,0 +1,46 @@
+/* Tablet dọc và điện thoại. Tách riêng để dùng cho bản mobile sau này: chỉ cần desktop.css + file này. */
+@container app (max-width:899px){
+ .app{grid-template-columns:minmax(0,1fr);grid-template-rows:3.25rem auto 34cqh auto minmax(0,1fr);grid-template-areas:"top" "lib" "view" "time" "insp"}
+ .view{padding:.5rem .75rem 0}
+ .time-p{padding:.35rem .75rem .5rem}
+ .time-p header,.ticks{display:none}
+ .strip{flex:none;height:3rem}
+ .insp{border-left:0;border-top:1px solid var(--border)}
+ .tabs{display:grid;grid-template-columns:repeat(3,1fr);padding:0 .75rem;border-bottom:1px solid var(--border);flex:none}
+ .tabs button{background:transparent;border-radius:0;border-bottom:2px solid transparent;min-height:2.75rem;color:var(--muted);padding:0}
+ .tabs button[aria-selected=true]{color:var(--text);border-bottom-color:var(--accent);font-weight:650}
+ .pane{display:none!important}
+ .pane.on{display:flex!important}
+ .pane>header h2{display:none}
+ .queuebar{display:none}
+ .action{padding-bottom:max(.6rem,env(safe-area-inset-bottom))}
+ .empty{grid-row:2/6}
+}
+@container app (max-width:899px){.toast{bottom:auto;top:3.75rem}}
+@container app (max-width:599px){
+ button,input[type=text],select{min-height:2.75rem}
+ input[type=text],select{font-size:16px!important}
+ button.icon{width:2.75rem}
+ .brand span{display:none}
+ .top .add span{display:none}
+ .app{grid-template-rows:3.5rem auto 27cqh auto minmax(0,1fr)}
+ .top{height:3.5rem}
+ .card{width:13.5rem}
+ .thumb{width:3.5rem}
+ .card .rm{min-height:2.75rem;width:2.75rem;top:50%;translate:0 -50%;right:0}
+ .card .pick{padding-right:2.75rem}
+ .transport [data-skip]{display:none}
+ .seg{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+@container app (max-width:599px){
+ .scrim{align-items:flex-end;padding:0}
+ .dlg,.dlg.big{width:100%;max-height:92%;border-radius:22px 22px 0 0;border-width:1px 0 0}
+ .grab{display:block;width:2.5rem;height:4px;border-radius:2px;background:var(--border);margin:.5rem auto 0;flex:none}
+ .dlg .foot{flex-direction:column-reverse;padding-bottom:max(1.25rem,env(safe-area-inset-bottom))}
+ .dlg .foot button{flex:none;width:100%}
+}
+@container app (max-width:599px){.ticket{grid-template-columns:minmax(0,1fr)}.poster{min-height:8rem}.ticket .body{border-left:0;border-top:2px dashed var(--border)}}
+@container app (max-height:660px) and (max-width:899px){
+ .app{grid-template-rows:3.25rem auto 29cqh 0 minmax(0,1fr)}
+ .time-p{display:none}
+}

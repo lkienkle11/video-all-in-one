@@ -37,6 +37,7 @@ impl VideoPlayer for FakePlayer {
             bit_rate: None,
             video: None,
             audio: vec![],
+            subtitles: Vec::new(),
         })
     }
     fn play(&mut self) {

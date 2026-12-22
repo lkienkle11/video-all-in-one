@@ -8,7 +8,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use vaio_core::domain::media::{AudioStream, MediaInfo, VideoStream};
+use vaio_core::domain::media::{AudioStream, MediaInfo, SubtitleStream, VideoStream};
 use vaio_core::domain::time::TimeMs;
 
 #[cfg(test)]
@@ -110,6 +110,8 @@ pub(crate) fn parse_media_info(
             codec: text_field(s, "codec_name").to_string(),
             channels: u32_field(s, "channels"),
             sample_rate: u32_opt_field(s, "sample_rate"),
+            title: title_tag(s),
+            language: tag(s, "language"),
         })
         .collect();
 
@@ -131,7 +133,38 @@ pub(crate) fn parse_media_info(
         bit_rate: format.and_then(|f| u64_field(f, "bit_rate")),
         video,
         audio,
+        subtitles: streams
+            .iter()
+            .filter(|s| text_field(s, "codec_type") == "subtitle")
+            .map(subtitle_stream)
+            .collect(),
     })
+}
+
+/// A tag of a stream that has a value.
+fn tag(stream: &Value, key: &str) -> Option<String> {
+    let value = stream.get("tags")?.get(key)?.as_str()?;
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// The track title; mp4 and mov report it as `name`.
+fn title_tag(stream: &Value) -> Option<String> {
+    tag(stream, "title").or_else(|| tag(stream, "name"))
+}
+
+fn subtitle_stream(stream: &Value) -> SubtitleStream {
+    let disposition = stream.get("disposition").and_then(Value::as_object);
+    SubtitleStream {
+        codec: text_field(stream, "codec_name").to_string(),
+        language: tag(stream, "language"),
+        title: title_tag(stream),
+        disposition: disposition
+            .into_iter()
+            .flatten()
+            .filter(|(_, set)| set.as_i64() == Some(1))
+            .map(|(name, _)| name.clone())
+            .collect(),
+    }
 }
 
 /// True for a video stream that is not cover art (`disposition.attached_pic` is 1).

@@ -142,6 +142,7 @@ pub(crate) fn request_payload(
         format: Some(options.format),
         out_dir: options.out_dir.clone(),
         stem: options.stem.clone(),
+        force_reencode: false,
     }
 }
 
@@ -153,36 +154,24 @@ pub fn plan_export_job(
     options: &ExportOptions,
 ) -> Result<PlannedExport, ExportCommandError> {
     let segments = normalize(rows, info.duration).map_err(ExportCommandError::Segments)?;
-    let exists = |path: &Path| path.exists();
-    let plan_with = |reencode: &[bool]| {
-        plan_export(
-            &ExportRequest {
-                info,
-                source,
-                segments: &segments,
-                cut: options.cut,
-                export: options.mode,
-                format: options.format,
-                out_dir: &options.out_dir,
-                stem: &options.stem,
-                // This request only validates the options; the runner picks the real encoder.
-                precise_encoder: H264Encoder::OpenH264,
-                reencode,
-                job_id: None,
-            },
-            &exists,
-        )
-    };
-    match plan_with(&[]) {
-        Ok(_) => {}
-        Err(PlanError::OutputEqualsSource)
-            if options.format == OutputFormat::Source && info.video.is_some() =>
-        {
-            let reencoded = vec![true; segments.len()];
-            plan_with(&reencoded).map_err(ExportCommandError::Plan)?;
-        }
-        Err(error) => return Err(ExportCommandError::Plan(error)),
-    }
+    plan_export(
+        &ExportRequest {
+            info,
+            source,
+            segments: &segments,
+            cut: options.cut,
+            export: options.mode,
+            format: options.format,
+            out_dir: &options.out_dir,
+            stem: &options.stem,
+            // This request only validates the options; the runner picks the real encoder.
+            precise_encoder: H264Encoder::OpenH264,
+            reencode: &[],
+            job_id: None,
+        },
+        &|path: &Path| path.exists(),
+    )
+    .map_err(ExportCommandError::Plan)?;
     if options.out_dir.exists() && !options.out_dir.is_dir() {
         return Err(ExportCommandError::OutputNotDirectory(
             options.out_dir.clone(),

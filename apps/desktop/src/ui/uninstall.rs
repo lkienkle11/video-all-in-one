@@ -10,7 +10,7 @@ use super::{
 };
 use crate::app::data_base;
 use gpui_kit::{
-    component::{checkbox::Checkbox, StyledExt},
+    component::{checkbox::Checkbox, ActiveTheme, StyledExt},
     div,
     prelude::*,
     App, IntoElement, RenderOnce, Window,
@@ -82,7 +82,7 @@ pub fn open(
         cx,
         tr(language, Text::UninstallTitle).into(),
         body,
-        vec![cancel.clone(), confirm],
+        vec![cancel.clone(), confirm.danger()],
         Some(cancel),
     );
 }
@@ -95,25 +95,28 @@ struct UninstallBody {
 }
 
 impl RenderOnce for UninstallBody {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let language = self.language;
         let delete_data = self.delete_data.clone();
         div()
             .v_flex()
             .gap_3()
-            .child(label(
-                "uninstall-body",
-                tr(language, Text::UninstallConfirmBody),
-            ))
+            .child(
+                label("uninstall-body", tr(language, Text::UninstallConfirmBody))
+                    .text_color(cx.theme().muted_foreground),
+            )
             .when(self.running > 0, |this| {
-                this.child(label(
-                    "uninstall-running",
-                    tr_fmt(
-                        language,
-                        Text::UninstallRunningJobs,
-                        &[&self.running.to_string()],
-                    ),
-                ))
+                this.child(
+                    label(
+                        "uninstall-running",
+                        tr_fmt(
+                            language,
+                            Text::UninstallRunningJobs,
+                            &[&self.running.to_string()],
+                        ),
+                    )
+                    .text_color(cx.theme().warning),
+                )
             })
             .child(
                 Checkbox::new("uninstall-delete-data")

@@ -149,7 +149,12 @@ impl ExportRunner for FfmpegExportRunner {
             }
             let info = parse_ffprobe_json(&json).map_err(probe_error)?;
             let segments = normalize_segments(&payload, &info)?;
-            let reencode = if needs_keyframe_probe(&payload, &info) {
+            // An audio-only source has no frames to keep exact, so it stays a stream copy.
+            let video_copy =
+                payload.output_format() == OutputFormat::Source && info.video.is_some();
+            let reencode = if video_copy && payload.force_reencode {
+                vec![true; segments.len()]
+            } else if video_copy && needs_keyframe_probe(&payload) {
                 let keys = source_keyframes(&payload.source, &tools, cancel.clone())
                     .await
                     .map_err(|error| match error {
@@ -175,6 +180,12 @@ impl ExportRunner for FfmpegExportRunner {
                     })
                     .collect();
                 reencode_flags(&payload.source, payload.export, &on_keyframe)
+            } else if video_copy {
+                reencode_flags(
+                    &payload.source,
+                    payload.export,
+                    &vec![false; segments.len()],
+                )
             } else {
                 Vec::new()
             };
@@ -204,6 +215,11 @@ impl ExportRunner for FfmpegExportRunner {
                 max_progress = Some(clamped);
                 progress(clamped);
             };
+            let subtitles = ffmpeg::SubtitleSource {
+                source: &payload.source,
+                info: &info,
+                segments: &segments,
+            };
             if payload.export == ExportMode::Separate {
                 let mut current_plan = self
                     .plan_with_fallback(
@@ -215,7 +231,6 @@ impl ExportRunner for FfmpegExportRunner {
                         },
                         &mut (&mut encoder, &mut reencode),
                         &[],
-                        cancel.clone(),
                     )
                     .await?;
                 let expectations = ffmpeg::step_expectations(&current_plan, &tools, &cancel)
@@ -245,6 +260,12 @@ impl ExportRunner for FfmpegExportRunner {
                             .await
                         {
                             Ok(()) => {
+                                if let Err(error) =
+                                    subtitles.add(&step.temp_output, i, &tools, &cancel).await
+                                {
+                                    let _ = staged.rollback();
+                                    return Err(execution_failure(error));
+                                }
                                 progress_state
                                     .advance(expectation.0.as_secs_f64(), &mut forward_progress);
                                 staged_steps[i] = Some(step);
@@ -292,7 +313,6 @@ impl ExportRunner for FfmpegExportRunner {
                                         },
                                         &mut (&mut encoder, &mut reencode),
                                         &taken,
-                                        cancel.clone(),
                                     )
                                     .await
                                 {
@@ -331,11 +351,11 @@ impl ExportRunner for FfmpegExportRunner {
                         },
                         &mut (&mut encoder, &mut reencode),
                         &[],
-                        cancel.clone(),
                     )
                     .await?;
                 match ffmpeg::execute_with_failed_step(
                     &current_plan,
+                    Some(subtitles),
                     &tools,
                     &mut forward_progress,
                     cancel.clone(),

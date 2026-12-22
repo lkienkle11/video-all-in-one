@@ -53,6 +53,12 @@ impl JobStore for Stored {
         unreachable!()
     }
 }
+/// Shell lines for an FFmpeg wrapper: the stream copy of the 4-7 s cut runs to 8 s, so it fails
+/// verification whatever this FFmpeg's own rounding is.
+const OVERSHOOT_SECOND_COPY: &str = r#"case "$*" in *"-ss 4.000 -to 7.000"*"-c copy"*)
+  for a do shift; [ "$a" = 7.000 ] && a=8.000; set -- "$@" "$a"; done ;;
+esac"#;
+
 fn runner(payload: String) -> (FfmpegExportRunner, Job) {
     let job = Job::new(JobId(17), JobKind::Cut);
     let store = Arc::new(Stored(StoredJob {
@@ -211,7 +217,23 @@ impl Fixture {
             format: None,
             out_dir: self.dir.clone(),
             stem: stem.into(),
+            force_reencode: false,
         }
+    }
+}
+impl Fixture {
+    fn remuxed_to_mp4(mut self) -> Self {
+        let mp4 = self.dir.join("remuxed.mp4");
+        let result = Command::new(tools().ffmpeg)
+            .args(["-v", "error", "-nostdin", "-n", "-i"])
+            .arg(&self.source)
+            .args(["-c", "copy"])
+            .arg(&mp4)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        self.source = mp4;
+        self
     }
 }
 impl Drop for Fixture {
@@ -518,7 +540,7 @@ async fn fast_merge_off_keyframe_reencodes() {
 }
 
 #[tokio::test]
-async fn fast_separate_mkv_reencodes_to_mp4() {
+async fn fast_separate_mkv_reencodes_and_stays_mkv() {
     let f = Fixture::long_gop("mkv");
     let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "mkvsep");
     payload.segments = vec![(6_000, 21_000)];
@@ -527,7 +549,7 @@ async fn fast_separate_mkv_reencodes_to_mp4() {
         .run(&job, &mut |_| {}, CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(outputs, vec![f.dir.join("mkvsep-01.mp4")]);
+    assert_eq!(outputs, vec![f.dir.join("mkvsep-01.mkv")]);
     let info = probe_info(&outputs[0]);
     assert_eq!(info.video.as_ref().map(|v| v.codec.as_str()), Some("h264"));
     assert!(
@@ -624,10 +646,12 @@ impl Fixture {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn fast_copy_duration_mismatch_mkv_reencodes_only_failing_segment_and_never_overwrites() {
+    use std::os::unix::fs::PermissionsExt;
     // Reproduced 7.2 s case (default libx264 B-frames, copy 4-7 s).
-    let f_default = Fixture::mkv_bframes_keys_0_4_10(None);
+    let f_default = Fixture::mkv_bframes_keys_0_4_10(None).remuxed_to_mp4();
     let mut p_single = f_default.payload(CutMode::Fast, ExportMode::Separate, "single");
     p_single.segments = vec![(4_000, 7_000)];
     let (r_single, j_single) = runner(p_single.to_json().unwrap());
@@ -638,13 +662,30 @@ async fn fast_copy_duration_mismatch_mkv_reencodes_only_failing_segment_and_neve
     assert_eq!(single_out, vec![f_default.dir.join("single-01.mp4")]);
     assert!(duration(&single_out[0]).abs_diff(3_000) <= 140);
 
-    // Mixed Separate: 0-3 s copies cleanly to MKV; 4-7 s fails copy duration check and falls back to MP4 only for segment 2.
-    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    // Mixed Separate: 0-3 s copies cleanly to MP4; 4-7 s fails copy duration check and falls back to MP4 only for segment 2.
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1")).remuxed_to_mp4();
     let existing = f.dir.join("clip-02.mp4");
     fs::write(&existing, b"keep-existing").unwrap();
     let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "clip");
     payload.segments = vec![(0, 3_000), (4_000, 7_000)];
-    let (runner, job) = runner(payload.to_json().unwrap());
+    let wrapper = f.dir.join("overshoot-ffmpeg");
+    let script = format!("#!/bin/sh\n{OVERSHOOT_SECOND_COPY}\nexec ffmpeg \"$@\"\n");
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let job = Job::new(JobId(17), JobKind::Cut);
+    let store = Arc::new(Stored(StoredJob {
+        job: job.clone(),
+        payload: payload.to_json().unwrap(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+    }));
+    let runner = FfmpegExportRunner::new(
+        store,
+        FfmpegPaths {
+            ffmpeg: wrapper,
+            ffprobe: tools().ffprobe,
+        },
+    );
     let mut progress = Vec::new();
     let outputs = runner
         .run(&job, &mut |p| progress.push(p), CancellationToken::new())
@@ -652,13 +693,12 @@ async fn fast_copy_duration_mismatch_mkv_reencodes_only_failing_segment_and_neve
         .unwrap();
     assert_eq!(
         outputs,
-        vec![f.dir.join("clip-01.mkv"), f.dir.join("clip-02 (2).mp4")]
+        vec![f.dir.join("clip-01.mp4"), f.dir.join("clip-02 (2).mp4")]
     );
     assert!(duration(&outputs[0]).abs_diff(3_000) <= 140);
     assert!(duration(&outputs[1]).abs_diff(3_000) <= 140);
     assert_eq!(fs::read(&existing).unwrap(), b"keep-existing");
-    assert!(!f.dir.join("clip-02.mkv").exists());
-    assert!(!f.dir.join("clip-02.partial.mkv").exists());
+    assert!(!f.dir.join("clip-02.partial.mp4").exists());
     assert_eq!(progress.last(), Some(&1.0));
     assert!(progress
         .iter()
@@ -705,7 +745,7 @@ async fn fast_copy_duration_mismatch_mp4_2997_aac_reencodes_separate_and_merged(
 #[tokio::test]
 async fn fast_copy_duration_mismatch_without_encoder_reports_duration_failure() {
     use std::os::unix::fs::PermissionsExt;
-    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1")).remuxed_to_mp4();
     let fake_ffmpeg = f.dir.join("fake-ffmpeg");
     let real = tools();
     let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
@@ -713,7 +753,7 @@ async fn fast_copy_duration_mismatch_without_encoder_reports_duration_failure() 
         .trim()
         .to_owned();
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    printf 'Encoders:\\n ------\\n A....D aac   AAC\\n V....D mpeg4   MPEG-4 part 2\\n'\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    printf 'Encoders:\\n ------\\n A....D aac   AAC\\n V....D mpeg4   MPEG-4 part 2\\n'\n    ;;\n  *)\n    {OVERSHOOT_SECOND_COPY}\n    exec '{}' \"$@\"\n    ;;\nesac\n",
         real_path
     );
     fs::write(&fake_ffmpeg, script).unwrap();
@@ -742,9 +782,9 @@ async fn fast_copy_duration_mismatch_without_encoder_reports_duration_failure() 
         .unwrap_err();
     assert_eq!(failure.kind(), FailureKind::DurationMismatch);
     assert!(progress.iter().all(|&p| p < 1.0));
-    assert!(!f.dir.join("noenc-01.mkv").exists());
-    assert!(!f.dir.join("noenc-02.mkv").exists());
-    assert!(!f.dir.join("noenc-02.partial.mkv").exists());
+    assert!(!f.dir.join("noenc-01.mp4").exists());
+    assert!(!f.dir.join("noenc-02.mp4").exists());
+    assert!(!f.dir.join("noenc-02.partial.mp4").exists());
 }
 
 #[test]
@@ -938,7 +978,8 @@ async fn runner_uses_job_tag_in_temp_and_concat_names() {
         let logged = fs::read_to_string(&log_file).unwrap();
         let lines: Vec<&str> = logged.lines().collect();
         assert!(!lines.is_empty());
-        for line in &lines {
+        // The encoder list is a probe: it writes no file.
+        for line in lines.iter().filter(|line| !line.ends_with("-encoders")) {
             assert!(
                 line.contains(".vaio-job17."),
                 "ffmpeg invocation must use job-tagged temp/concat names: {line}"
@@ -948,7 +989,7 @@ async fn runner_uses_job_tag_in_temp_and_concat_names() {
 }
 
 #[tokio::test]
-async fn fast_merged_mkv_into_own_folder_same_stem_all_keyframes_reencodes_to_mp4() {
+async fn fast_merged_mkv_into_own_folder_same_stem_all_keyframes_reencodes_and_takes_a_number() {
     let f = Fixture::mkv_bframes_keys_0_4_10(Some("0"));
     let clip_mkv = f.dir.join("clip.mkv");
     fs::rename(&f.source, &clip_mkv).unwrap();
@@ -963,13 +1004,13 @@ async fn fast_merged_mkv_into_own_folder_same_stem_all_keyframes_reencodes_to_mp
         .await
         .unwrap();
 
-    assert_eq!(outputs, vec![f.dir.join("clip.mp4")]);
+    assert_eq!(outputs, vec![f.dir.join("clip (2).mkv")]);
     assert_eq!(fs::read(&clip_mkv).unwrap(), original);
     let info = probe_info(&outputs[0]);
     assert_eq!(info.video.as_ref().map(|v| v.codec.as_str()), Some("h264"));
     assert!(
         info.duration.0.abs_diff(6_000) <= 268,
-        "merged mp4 duration {}ms",
+        "merged duration {}ms",
         info.duration.0
     );
 }
@@ -978,12 +1019,12 @@ async fn fast_merged_mkv_into_own_folder_same_stem_all_keyframes_reencodes_to_mp
 #[tokio::test]
 async fn separate_fallback_reencodes_only_failed_cut_and_keeps_verified_cut_staged() {
     use std::os::unix::fs::PermissionsExt;
-    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1")).remuxed_to_mp4();
     let log_file = f.dir.join("ffmpeg-calls.log");
     let staged_ok = f.dir.join("staged-check.ok");
     let staged_fail = f.dir.join("staged-check.fail");
-    let staged_cut1 = f.dir.join("sepstage-01.vaio-job17.partial.mkv");
-    let final_cut1 = f.dir.join("sepstage-01.mkv");
+    let staged_cut1 = f.dir.join("sepstage-01.vaio-job17.partial.mp4");
+    let final_cut1 = f.dir.join("sepstage-01.mp4");
     let fake_ffmpeg = f.dir.join("wrap-ffmpeg");
     let real = tools();
     let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
@@ -991,7 +1032,7 @@ async fn separate_fallback_reencodes_only_failed_cut_and_keeps_verified_cut_stag
         .trim()
         .to_owned();
     let script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    ;;\n  *)\n    printf '%s\\n' \"$*\" >> '{}'\n    case \"$*\" in\n      *-c:v*)\n        if [ -f '{}' ] && [ ! -e '{}' ]; then\n          touch '{}'\n        else\n          touch '{}'\n        fi\n        ;;\n    esac\n    ;;\nesac\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    ;;\n  *)\n    printf '%s\\n' \"$*\" >> '{}'\n    case \"$*\" in\n      *-c:v*)\n        if [ -f '{}' ] && [ ! -e '{}' ]; then\n          touch '{}'\n        else\n          touch '{}'\n        fi\n        ;;\n    esac\n    ;;\nesac\n{OVERSHOOT_SECOND_COPY}\nexec '{}' \"$@\"\n",
         log_file.display(),
         staged_cut1.display(),
         final_cut1.display(),
@@ -1024,7 +1065,7 @@ async fn separate_fallback_reencodes_only_failed_cut_and_keeps_verified_cut_stag
         .unwrap();
     assert_eq!(
         outputs,
-        vec![f.dir.join("sepstage-01.mkv"), f.dir.join("sepstage-02.mp4")]
+        vec![f.dir.join("sepstage-01.mp4"), f.dir.join("sepstage-02.mp4")]
     );
     assert!(
         staged_ok.exists() && !staged_fail.exists(),
@@ -1057,7 +1098,7 @@ async fn separate_fallback_reencodes_only_failed_cut_and_keeps_verified_cut_stag
 async fn separate_fallback_rolls_back_staged_cuts_on_failure_and_cancellation() {
     use std::os::unix::fs::PermissionsExt;
     // Subcase A: cut 1 staged OK, cut 2 fails without encoder -> staged cut 1 is rolled back.
-    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let f = Fixture::mkv_bframes_keys_0_4_10(Some("1")).remuxed_to_mp4();
     let fake_no_enc = f.dir.join("noenc-ffmpeg");
     let real = tools();
     let real_ffmpeg = Command::new("which").arg(&real.ffmpeg).output().unwrap();
@@ -1065,7 +1106,7 @@ async fn separate_fallback_rolls_back_staged_cuts_on_failure_and_cancellation() 
         .trim()
         .to_owned();
     let no_enc_script = format!(
-        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    printf 'Encoders:\\n ------\\n A....D aac   AAC\\n'\n    ;;\n  *)\n    exec '{}' \"$@\"\n    ;;\nesac\n",
+        "#!/bin/sh\ncase \"$*\" in\n  *-encoders*)\n    printf 'Encoders:\\n ------\\n A....D aac   AAC\\n'\n    ;;\n  *)\n    {OVERSHOOT_SECOND_COPY}\n    exec '{}' \"$@\"\n    ;;\nesac\n",
         real_path
     );
     fs::write(&fake_no_enc, no_enc_script).unwrap();
@@ -1101,7 +1142,7 @@ async fn separate_fallback_rolls_back_staged_cuts_on_failure_and_cancellation() 
     }
 
     // Subcase B: cut 1 staged OK, cancelled during cut 2 -> staged cut 1 and cut 2 temp rolled back.
-    let f2 = Fixture::mkv_bframes_keys_0_4_10(Some("1"));
+    let f2 = Fixture::mkv_bframes_keys_0_4_10(Some("1")).remuxed_to_mp4();
     let cut2_started = f2.dir.join("cut2.started");
     let fake_slow = f2.dir.join("slow-ffmpeg");
     let slow_script = format!(
@@ -1152,7 +1193,7 @@ async fn separate_fallback_rolls_back_staged_cuts_on_failure_and_cancellation() 
 
 #[cfg(unix)]
 #[tokio::test]
-async fn fast_separate_mp4_and_mov_skip_keyframe_probe_including_collision_fallback() {
+async fn only_separate_mp4_and_mov_probe_keyframes() {
     use std::os::unix::fs::PermissionsExt;
     let real = tools();
     let real_ffprobe = Command::new("which").arg(&real.ffprobe).output().unwrap();
@@ -1160,7 +1201,7 @@ async fn fast_separate_mp4_and_mov_skip_keyframe_probe_including_collision_fallb
         .trim()
         .to_owned();
 
-    // Subcase A: Fast Separate from .mp4 skips keyframe probe.
+    // Subcase A: Fast Separate from .mp4 needs the keyframe probe.
     let f_mp4 = Fixture::long_gop("mp4");
     let forbid_frames = f_mp4.dir.join("no-show-frames-ffprobe");
     fs::write(
@@ -1189,13 +1230,13 @@ async fn fast_separate_mp4_and_mov_skip_keyframe_probe_including_collision_fallb
             ffprobe: forbid_frames.clone(),
         },
     );
-    let out_mp4 = r_mp4
+    let failed = r_mp4
         .run(&job_mp4, &mut |_| {}, CancellationToken::new())
         .await
-        .expect("Fast Separate MP4 must not probe keyframes");
-    assert_eq!(out_mp4, vec![f_mp4.dir.join("sep-01.mp4")]);
+        .unwrap_err();
+    assert_eq!(failed.kind(), FailureKind::KeyframeUnavailable);
 
-    // Subcase B: Fast Separate from .MOV with source collision skips keyframe probe and re-encodes to .mp4.
+    // Subcase B: Fast Separate from .MOV with source collision takes a number.
     let f_mov = Fixture::new();
     let mov_source = f_mov.dir.join("clip-01.MOV");
     let remux = Command::new(&real.ffmpeg)
@@ -1222,14 +1263,14 @@ async fn fast_separate_mp4_and_mov_skip_keyframe_probe_including_collision_fallb
         store_mov,
         FfmpegPaths {
             ffmpeg: real.ffmpeg.clone(),
-            ffprobe: forbid_frames.clone(),
+            ffprobe: real.ffprobe.clone(),
         },
     );
     let out_mov = r_mov
         .run(&job_mov, &mut |_| {}, CancellationToken::new())
         .await
-        .expect("Fast Separate MOV collision fallback must succeed without probing keyframes");
-    assert_eq!(out_mov, vec![f_mov.dir.join("clip-01.mp4")]);
+        .expect("Fast Separate MOV collision must take a number");
+    assert_eq!(out_mov, vec![f_mov.dir.join("clip-01 (2).mov")]);
     assert_eq!(fs::read(&mov_source).unwrap(), mov_original);
 
     // Subcase C: Fast Merged from .mkv into its own folder with the same stem skips keyframe probe.
@@ -1257,7 +1298,7 @@ async fn fast_separate_mp4_and_mov_skip_keyframe_probe_including_collision_fallb
         .run(&job_mkv, &mut |_| {}, CancellationToken::new())
         .await
         .expect("Fast Merged MKV source-collision fallback must succeed without probing keyframes");
-    assert_eq!(out_mkv, vec![f_mkv.dir.join("clip.mp4")]);
+    assert_eq!(out_mkv, vec![f_mkv.dir.join("clip (2).mkv")]);
 }
 
 #[cfg(unix)]
@@ -1271,7 +1312,7 @@ async fn fast_export_accepts_ffprobe_stderr_warnings_with_keyframes_and_rejects_
         .to_owned();
 
     // 1. Decoder warning on stderr + exit 0 + keyframes -> export succeeds.
-    let f = Fixture::long_gop("mkv");
+    let f = Fixture::long_gop("mp4");
     let warn_ok = f.dir.join("warn-ok-ffprobe");
     fs::write(
         &warn_ok,
@@ -1529,4 +1570,89 @@ async fn wav_separate_and_merge_skip_keyframe_and_encoder_probes() {
     assert_eq!(info.audio.len(), 1);
     assert_eq!(info.audio[0].codec, "pcm_s16le");
     assert!(info.duration.0.abs_diff(3_500) <= 200);
+}
+
+fn min_video_pts(path: &Path) -> f64 {
+    let output = Command::new(tools().ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+        .args(["packet=pts_time", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim_end_matches(',').parse::<f64>().ok())
+        .fold(f64::MAX, f64::min)
+}
+
+/// 40 s, 30 fps with B-frames and AAC audio, a keyframe every 5 s.
+fn keyed_every_5s(ext: &str) -> Fixture {
+    let mut f = Fixture::new();
+    f.source = f.dir.join(format!("keyed.{ext}"));
+    let result = Command::new(tools().ffmpeg)
+        .args(["-v", "error", "-nostdin", "-n"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30"])
+        .args(["-f", "lavfi", "-i", "sine=sample_rate=48000"])
+        .args(["-t", "40", "-c:v", "libx264", "-preset", "veryfast"])
+        .args(["-bf", "2", "-g", "150", "-sc_threshold", "0", "-c:a", "aac"])
+        .arg(&f.source)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    f
+}
+
+#[tokio::test]
+async fn cut_10_to_30_is_20_seconds() {
+    for ext in ["mp4", "mov", "mkv"] {
+        let f = keyed_every_5s(ext);
+        for (mode, segments, name) in [
+            (ExportMode::Separate, vec![(10_000, 30_000)], "sep-01"),
+            (ExportMode::Merged, vec![(10_000, 30_000)], "one"),
+            (
+                ExportMode::Merged,
+                (0..8).map(|i| (i * 5_000, i * 5_000 + 2_500)).collect(),
+                "many",
+            ),
+        ] {
+            let stem = name.trim_end_matches("-01");
+            let mut payload = f.payload(CutMode::Fast, mode, stem);
+            payload.segments = segments;
+            let (runner, job) = runner(payload.to_json().unwrap());
+            let outputs = runner
+                .run(&job, &mut |_| {}, CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(outputs, vec![f.dir.join(format!("{name}.{ext}"))]);
+            let actual = duration(&outputs[0]);
+            assert!(actual.abs_diff(20_000) <= 100, "{ext} {name}: {actual} ms");
+            assert!(min_video_pts(&outputs[0]) >= -0.1, "{ext} {name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn forced_reencode_replaces_a_keyframe_copy_and_keeps_the_container() {
+    let f = keyed_every_5s("mov");
+    let mut payload = f.payload(CutMode::Fast, ExportMode::Separate, "forced");
+    payload.segments = vec![(10_000, 30_000)];
+    payload.force_reencode = true;
+    let (runner, job) = runner(payload.to_json().unwrap());
+    let outputs = runner
+        .run(&job, &mut |_| {}, CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(outputs, vec![f.dir.join("forced-01.mov")]);
+    // The source has 30 fps: an exact re-encode holds 600 frames.
+    let frames = Command::new(tools().ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0", "-count_packets"])
+        .args(["-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"])
+        .arg(&outputs[0])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&frames.stdout).trim(), "600");
 }

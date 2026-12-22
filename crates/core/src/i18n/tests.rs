@@ -236,7 +236,7 @@ fn text_all_lists_every_variant_in_enum_order() {
         );
     }
     // The last variant has the highest index.
-    let highest = index(Text::InspectorVideo);
+    let highest = index(Text::UpdateNewVersion);
     assert_eq!(
         Text::ALL.len(),
         highest + 1,

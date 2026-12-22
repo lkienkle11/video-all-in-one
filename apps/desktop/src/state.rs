@@ -1,7 +1,8 @@
 //! Workspace data observed by the desktop views.
 #[path = "ui/workspace/job_queue_state.rs"]
 mod jobs;
-
+#[path = "ui/workspace/sources/remove.rs"]
+mod remove;
 pub use crate::drafts::SourceDraft;
 use crate::{
     commands::{
@@ -77,7 +78,7 @@ impl Source {
 /// Owns source selection, queue projections and the receiver task's lifetime.
 pub struct AppState {
     runtime: Handle,
-    tools: ToolPathsCell,
+    pub(crate) tools: ToolPathsCell,
     search: Option<ToolSearch>,
     sources: Vec<Source>,
     selected: Option<PathBuf>,
@@ -271,14 +272,13 @@ impl AppState {
     pub fn scheduler(&self) -> Option<&Arc<JobScheduler>> {
         self.scheduler.as_ref()
     }
-
     pub(crate) fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.sources.iter().any(|source| source.path == path) {
             self.selected = Some(path);
             cx.notify();
         }
     }
-    pub(crate) fn add_source(&mut self, path: PathBuf, info: MediaInfo, cx: &mut Context<Self>) {
+    pub fn add_source(&mut self, path: PathBuf, info: MediaInfo, cx: &mut Context<Self>) {
         self.import_revision += 1;
         let revision = self.import_revision;
         if let Some(source) = self.sources.iter_mut().find(|source| source.path == path) {

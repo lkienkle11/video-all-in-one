@@ -1229,7 +1229,6 @@ async fn export_does_not_block_the_ui_thread(cx: &mut TestAppContext) {
     let harness = open(cx, Language::English, Limits::default());
     add_source(cx, &harness, "clip.mp4").await;
     add_row(cx, &harness, 1, "0", "6");
-    click(cx, &harness, "export-cut-precise");
     click(cx, &harness, "export-button");
     let state_of = |harness: &Harness| harness.store.list().unwrap().first().map(|s| s.job.state());
     wait_until(cx, "the job to run", || {
@@ -2384,4 +2383,35 @@ async fn task25_one_pixel_jitter_on_the_playhead_does_not_scrub(cx: &mut TestApp
     })
     .unwrap();
     assert_eq!(field_value(cx, &harness, "timeline-playhead"), "00:00:00");
+}
+
+#[gpui_kit::test]
+async fn export_panel_has_no_cut_mode(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let harness = open(cx, Language::English, no_run());
+    add_source(cx, &harness, "clip.mp4").await;
+    render(cx, &harness);
+    assert!(try_find(cx, &harness, "export-mode-separate"));
+    for id in [
+        "export-cut-fast",
+        "export-cut-precise",
+        "export-cut-hint",
+        "segment-preview-hint",
+    ] {
+        assert!(!try_find(cx, &harness, id), "{id} must be gone");
+    }
+}
+
+#[test]
+fn retry_button_says_export_again() {
+    use vaio_core::i18n::{tr, Text};
+
+    assert_eq!(
+        tr(Language::English, Text::ExportFailureRetryPrecise),
+        "Export again"
+    );
+    assert_eq!(
+        tr(Language::Vietnamese, Text::ExportFailureRetryPrecise),
+        "Xuất lại"
+    );
 }

@@ -44,8 +44,8 @@ pub(super) async fn expectations(
                     .replace("'\\''", "'");
                 let &(d, t) = pieces.get(Path::new(&name)).ok_or(ExecError::InvalidPlan)?;
                 duration += d;
-                // Each piece may carry a frame/AAC padding or keyframe deviation.
-                tolerance += t;
+                // A merged video is held to the bound of one piece; WAV keeps the sum.
+                tolerance = if wav { tolerance + t } else { tolerance.max(t) };
             }
             (duration, tolerance)
         } else if wav && value(&step.args, "-t").is_some() {
@@ -61,14 +61,27 @@ pub(super) async fn expectations(
                 .ok_or(ExecError::InvalidPlan)?;
             (duration, Duration::from_millis(100))
         } else {
-            let duration = time(&step.args, "-to")?
-                .checked_sub(time(&step.args, "-ss")?)
-                .filter(|d| !d.is_zero())
-                .ok_or(ExecError::InvalidPlan)?;
+            // A piece of a merge states its share of the total; its input range reads further.
+            let duration = match value(&step.args, "-t") {
+                Some(_) => time(&step.args, "-t")?,
+                None => time(&step.args, "-to")?
+                    .checked_sub(time(&step.args, "-ss")?)
+                    .ok_or(ExecError::InvalidPlan)?,
+            };
+            if duration.is_zero() {
+                return Err(ExecError::InvalidPlan);
+            }
             let source = Path::new(value(&step.args, "-i").ok_or(ExecError::InvalidPlan)?);
             let media = probe(source, tools, cancel.clone(), false).await?;
-            // Both copy (edit-list/keyframe) and re-encoded cuts allow one source frame plus 0.1 s for mux/audio padding.
-            let tolerance = media.frame + Duration::from_millis(100);
+            let copy = step.args.windows(2).any(|a| a[0] == "-c" && a[1] == "copy");
+            let limit = Duration::from_millis(100);
+            // A copy that is off by more than one frame is re-encoded. A re-encode gets 0.1 s
+            // for audio padding, or one frame when a frame is longer than that.
+            let tolerance = match (copy, media.frame.is_zero()) {
+                (_, true) => limit,
+                (true, false) => media.frame.min(limit),
+                (false, false) => media.frame.max(limit),
+            };
             (duration, tolerance)
         };
         pieces.insert(step.final_output.clone(), (duration, tolerance));

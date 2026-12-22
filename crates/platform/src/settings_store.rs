@@ -26,6 +26,11 @@ impl SettingsStore {
     pub fn in_memory() -> Self {
         Self { path: None }
     }
+    /// The data directory that holds `settings.json`, or `None` when in memory.
+    pub fn dir(&self) -> Option<&Path> {
+        self.path.as_deref().and_then(Path::parent)
+    }
+
     /// Reads from this store's data directory.
     pub fn read(&self) -> Settings {
         self.path.as_ref().map(Self::read_path).unwrap_or_default()

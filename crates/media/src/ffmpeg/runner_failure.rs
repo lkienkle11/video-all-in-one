@@ -147,6 +147,7 @@ pub fn execution_failure(error: ExecError) -> RunFailure {
         }
         ExecError::OutputExists(_) => (FailureStage::Finalization, FailureKind::Unknown),
         ExecError::InvalidPlan => (FailureStage::Planning, FailureKind::Unknown),
+        ExecError::Subtitles(_) => (FailureStage::Execution, FailureKind::Unknown),
         ExecError::Cancelled | ExecError::Process(_) => {
             (FailureStage::Execution, FailureKind::Unknown)
         }

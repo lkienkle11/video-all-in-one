@@ -95,20 +95,21 @@ fn info() -> MediaInfo {
             frame_rate: None,
         }),
         audio: vec![],
+        subtitles: Vec::new(),
     }
 }
 
 #[gpui_kit::test]
-async fn mp4_and_mov_separate_hide_keyframe_error_while_merged_and_mkv_show_it(
+async fn mp4_and_mov_separate_show_keyframe_error_while_merged_and_mkv_hide_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let h = open_harness(cx);
     for (name, mode, expect_error) in [
-        ("sep.mp4", ExportMode::Separate, false),
-        ("sep.mov", ExportMode::Separate, false),
-        ("sep_upper.MOV", ExportMode::Separate, false),
-        ("merged.mp4", ExportMode::Merged, true),
-        ("sep.mkv", ExportMode::Separate, true),
+        ("sep.mp4", ExportMode::Separate, true),
+        ("sep.mov", ExportMode::Separate, true),
+        ("sep_upper.MOV", ExportMode::Separate, true),
+        ("merged.mp4", ExportMode::Merged, false),
+        ("sep.mkv", ExportMode::Separate, false),
     ] {
         let path = h.dir.join(name);
         cx.update_window(h.handle, |_, w, cx| {
@@ -156,7 +157,7 @@ async fn changing_ffprobe_path_drops_cached_errors_and_probes_again(
     std::fs::set_permissions(&bad_probe, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::set_permissions(&good_probe, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let (source, other) = (h.dir.join("clip.mkv"), h.dir.join("other.mkv"));
+    let (source, other) = (h.dir.join("clip.mp4"), h.dir.join("other.mp4"));
     std::fs::write(&source, b"v").unwrap();
     let ok_keys = SourceKeys {
         keys: vec![Duration::ZERO],

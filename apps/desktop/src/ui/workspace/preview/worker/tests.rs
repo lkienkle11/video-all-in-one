@@ -54,6 +54,7 @@ impl VideoPlayer for Recorder {
             bit_rate: None,
             video: None,
             audio: vec![],
+            subtitles: Vec::new(),
         })
     }
     fn play(&mut self) {

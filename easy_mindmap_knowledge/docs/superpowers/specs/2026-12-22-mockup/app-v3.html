@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup v3 · Video All-in-One</title>
+<link rel="stylesheet" href="desktop.css">
+<link rel="stylesheet" href="tablet.css">
+<link rel="stylesheet" href="mobile.css">
+</head>
+<body>
+<div class="mockbar">
+  <strong>MOCKUP</strong>
+  <div class="g" id="dev"><button data-d="" aria-pressed="true">Cả cửa sổ</button><button data-d="tablet">Tablet</button><button data-d="phone">Điện thoại</button><button data-d="minwin">Tối thiểu 960×600</button></div>
+  <div class="g"><select id="screenSel" aria-label="Màn hình">
+    <option value="work">Màn làm việc</option><option value="remove">Gỡ video</option><option value="empty">Chưa có video</option><option value="settings">Cài đặt</option><option value="details">Chi tiết video</option><option value="quit">Thoát khi đang xuất</option><option value="uninstall">Gỡ cài đặt</option><option value="update">Cập nhật</option><option value="tool">Thiếu công cụ</option><option value="toast">Thông báo xuất xong</option></select>
+  <button id="theme">Sáng / tối</button></div>
+</div>
+
+<div class="stagewrap"><div class="stage" id="stage">
+  <div class="app" id="app">
+    <header class="top">
+      <div class="brand"><i><svg viewBox="0 0 256 256" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:18;stroke-linecap:round;stroke-linejoin:round"><circle cx="64" cy="70" r="30"/><circle cx="64" cy="186" r="30"/><path d="M90 86 216 176M90 170 216 80"/></svg></i><span>Video All-in-One</span></div>
+      <button class="add line"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><span>Thêm tệp…</span></button>
+      <button class="icon ghost" data-open="settings" aria-label="Cài đặt…" title="Cài đặt…"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z"/></svg></button>
+    </header>
+    <nav class="lib" aria-label="Video của bạn"><h2>Video của bạn <span class="muted" id="count"></span></h2><ul class="rows" id="rows"></ul></nav>
+    <main class="view">
+      <div class="screen" id="pic"></div>
+      <div class="transport">
+        <button class="icon ghost" data-skip aria-label="Lùi" title="Lùi"><svg viewBox="0 0 256 256" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:18;stroke-linecap:round;stroke-linejoin:round"><path d="M64 48v160M200 48 96 128l104 80z"/></svg></button>
+        <button class="icon primary" aria-label="Phát" title="Phát"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg></button>
+        <button class="icon ghost" data-skip aria-label="Tiến" title="Tiến"><svg viewBox="0 0 256 256" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:18;stroke-linecap:round;stroke-linejoin:round"><path d="M192 48v160M56 48l104 80-104 80z"/></svg></button>
+        <span class="time">00:00:24</span><div class="scrub"></div><span class="time" id="dur"></span>
+      </div>
+    </main>
+    <section class="time-p" aria-label="Dòng thời gian">
+      <header><h2>Dòng thời gian</h2><span class="muted" id="kept"></span></header>
+      <div class="ticks" id="ticks"></div>
+      <div class="strip" id="strip"></div>
+    </section>
+    <aside class="insp">
+      <div class="tabs" role="tablist"><button role="tab" data-t="cut" aria-selected="true">Đoạn cắt</button><button role="tab" data-t="export" aria-selected="false">Xuất</button><button role="tab" data-t="queue" aria-selected="false">Danh sách</button></div>
+      <div class="panes">
+        <section class="pane on" data-pane="cut"><header><h2>Các đoạn video</h2><button class="ghost" data-open="details"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg> Chi tiết video…</button></header><div id="segs" style="display:contents"></div><button class="line"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg> Thêm đoạn</button></section>
+        <section class="pane" data-pane="export"><header><h2>Xuất video</h2></header>
+          <label class="field">Định dạng<select><option>Theo nguồn</option><option>MP4</option><option>WAV</option></select></label>
+          <div class="choice" role="group" aria-label="Kiểu xuất"><button aria-pressed="true">Tách thành nhiều tệp</button><button aria-pressed="false">Gộp thành một tệp</button></div>
+          <label class="field">Thư mục lưu<input type="text" value="…/tai_lieu_real/media_files/export"></label>
+          <label class="field">Tên tệp<input type="text" id="stem"></label>
+        </section>
+        <section class="pane" data-pane="queue"><header><h2>Danh sách xuất</h2></header><div class="seg"><div class="n"><span>3 câu part 1</span><small>42%</small></div><div class="bar wide" style="max-width:none"><i></i></div></div></section>
+      </div>
+      <div class="action"><button class="primary"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,112v96a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V112A16,16,0,0,1,56,96H80a8,8,0,0,1,0,16H56v96H200V112H176a8,8,0,0,1,0-16h24A16,16,0,0,1,216,112ZM93.66,69.66,120,43.31V136a8,8,0,0,0,16,0V43.31l26.34,26.35a8,8,0,0,0,11.32-11.32l-40-40a8,8,0,0,0-11.32,0l-40,40A8,8,0,0,0,93.66,69.66Z"/></svg> Xuất</button></div>
+    </aside>
+    <div class="empty"><div class="reel"><svg viewBox="0 0 256 256" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:18;stroke-linecap:round;stroke-linejoin:round"><rect x="32" y="48" width="192" height="160" rx="12"/><path d="M80 48v160M176 48v160M32 96h48M32 160h48M176 96h48M176 160h48"/></svg></div><h1>Thêm tệp để xem trước</h1><p class="muted">Video của bạn ở nguyên trên máy.</p><button class="primary add"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg> Thêm tệp…</button></div>
+    <footer class="queuebar"><h2>Danh sách xuất</h2><div class="job"><span>Đang xuất: 3 câu part 1</span><div class="bar"><i></i></div><small class="muted">42%</small></div></footer>
+  </div>
+  <div class="scrim" id="scrim" hidden></div>
+</div></div>
+
+<script>
+const I={x:`<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>`,trash:`<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>`,info:`<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z"/></svg>`,check:`<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg>`,folder:`<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"/></svg>`,scissors:`<svg viewBox="0 0 256 256" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:18;stroke-linecap:round;stroke-linejoin:round"><circle cx="64" cy="70" r="30"/><circle cx="64" cy="186" r="30"/><path d="M90 86 216 176M90 170 216 80"/></svg>`,warn:`<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1-7.48,4.2H40.55a8.5,8.5,0,0,1-7.48-4.2,7.59,7.59,0,0,1,0-7.72L120.52,44.21a8.75,8.75,0,0,1,15,0l87.45,151.87A7.59,7.59,0,0,1,222.93,203.8ZM120,144V104a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,180Z"/></svg>`,dl:`<svg viewBox="0 0 256 256" aria-hidden="true" style="fill:none;stroke:currentColor;stroke-width:18;stroke-linecap:round;stroke-linejoin:round"><path d="M128 32v120m-48-48 48 48 48-48M40 208h176"/></svg>`};
+const HUE=[182,28,262,340];
+/* khung hình giả: phong cảnh đơn giản, đổi màu theo video */
+function art(h,s=0){return `<svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="160" height="100" fill="hsl(${h} 40% ${22+s*2}%)"/><circle cx="${38+s*17}" cy="34" r="13" fill="hsl(${h+30} 85% 74%)"/><path d="M0 76 42 ${46+s*2} 78 72 112 ${40+s*3} 160 70V100H0Z" fill="hsl(${h} 38% 36%)"/><path d="M0 90 55 ${66+s} 100 88 135 74 160 84V100H0Z" fill="hsl(${h} 45% 13%)"/></svg>`}
+const sec=t=>t.split(':').reduce((a,b)=>a*60+ +b,0), hms=n=>[n/3600,n/60%60,n%60].map(v=>String(Math.floor(v)).padStart(2,'0')).join(':');
+const fresh=()=>[
+ {id:1,name:'3 câu part 1 ｜ Hồ Sỹ Phú [1861576768368712].mp4',len:84,cuts:[[10,30]]},
+ {id:2,name:'11 comments ｜ 3 câu part2 ｜ Hồ Sỹ Phú.mp4',len:130,cuts:[]},
+ {id:3,name:'bài giảng nghe part 3.mov',len:302,cuts:[[25,80],[150,205]]}];
+let videos=fresh(),sel=1,pending=null,opener=null;
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+
+function render(){
+ const v=videos.find(v=>v.id===sel);
+ $('#app').classList.toggle('is-empty',!v);
+ $('#count').textContent=videos.length;
+ $('#rows').innerHTML=videos.map(v=>`<li class="card${v.id===sel?' sel':''}"><button class="pick" data-pick="${v.id}" aria-current="${v.id===sel}" title="${esc(v.name)}"><span class="thumb">${art(HUE[v.id%4])}<b>${hms(v.len).slice(3)}</b></span><span class="meta"><strong>${esc(v.name)}</strong><small>${v.cuts.length?v.cuts.length+' đoạn cắt':'Chưa cắt'}</small></span></button><button class="rm" data-rm="${v.id}" aria-label="Gỡ ${esc(v.name)} khỏi danh sách…" title="Gỡ khỏi danh sách…">${I.x}</button></li>`).join('');
+ if(!v)return;
+ const h=HUE[v.id%4];
+ $('#pic').innerHTML=art(h,1);$('#dur').textContent=hms(v.len);$('#stem').value=v.name.replace(/\.\w+$/,'');
+ $('#ticks').innerHTML=[0,1,2,3,4].map(i=>`<span>${hms(v.len*i/4).slice(3)}</span>`).join('');
+ $('#strip').innerHTML=Array.from({length:8},(_,i)=>`<div class="frame">${art(h,i%4)}</div>`).join('')+v.cuts.map(([a,b])=>`<div class="cut" style="left:${a/v.len*100}%;width:${(b-a)/v.len*100}%"></div>`).join('')+'<div class="head"></div>';
+ $('#kept').textContent=v.cuts.length?'Giữ lại '+hms(v.cuts.reduce((t,[a,b])=>t+b-a,0)):'';
+ $('#segs').innerHTML=v.cuts.length?v.cuts.map(([a,b],i)=>`<div class="seg"><div class="n"><span>Đoạn ${i+1}</span><small>${b-a} giây</small><button class="icon ghost" aria-label="Xóa đoạn ${i+1}" title="Xóa">${I.trash}</button></div><label>Bắt đầu<input type="text" value="${hms(a)}"></label><label>Kết thúc<input type="text" value="${hms(b)}"></label><div class="pair wide"><button>Lấy đầu từ bản xem</button><button>Lấy cuối từ bản xem</button></div></div>`).join(''):'<p class="muted">Thêm ít nhất một đoạn để xuất.</p>';
+}
+
+const foot=(a,b,cls='danger')=>`<div class="foot"><button data-close autofocus>${a}</button><button class="${cls}" data-ok>${b}</button></div>`;
+const sheet=(inner,big)=>`<div class="dlg${big?' big':''}" role="dialog" aria-modal="true" aria-labelledby="dt"><div class="grab"></div>${inner}</div>`;
+const times=v=>v.cuts.map(([a,b])=>hms(a).slice(3)+' → '+hms(b).slice(3)).join(' · ');
+const mini=v=>`<div class="mini" aria-hidden="true">${v.cuts.map(([a,b])=>`<i style="left:${a/v.len*100}%;width:${(b-a)/v.len*100}%"></i>`).join('')}</div>`;
+const ledger=v=>`<div class="ledger">${v.cuts.length?`<div class="lose">${I.scissors}<span><strong>Mất ${v.cuts.length} đoạn cắt</strong><small>${times(v)}</small></span></div>`:''}<div class="keep">${I.folder}<span><strong>Tệp trên máy vẫn giữ nguyên</strong><small>Thêm lại lúc nào cũng được.</small></span></div>${v.id===1?`<div class="keep">${I.info}<span><strong>Lượt xuất đang chạy vẫn tiếp tục</strong><small>Đã xong 42%.</small></span></div>`:''}</div>`;
+function removeDialog(v){
+ const h=HUE[v.id%4], name=`<p class="fname">${esc(v.name)}</p>`;
+ return sheet(`<div class="ticket"><div class="poster">${art(h,2)}</div><div class="body"><h1 id="dt">Gỡ khỏi danh sách?</h1>${name}<p class="muted">Dài ${hms(v.len)}</p>${ledger(v)}</div></div><div class="foot" style="padding-top:1rem;border-top:1px solid var(--border)"><button data-close autofocus>Giữ lại</button><button class="danger" data-ok>Gỡ video</button></div>`,true);
+}
+const row=(a,b)=>`<div><span class="muted">${a}</span><span>${b}</span></div>`;
+const seg=(a)=>`<span class="choice">${a.map((t,i)=>`<button aria-pressed="${!i}">${t}</button>`).join('')}</span>`;
+function dialog(kind){
+ const v=videos.find(v=>v.id===sel)||fresh()[0];
+ const simple=(title,text,a,b,cls)=>sheet(`<div class="body"><h1 id="dt">${title}</h1>${text}</div>${b?foot(a,b,cls):`<div class="foot"><button class="primary" data-close autofocus>${a}</button></div>`}`);
+ return {
+ remove:()=>removeDialog(videos.find(v=>v.id===pending)||v),
+ settings:()=>sheet(`<div class="body"><h1 id="dt">Cài đặt</h1><div class="list">${row('Ngôn ngữ','<select style="width:11rem"><option>Tiếng Việt</option><option>English</option></select>')}${row('Giao diện',seg(['Tối','Sáng']))}${row('Đơn vị thời gian nhỏ nhất',seg(['Giây','Mili giây']))}</div><button class="line">Sao chép thông tin để nhờ hỗ trợ</button><button class="line">Gỡ cài đặt Video All-in-One…</button></div><div class="foot"><button class="primary" data-close autofocus>Đóng</button></div>`,true),
+ details:()=>sheet(`<div class="hero">${art(HUE[v.id%4],1)}<span>${esc(v.name)}</span></div><div class="body"><h1 id="dt">Chi tiết video</h1><h3>Tệp</h3><div class="list">${row('Thư mục','…/tai_lieu_real/media_files')}${row('Dung lượng','4,2 MB')}${row('Thời lượng',hms(v.len))}</div><h3>Hình ảnh</h3><div class="list">${row('Độ phân giải','1920 × 1080')}${row('Kiểu nén','H.264')}${row('Tốc độ khung hình','29,97 hình/giây')}</div><h3>Âm thanh</h3><div class="list">${row('Bản âm thanh 1','AAC · Âm thanh nổi')}</div></div><div class="foot" style="padding-top:.75rem"><button class="primary" data-close autofocus>Đóng</button></div>`,true),
+ quit:()=>simple('1 lượt xuất chưa hoàn tất',`<div class="list">${row('3 câu part 1','42%')}</div><div class="bar" style="max-width:none;flex:none"><i></i></div>`,'Tiếp tục xuất','Vẫn thoát'),
+ uninstall:()=>simple('Gỡ Video All-in-One','<p class="muted">Video All-in-One sẽ đóng và được gỡ khỏi máy tính này. Video và các tệp bạn đã xuất sẽ không bị đụng tới.</p><label><input type="checkbox"> Xóa luôn cài đặt và danh sách xuất của tôi</label>','Giữ lại ứng dụng','Gỡ cài đặt'),
+ update:()=>simple('Sẵn sàng cài đặt',`<div class="list">${row('Phiên bản mới','0.5.2')}</div><p class="muted">Ứng dụng sẽ khởi động lại sau khi cài.</p>`,'Đóng','Cài đặt và khởi động lại','primary'),
+ tool:()=>simple('Thiếu FFmpeg','<p class="muted">Không tìm thấy FFmpeg. Hãy cài bằng lệnh: <code>brew install ffmpeg</code>, hoặc chọn thư mục chứa công cụ này.</p><label class="field">Thư mục chứa FFmpeg và FFprobe<input type="text" value="/opt/homebrew/bin"></label>','Đóng','Kiểm tra','primary'),
+ }[kind]();
+}
+function open(kind){opener=document.activeElement;const s=$('#scrim');s.innerHTML=dialog(kind);s.hidden=false;$('#app').inert=true;s.querySelector('[autofocus]').focus({preventScroll:true})}
+function close(){$('#scrim').hidden=true;$('#app').inert=false;$('#screenSel').value='work';if(opener?.isConnected)opener.focus({preventScroll:true})}
+function toast(msg){$('.toast')?.remove();const t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.innerHTML=`${I.check}<div>${msg}</div><button class="icon ghost" aria-label="Đóng">${I.x}</button>`;t.querySelector('button').onclick=()=>t.remove();t.addEventListener('animationend',e=>{if(e.animationName==='count')t.remove()});$('#stage').append(t)}
+function doRemove(){const i=videos.findIndex(v=>v.id===pending);if(i<0){close();return}const [v]=videos.splice(i,1);if(sel===v.id)sel=(videos[i]||videos[i-1])?.id??null;render();close();($(`[data-pick="${sel}"]`)||$('.empty button')).focus({preventScroll:true});toast(`Đã gỡ “${esc(v.name)}” khỏi danh sách.`)}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');
+ if(e.target.id==='scrim')return close();
+ if(!b)return;
+ if(b.dataset.pick){sel=+b.dataset.pick;render();$(`[data-pick="${sel}"]`).focus({preventScroll:true})}
+ else if(b.dataset.rm){pending=+b.dataset.rm;open('remove')}
+ else if(b.dataset.open)open(b.dataset.open);
+ else if(b.hasAttribute('data-close'))close();
+ else if(b.hasAttribute('data-ok'))pending!=null&&$('#scrim .ticket')?doRemove():close();
+ else if(b.dataset.t){$$('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));$$('.pane[data-pane]').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.t))}
+ else if(b.parentElement.classList.contains('choice'))[...b.parentElement.children].forEach(x=>x.setAttribute('aria-pressed',x===b));
+ else if(b.closest('#dev')){$$('#dev button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#stage').className='stage '+b.dataset.d}
+ else if(b.id==='theme')document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'':'light';
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#scrim').hidden)close()});
+$('#screenSel').onchange=e=>{const k=e.target.value;$('#scrim').hidden=true;$('#app').inert=false;$('.toast')?.remove();videos=fresh();sel=1;
+ if(k==='empty'){videos=[];sel=null}render();
+ if(k==='toast')toast('<strong>Đã xuất xong</strong><br>Các tệp nằm trong thư mục lưu.');
+ else if(!['work','empty'].includes(k)){pending=1;open(k)}e.target.value=k};
+render();
+</script>
+</body>
+</html>

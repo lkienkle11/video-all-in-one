@@ -40,6 +40,7 @@ replace `TODO` with one sentence, commit the map with the code.
 <!-- structure-map:start -->
 apps/desktop | Presents the desktop interface and connects it to application services.
 apps/desktop/src/commands | Holds application commands, such as queuing an export job, that the UI runs on a blocking worker.
+apps/desktop/src/thumbnails | Requests, caches and cancels background preview frame extractions under the app data cache directory.
 apps/desktop/src/ui | Presents the workspace, language selection, Settings and error or update dialogs through the shared modal policy.
 apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
 apps/desktop/src/ui/toast | Draws the app-owned toasts with a countdown and close button above every dialog, runs their one timer, and shows the activity log.
@@ -49,7 +50,9 @@ apps/desktop/src/ui/workspace/preview | Runs the preview player on a blocking wo
 apps/desktop/src/ui/workspace/preview/tests | Holds the moved preview playback tests.
 apps/desktop/src/ui/workspace/preview/worker | Holds the moved preview worker tests and command tests.
 apps/desktop/src/ui/workspace/segments | Renders and edits the selected source's segment list from the core `SourceTimes` draft model.
+apps/desktop/src/ui/workspace/sources | Lists the local videos as cards, each with a remove button, and runs the dialog that removes one from the list and its draft; the file on disk stays.
 apps/desktop/src/ui/workspace/timeline | Draws the time ruler, segment track and draggable, keyboard-accessible playhead for the selected source.
+apps/desktop/src/window_raise | Brings the running app in front of the other apps when a later copy asks it to show itself.
 crates/core | Defines domain policy, services and ports independently of adapters.
 crates/core/src/domain | Holds the core domain types: media timestamps, job identity, job kinds, job states and the job transition rules.
 crates/core/src/domain/job | Holds the moved job domain tests.
@@ -58,9 +61,13 @@ crates/core/src/feedback | Holds the toast queue rules, auto-dismiss durations, 
 crates/core/src/i18n | Holds the languages, UI text keys and English and Vietnamese string tables.
 crates/core/src/ports | Declares adapter contracts for updates, artifact verification, job storage, export execution, scheduler events and video playback.
 crates/core/src/services | Plans media exports and schedules durable jobs with separate capacity limits, cancellation, retry and restart recovery.
+crates/core/src/services/subtitle_cues | Clips subtitle cues to the kept segments and shifts them onto the output timeline.
+crates/core/src/services/media_planner | Holds the export planner's output naming and its exact-length tests.
+crates/core/src/services/subtitle_pgs | Clips PGS bitmap subtitle streams to the kept segments and shifts them onto the output timeline.
 crates/core/src/update | Parses and validates the update manifest and decides whether a newer version is offered, without I/O.
 crates/media | Implements media processing and playback integrations.
-crates/media/src/ffmpeg | Derives planned durations and owns exclusive output publication and rollback for export execution.
+crates/media/src/ffmpeg | Derives planned durations, adds the clipped subtitles and owns exclusive output publication and rollback for export execution.
+crates/media/src/frames | Extracts single PNG preview frames with FFmpeg via the shared process runner, with atomic replacement and cancellation.
 crates/media/src/player | Implements the VideoPlayer port with libmpv: a software render bridge, its render thread, stream metadata and the player type.
 crates/media/src/process_runner | Owns native process-tree cleanup and bounded, secret-redacted subprocess output decoding.
 crates/platform | Provides operating system integration and external tool resolution.

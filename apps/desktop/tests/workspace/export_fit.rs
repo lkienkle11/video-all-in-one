@@ -156,8 +156,6 @@ fn assert_reachable(
 /// Checks that each radio label stays in its radio and in the panel, so no text is cut off.
 fn assert_radio_labels(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, phase: &str) {
     for (radio, label) in [
-        ("export-cut-fast", "export-cut-fast-label"),
-        ("export-cut-precise", "export-cut-precise-label"),
         ("export-mode-separate", "export-mode-separate-label"),
         ("export-mode-merged", "export-mode-merged-label"),
     ] {
@@ -168,19 +166,18 @@ fn assert_radio_labels(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, ph
     }
 }
 
-/// A long MKV name, so Fast mode shows the re-encode note under a long stem field.
-const LONG_NAME_MKV: &str =
-    "Hướng dẫn chi tiết cách xuất video MKV sang MP4 với phụ đề và âm thanh nổi đầy đủ.mkv";
+/// A long AVI name, so the MP4 note shows under a long stem field.
+const LONG_NAME_AVI: &str =
+    "Hướng dẫn chi tiết cách xuất video AVI sang MP4 với phụ đề và âm thanh nổi đầy đủ.avi";
 
 #[gpui_kit::test]
-async fn export_panel_fits_reencode_note_with_long_name(cx: &mut TestAppContext) {
+async fn export_panel_fits_mp4_note_with_long_name(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let clip = make_named_clip("export-fit-reencode", LONG_NAME_MKV, 25).await;
+    let clip = make_named_clip("export-fit-reencode", LONG_NAME_AVI, 25).await;
     for size in SIZES {
         let (handle, _view, state, _tx) =
             open_export(cx, Language::Vietnamese, "ffprobe".into(), &[&clip], size).await;
-        let phase = format!("fast re-encode note {size:?}");
-        // A cut that does not start on a keyframe needs a re-encode in Fast mode.
+        let phase = format!("mp4 note {size:?}");
         cx.update(|cx| {
             state.update(cx, |state, cx| {
                 state.edit_draft(&clip, cx, |draft| {
@@ -194,15 +191,13 @@ async fn export_panel_fits_reencode_note_with_long_name(cx: &mut TestAppContext)
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert_reachable(window, cx, "export-cut-fast", &phase);
-            window.click("export-cut-fast", cx);
         })
         .unwrap();
-        wait_for_node(cx, handle, "export-reencode-note").await;
+        wait_for_node(cx, handle, "export-mp4-note").await;
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            for id in ["export-reencode-note", "export-stem", "export-folder"] {
+            for id in ["export-mp4-note", "export-stem", "export-folder"] {
                 assert_reachable(window, cx, id, &phase);
             }
             assert_radio_labels(window, cx, &phase);
@@ -289,8 +284,6 @@ async fn export_panel_fits_default_window(cx: &mut TestAppContext) {
                 let fields = [
                     "export-format-label",
                     "export-format",
-                    "export-cut-fast",
-                    "export-cut-precise",
                     "export-mode-separate",
                     "export-mode-merged",
                     "export-folder-label",
@@ -301,9 +294,6 @@ async fn export_panel_fits_default_window(cx: &mut TestAppContext) {
                 ];
                 for id in fields {
                     assert_reachable(window, cx, id, &phase);
-                }
-                if size.0 >= 1024.0 {
-                    assert_reachable(window, cx, "export-cut-hint", &phase);
                 }
                 assert_radio_labels(window, cx, &phase);
             })
@@ -317,7 +307,7 @@ async fn export_panel_fits_default_window(cx: &mut TestAppContext) {
 async fn export_panel_fits_keyframe_error_with_long_name(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     cx.executor().allow_parking();
-    let clip = make_named_clip("export-fit-keyframe", LONG_NAME_MKV, 25).await;
+    let clip = make_named_clip("export-fit-keyframe", LONG_NAME_VI, 25).await;
     // The real ffprobe, except that listing frames (the keyframe probe) fails.
     let probe = clip.with_file_name("ffprobe-without-keyframes");
     let script = "#!/bin/sh\ncase \"$*\" in *-show_frames*) exit 1 ;; esac\nexec ffprobe \"$@\"\n";
@@ -329,8 +319,6 @@ async fn export_panel_fits_keyframe_error_with_long_name(cx: &mut TestAppContext
         let phase = format!("keyframe error {size:?}");
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert_reachable(window, cx, "export-cut-fast", &phase);
-            window.click("export-cut-fast", cx);
         })
         .unwrap();
 
@@ -355,7 +343,6 @@ async fn export_radios_scroll_into_view_on_keyboard_focus(cx: &mut TestAppContex
         // Keys only reach an active window, and focus listeners only fire in one.
         cx.update_window(handle, |_, window, _| window.activate_window())
             .unwrap();
-        press_tab_until_focused(cx, handle, "export-cut-precise", size);
         for id in ["export-mode-separate", "export-mode-merged"] {
             press_tab_until_focused(cx, handle, id, size);
             cx.update_window(handle, |_, window, cx| {

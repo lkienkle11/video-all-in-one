@@ -30,7 +30,7 @@ fn cut_from_zero_accepts_a_first_keyframe_within_one_frame() {
 }
 
 #[test]
-fn fast_merge_copies_a_late_first_keyframe_only_for_mkv() {
+fn a_late_first_keyframe_counts_only_for_mkv_and_merge_still_reencodes() {
     let keys = SourceKeys {
         keys: vec![Duration::from_millis(23), Duration::from_millis(5100)],
         start_time: Duration::ZERO,
@@ -40,9 +40,13 @@ fn fast_merge_copies_a_late_first_keyframe_only_for_mkv() {
     let decisions = ["clip.mkv", "clip.m4v", "clip.mp4"].map(|source| {
         let source = Path::new(source);
         let on_keyframe = starts_on_keyframe(source, Duration::ZERO, end, &keys);
-        reencode_flags(source, ExportMode::Merged, &[on_keyframe])[0]
+        assert_eq!(
+            reencode_flags(source, ExportMode::Merged, &[on_keyframe]),
+            [true]
+        );
+        on_keyframe
     });
-    assert_eq!(decisions, [false, true, true]);
+    assert_eq!(decisions, [true, false, false]);
 }
 
 #[test]

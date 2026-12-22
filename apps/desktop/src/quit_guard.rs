@@ -1,8 +1,17 @@
 //! Routes user quit requests through the unfinished-export check.
 
-use crate::{state::AppState, ui::quit_dialog::QuitDialog};
+use crate::{
+    state::AppState,
+    ui::{
+        quit_dialog::{QuitDialog, QuitJobRow},
+        workspace::row_percent,
+    },
+};
 use gpui_kit::{actions, AnyWindowHandle, App, Entity, KeyBinding, Menu, MenuItem, Window};
-use vaio_core::i18n::{tr, Language, Text};
+use vaio_core::{
+    domain::job::JobState,
+    i18n::{tr, Language, Text},
+};
 
 actions!(desktop, [Quit]);
 
@@ -52,6 +61,24 @@ pub fn register_quit_action(
         match quit_decision(running_jobs) {
             QuitDecision::QuitNow => quit(cx),
             QuitDecision::AskFirst { running } => {
+                let jobs = state
+                    .read(cx)
+                    .jobs()
+                    .iter()
+                    .filter_map(|job| {
+                        let job_state = job.state()?;
+                        matches!(job_state, JobState::Queued | JobState::Running).then(|| {
+                            QuitJobRow {
+                                name: job
+                                    .video_name()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| format!("#{}", job.id().0)),
+                                progress: job.progress(),
+                                percent: row_percent(job_state, job.progress()).unwrap_or(0),
+                            }
+                        })
+                    })
+                    .collect();
                 let language = language();
                 // A key binding can dispatch while GPUI has the window on its update stack.
                 cx.defer(move |cx| {
@@ -62,7 +89,7 @@ pub fn register_quit_action(
                     if let Some(window) = window {
                         let _ = window.update(cx, |_, window, cx| {
                             window.activate_window();
-                            QuitDialog::open(language, running, quit, window, cx);
+                            QuitDialog::open(language, running, jobs, quit, window, cx);
                         });
                     }
                 });
@@ -81,7 +108,7 @@ pub fn confirm_window_close(
     match quit_decision(running_jobs) {
         QuitDecision::QuitNow => true,
         QuitDecision::AskFirst { running } => {
-            QuitDialog::open(language, running, |cx| cx.quit(), window, cx);
+            QuitDialog::open(language, running, vec![], |cx| cx.quit(), window, cx);
             false
         }
     }

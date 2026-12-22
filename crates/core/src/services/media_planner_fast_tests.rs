@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat, PlanError};
+use crate::domain::export::{CutMode, ExportMode, H264Encoder, OutputFormat};
 use crate::domain::job::JobId;
 use crate::domain::time::TimeMs;
-use crate::services::media_planner::{plan_export, reencode_flags, ExportRequest};
+use crate::services::media_planner::{plan_export, ExportRequest};
 use crate::services::media_planner_fixtures::{full_info, never, plan, seg};
 
 #[test]
@@ -39,30 +39,6 @@ fn time_is_written_with_three_fraction_digits() {
     assert_eq!(late.steps[0].args[8], OsString::from("-ss"));
     assert_eq!(late.steps[0].args[9], OsString::from("3723.004"));
     assert_eq!(late.steps[0].args[11], OsString::from("3999.999"));
-}
-
-#[test]
-fn reencode_flags_follow_container_and_export_mode() {
-    assert_eq!(
-        reencode_flags(Path::new("/a.mp4"), ExportMode::Separate, &[true, false]),
-        vec![false, false]
-    );
-    assert_eq!(
-        reencode_flags(Path::new("/a.MOV"), ExportMode::Separate, &[false]),
-        vec![false]
-    );
-    assert_eq!(
-        reencode_flags(Path::new("/a.mkv"), ExportMode::Separate, &[true, false]),
-        vec![false, true]
-    );
-    assert_eq!(
-        reencode_flags(Path::new("/a.mp4"), ExportMode::Merged, &[true, false]),
-        vec![true, true]
-    );
-    assert_eq!(
-        reencode_flags(Path::new("/a.mp4"), ExportMode::Merged, &[true, true]),
-        vec![false, false]
-    );
 }
 
 #[test]
@@ -162,7 +138,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
     .unwrap();
     assert_eq!(
         merged_reencode.outputs,
-        vec![PathBuf::from("/out/clip.mp4")]
+        vec![PathBuf::from("/out/clip.mkv")]
     );
     assert!(merged_reencode.steps[0]
         .args
@@ -172,11 +148,11 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
         .contains(&OsString::from("-c:v")));
     assert_eq!(
         merged_reencode.steps[0].final_output,
-        PathBuf::from("/out/clip.piece-01.partial.mp4")
+        PathBuf::from("/out/clip.piece-01.partial.mkv")
     );
     assert_eq!(
         merged_reencode.steps[1].final_output,
-        PathBuf::from("/out/clip.piece-02.partial.mp4")
+        PathBuf::from("/out/clip.piece-02.partial.mkv")
     );
 
     let sep_mkv_mixed = plan_export(
@@ -200,7 +176,7 @@ fn reencode_plan_drops_avoid_negative_ts_for_mp4_separate_and_reencodes_flagged_
         sep_mkv_mixed.outputs,
         vec![
             PathBuf::from("/out/clip-01.mkv"),
-            PathBuf::from("/out/clip-02.mp4"),
+            PathBuf::from("/out/clip-02.mkv"),
         ]
     );
     assert!(sep_mkv_mixed.steps[0]
@@ -359,7 +335,10 @@ fn wav_plan_uses_pcm_s16le_silence_fallback_and_wav_paths() {
         },
         &never,
     );
-    assert_eq!(same, Err(PlanError::OutputEqualsSource));
+    assert_eq!(
+        same.unwrap().outputs,
+        vec![PathBuf::from("/out/clip (2).wav")]
+    );
 
     let collision = plan_export(
         &ExportRequest {

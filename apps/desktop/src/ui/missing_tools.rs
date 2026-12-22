@@ -6,10 +6,13 @@ use super::{
 };
 use crate::state::AppState;
 use gpui_kit::{
-    component::input::{Input, InputState},
+    component::{
+        input::{Input, InputState},
+        ActiveTheme,
+    },
     div,
     prelude::*,
-    App, AppContext, Context, Entity, IntoElement, Render, Window,
+    px, App, AppContext, Context, Entity, IntoElement, Render, TestSupportExt, Window,
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -128,27 +131,68 @@ impl Render for Body {
         let language = self.settings.read(cx).language();
         let name = display_name(self.tool);
         if self.damaged {
-            return div().child(label(
-                "missing-tool-body",
-                tr(language, Text::MissingToolDamaged),
-            ));
+            return div().child(
+                label("missing-tool-body", tr(language, Text::MissingToolDamaged))
+                    .text_color(cx.theme().muted_foreground),
+            );
         }
         let command = install_command(self.tool, std::env::consts::OS);
+        let full_body = tr_fmt(language, Text::MissingToolBody, &[name, command]);
+        let (before, after) = full_body
+            .split_once(command)
+            .unwrap_or((full_body.as_str(), ""));
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(label(
-                "missing-tool-body",
-                tr_fmt(language, Text::MissingToolBody, &[name, command]),
-            ))
-            .child(div().text_sm().child(tr(language, Text::MissingToolFolder)))
-            .child(Input::new(&self.folder).id("missing-tool-folder"))
+            .child(
+                div()
+                    .id("missing-tool-body")
+                    .test_support()
+                    .aria_label(full_body.clone())
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(before.trim_end().to_owned())
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(command),
+                    )
+                    .child(after.trim_start().to_owned()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr(language, Text::MissingToolFolder)),
+                    )
+                    .child(Input::new(&self.folder).id("missing-tool-folder")),
+            )
             .when(self.invalid, |this| {
-                this.child(label(
-                    "missing-tool-invalid",
-                    tr(language, Text::MissingToolInvalid),
-                ))
+                this.child(
+                    label(
+                        "missing-tool-invalid",
+                        tr(language, Text::MissingToolInvalid),
+                    )
+                    .text_color(cx.theme().danger),
+                )
             })
     }
 }
@@ -185,7 +229,7 @@ fn open(
             true
         });
         if damaged {
-            return (title.into(), vec![close]);
+            return (title.into(), vec![close.primary()]);
         }
         let (state, settings, body, folder, path_var) = (
             state.clone(),
@@ -218,6 +262,6 @@ fn open(
                 }
             },
         );
-        (title.into(), vec![check, close])
+        (title.into(), vec![close, check.primary()])
     });
 }

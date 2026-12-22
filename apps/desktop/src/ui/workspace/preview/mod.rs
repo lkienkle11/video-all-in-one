@@ -1,4 +1,5 @@
 //! Retains preview controls; native calls and bitmap conversion run on a Tokio blocking worker.
+mod controls;
 mod worker;
 
 use crate::ui::icons::AppIcon;
@@ -174,6 +175,18 @@ impl PreviewView {
         cx.notify();
     }
 
+    /// Stops the playback and shows the empty preview, for when no video is selected.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commands = None;
+        self.receiver_task = None;
+        self.selected = false;
+        self.scrubbing = false;
+        let old = std::mem::take(&mut self.snapshot).image;
+        self.release(old, window, cx);
+        self.pending_seek = None;
+        self.seek
+            .update(cx, |seek, cx| seek.set_value(0., window, cx));
+    }
     fn sync_slider(&self, position: TimeMs, window: &mut Window, cx: &mut Context<Self>) {
         if self.snapshot.duration.0 == 0 {
             return;
@@ -284,33 +297,7 @@ impl Render for PreviewView {
                     }),
             )
             .when(self.selected && self.snapshot.audio_error, |this| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            label(
-                                "preview-audio-error",
-                                tr(language, Text::PreviewAudioFailed),
-                            )
-                            .text_xs()
-                            .text_color(cx.theme().danger),
-                        )
-                        .child(
-                            Button::new("preview-audio-retry")
-                                .small()
-                                .flex_none()
-                                .label(tr(language, Text::PreviewAudioRetry))
-                                .on_click(cx.listener(|view, _, _, _| {
-                                    if let Some(commands) = &view.commands {
-                                        let _ = commands.send(Command::RetryAudio);
-                                    }
-                                })),
-                        ),
-                )
+                this.child(self.audio_error(language, cx))
             })
             .when(self.selected, |this| {
                 this.child(
@@ -320,6 +307,7 @@ impl Render for PreviewView {
                         .min_w_0()
                         .items_center()
                         .gap_1()
+                        .child(self.skip_button(false, language, cx))
                         .child(
                             Button::new("preview-play")
                                 .small()
@@ -328,12 +316,17 @@ impl Render for PreviewView {
                                 .accessibility_label(play_label)
                                 .tooltip(play_label)
                                 .disabled(!self.snapshot.loaded)
-                                .on_click(cx.listener(|view, _, _, _| {
+                                .on_click(cx.listener(|view, _, _, cx| {
                                     if let Some(commands) = &view.commands {
                                         let _ = commands.send(Command::Toggle);
+                                        // The worker confirms the new state in its next snapshot;
+                                        // the label does not wait for that round trip.
+                                        view.snapshot.playing = !view.snapshot.playing;
+                                        cx.notify();
                                     }
                                 })),
                         )
+                        .child(self.skip_button(true, language, cx))
                         .child(
                             Button::new("preview-mute")
                                 .small()
