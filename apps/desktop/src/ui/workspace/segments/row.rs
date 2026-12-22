@@ -10,7 +10,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    Anchor, Context, Entity, IntoElement, SharedString, TestSupportExt,
+    px, Anchor, Context, Entity, IntoElement, SharedString, TestSupportExt,
 };
 use vaio_core::{
     domain::time::{TimeMs, TimeParseError, TimeUnit},
@@ -56,6 +56,26 @@ fn error_text(error: FieldError, duration: TimeMs, unit: TimeUnit, language: Lan
     }
 }
 
+/// The row's length: whole seconds in `Seconds` (the difference of the displayed starts and ends),
+/// otherwise the exact difference with its fraction.
+fn length_text(span: (TimeMs, TimeMs), unit: TimeUnit, language: Language) -> String {
+    let (start, end) = span;
+    let value = match unit {
+        TimeUnit::Seconds => (end.floor_secs().0 / 1_000)
+            .saturating_sub(start.floor_secs().0 / 1_000)
+            .to_string(),
+        TimeUnit::Milliseconds => format!("{:.3}", end.0.saturating_sub(start.0) as f64 / 1_000.0),
+    };
+    tr_fmt(language, Text::SegmentLength, &[&value])
+}
+
+fn set_from_preview_text(edge: Edge) -> Text {
+    match edge {
+        Edge::Start => Text::SegmentSetStartFromPreview,
+        Edge::End => Text::SegmentSetEndFromPreview,
+    }
+}
+
 pub(super) fn render(
     row: RowView,
     duration: TimeMs,
@@ -91,8 +111,8 @@ pub(super) fn render(
                 text_node(format!("segment-{num}-{key}-label"), tr(language, text))
                     .min_w_0()
                     .truncate()
-                    .when(compact, |this| this.text_xs())
-                    .when(!compact, |this| this.text_sm()),
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground),
             )
             .child(
                 div()
@@ -141,10 +161,11 @@ pub(super) fn render(
     let preview_button = |key: &str, edge: Edge| {
         Button::new(SharedString::from(format!("segment-{num}-{key}-preview")))
             .ghost()
-            .xsmall()
+            .small()
             .flex_1()
             .min_w_0()
-            .label(tr(language, Text::SegmentSetFromPreview))
+            .min_h(px(32.))
+            .label(tr(language, set_from_preview_text(edge)))
             .disabled(!loaded)
             .on_click(
                 cx.listener(move |this, _, window, cx| this.set_from_preview(id, edge, window, cx)),
@@ -161,8 +182,8 @@ pub(super) fn render(
         .min_w_0()
         .px_2()
         .py_1()
-        .gap_1()
-        .rounded(cx.theme().radius)
+        .gap_1p5()
+        .rounded(px(10.))
         .border_1()
         .border_color(if row.selected {
             cx.theme().primary
@@ -194,6 +215,16 @@ pub(super) fn render(
                             .truncate()
                             .text_sm()
                             .font_semibold(),
+                        )
+                        .child(
+                            text_node(
+                                format!("segment-{num}-length"),
+                                length_text(row.span, unit, language),
+                            )
+                            .flex_none()
+                            .text_xs()
+                            .font_family("monospace")
+                            .text_color(cx.theme().primary),
                         )
                         .when(row.is_short, |this| {
                             this.child(
@@ -231,7 +262,7 @@ pub(super) fn render(
                                                 id,
                                                 loaded,
                                                 language,
-                                                Text::SegmentStart,
+                                                Text::SegmentSetStartFromPreview,
                                                 Edge::Start,
                                             ))
                                             .item(
@@ -240,7 +271,7 @@ pub(super) fn render(
                                                     id,
                                                     loaded,
                                                     language,
-                                                    Text::SegmentEnd,
+                                                    Text::SegmentSetEndFromPreview,
                                                     Edge::End,
                                                 ),
                                             )
@@ -280,6 +311,7 @@ pub(super) fn render(
                 div()
                     .h_flex()
                     .min_w_0()
+                    .w_full()
                     .gap_1()
                     .child(preview_button("start", Edge::Start))
                     .child(preview_button("end", Edge::End)),
@@ -292,16 +324,11 @@ fn preview_menu_item(
     id: SegmentId,
     loaded: bool,
     language: Language,
-    edge_text: Text,
+    text: Text,
     edge: Edge,
 ) -> PopupMenuItem {
     let editor = editor.clone();
-    let label = format!(
-        "{}: {}",
-        tr(language, edge_text),
-        tr(language, Text::SegmentSetFromPreview)
-    );
-    PopupMenuItem::new(label)
+    PopupMenuItem::new(tr(language, text))
         .disabled(!loaded)
         .on_click(move |_, window, cx| {
             editor.update(cx, |this, cx| this.set_from_preview(id, edge, window, cx));

@@ -152,18 +152,27 @@ impl Render for ExportPanel {
             .min_w_0()
             .gap_1()
             .when(!compact, |this| this.gap_2())
-            .child(label("export-title", tr(language, Text::ExportTitle)).font_semibold())
+            .child(
+                label("export-title", tr(language, Text::ExportTitle))
+                    .text_size(px(13.))
+                    .font_semibold(),
+            )
             .child(
                 div()
                     .v_flex()
                     .min_w_0()
                     .gap_1()
-                    .child(text_node("export-format-label", format_label).text_sm())
+                    .child(
+                        text_node("export-format-label", format_label)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground),
+                    )
                     .child(
                         Select::new(&self.format_select)
                             .id("export-format")
                             .small()
                             .w_full()
+                            .h(px(36.))
                             .accessibility_label(format_label),
                     ),
             )
@@ -249,7 +258,8 @@ impl Render for ExportPanel {
                                     "export-folder-label",
                                     tr(language, Text::ExportOutputFolder),
                                 )
-                                .text_sm(),
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
                             )
                             .child(
                                 div()
@@ -312,7 +322,8 @@ impl Render for ExportPanel {
                             .gap_1()
                             .child(
                                 text_node("export-stem-label", tr(language, Text::ExportNameStem))
-                                    .text_sm(),
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
                             )
                             .child(stem_field)
                             .when(mp4_note, |this| {

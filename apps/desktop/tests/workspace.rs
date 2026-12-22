@@ -4,6 +4,8 @@ mod cards;
 mod export_fit;
 #[path = "workspace/failure.rs"]
 mod failure;
+#[path = "workspace/inspector.rs"]
+mod inspector;
 #[path = "workspace/remove_video.rs"]
 mod remove_video;
 mod watchdog;

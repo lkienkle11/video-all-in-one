@@ -4,7 +4,7 @@ use super::Text;
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 254] = [
+    pub const ALL: [Text; 256] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -135,7 +135,8 @@ impl Text {
         Text::ExportErrorFolderNotWritable,
         Text::ToastFolderRecreatedTitle,
         Text::ToastFolderRecreatedBody,
-        Text::SegmentSetFromPreview,
+        Text::SegmentSetStartFromPreview,
+        Text::SegmentSetEndFromPreview,
         Text::ToastNamedJobFailedTitle,
         Text::QuitMenu,
         Text::QuitOneExport,
@@ -165,6 +166,7 @@ impl Text {
         Text::SettingsThemeSaveFailed,
         Text::SettingsOtherSaveFailed,
         Text::SegmentName,
+        Text::SegmentLength,
         Text::SegmentShortHint,
         Text::SegmentErrorFraction,
         Text::SegmentErrorInvalidSeconds,

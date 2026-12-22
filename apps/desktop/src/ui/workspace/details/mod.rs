@@ -145,6 +145,9 @@ pub(super) fn render(
         .v_flex()
         .size_full()
         .min_w_0()
+        .bg(cx.theme().background)
+        .border_l_1()
+        .border_color(cx.theme().border)
         .child(match source {
             Some(source) => details_button(source, language, unit, focus).into_any_element(),
             None => label("inspector-title", tr(language, Text::InspectorTitle))
@@ -188,10 +191,9 @@ pub(super) fn render(
                 .min_w_0()
                 .overflow_y_scroll()
                 .track_scroll(view.editor.read(cx).scroll_handle())
-                .px_3()
-                .py_1()
+                .p_3()
                 .v_flex()
-                .gap_1()
+                .gap_5()
                 .when(
                     source.is_none() && (!tabbed || active_tab == DetailsTab::Segments),
                     |this| {
@@ -220,7 +222,7 @@ pub(super) fn render(
         .child(
             div()
                 .px_3()
-                .py_1()
+                .py_2p5()
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .child(ExportPanel::actions(view.export.clone())),
