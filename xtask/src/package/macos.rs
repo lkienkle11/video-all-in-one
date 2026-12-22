@@ -4,7 +4,7 @@
 
 use super::license::{bundled_tools, check_bundle_license, copy_app_licenses};
 use super::macos_libs::{self, Closure};
-use super::{channel_icon, run_tool, stage_name, Release};
+use super::{channel_icon, run_tool, run_tool_retrying, stage_name, Release};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -355,7 +355,7 @@ pub(super) fn make_dmg(channel: Channel, app: &Path, stage: &Path, dmg: &Path) -
             .args(["-s", "/Applications"])
             .arg(folder.join("Applications")),
     )?;
-    run_tool(
+    run_tool_retrying(
         Command::new("hdiutil")
             .args([
                 "create",
@@ -368,6 +368,8 @@ pub(super) fn make_dmg(channel: Channel, app: &Path, stage: &Path, dmg: &Path) -
             ])
             .arg(&folder)
             .arg(dmg),
+        4,
+        std::time::Duration::from_secs(10),
     )
 }
 

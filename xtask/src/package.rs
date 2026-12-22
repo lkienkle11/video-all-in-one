@@ -19,6 +19,7 @@ use crate::release::set_version::{plain_version, workspace_version};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::release::latest_json::DEV_MARKER;
 use vaio_platform::channel::Channel;
@@ -311,6 +312,54 @@ pub(crate) fn run_tool(command: &mut Command) -> Result<()> {
         bail!("{program} failed with {status}");
     }
     Ok(())
+}
+
+/// [`run_tool`] up to `tries` times, `pause` apart, for tools that fail now and then on a busy
+/// machine (`hdiutil create` answers "Resource busy" on the macOS runners).
+pub(crate) fn run_tool_retrying(command: &mut Command, tries: u32, pause: Duration) -> Result<()> {
+    for _ in 1..tries {
+        match run_tool(command) {
+            Ok(()) => return Ok(()),
+            Err(error) => eprintln!("{error:#}; trying again"),
+        }
+        std::thread::sleep(pause);
+    }
+    run_tool(command)
+}
+
+#[cfg(all(test, unix))]
+mod retry_tests {
+    use super::run_tool_retrying;
+    use std::process::Command;
+    use std::time::Duration;
+
+    /// A shell step that fails until it has run `successful_run` times.
+    fn flaky(marks: &std::path::Path, successful_run: u32) -> Command {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo x >> \"$1\"; [ $(wc -l < \"$1\") -ge $2 ]", "sh"]);
+        command.arg(marks).arg(successful_run.to_string());
+        command
+    }
+
+    fn marks_file(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("xtask-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn a_tool_that_fails_once_or_twice_is_run_again() {
+        let marks = marks_file("retry");
+        run_tool_retrying(&mut flaky(&marks, 3), 3, Duration::ZERO).unwrap();
+        assert_eq!(std::fs::read_to_string(marks).unwrap().lines().count(), 3);
+    }
+
+    #[test]
+    fn a_tool_that_keeps_failing_gives_up_after_the_last_try() {
+        let marks = marks_file("give-up");
+        assert!(run_tool_retrying(&mut flaky(&marks, 9), 3, Duration::ZERO).is_err());
+        assert_eq!(std::fs::read_to_string(marks).unwrap().lines().count(), 3);
+    }
 }
 
 #[cfg(test)]
