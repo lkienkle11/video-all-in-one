@@ -29,7 +29,10 @@ use vaio_media::{
 };
 use vaio_platform::channel::Channel;
 use vaio_platform::{
-    binary_resolver, paths::data_dir, settings_store::SettingsStore,
+    binary_resolver,
+    paths::data_dir,
+    settings_store::SettingsStore,
+    single_instance::{self, Claim, Guard},
     window_state_store::WindowStateStore,
 };
 use vaio_storage::{Database, SqliteJobStore};
@@ -48,6 +51,16 @@ fn main() {
     ) {
         std::process::exit(code);
     }
+    // One copy per channel. A later one has asked the running copy to show itself and ends here,
+    // before any window, splash or database. The guard lives until `main` returns.
+    let _instance = match claim_instance(channel) {
+        Ok(Some(guard)) => Some(guard),
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Could not check for a running copy: {error}");
+            None
+        }
+    };
     let runtime = match Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -101,6 +114,21 @@ fn main() {
     // Keep the runtime alive until GPUI has released the workspace and its workers.
     drop(runtime);
 }
+
+/// The guard of the only running copy, or `None` when another copy already runs.
+fn claim_instance(channel: Channel) -> std::io::Result<Option<Guard>> {
+    let base = vaio_desktop::app::data_base()
+        .ok_or_else(|| std::io::Error::other("no absolute application data directory"))?;
+    match single_instance::claim(&data_dir(channel, &base))? {
+        Claim::Primary(instance) => instance.listen(on_show_requested).map(Some),
+        Claim::Secondary => Ok(None),
+    }
+}
+
+/// A later copy asked this one to show itself. Runs on the listener thread, not on the UI
+/// thread. Raising the window is not wired yet: it goes here, and it must use the Linux
+/// activation token.
+fn on_show_requested(_activation_token: Option<String>) {}
 
 /// The app data is open: register the global state and the quit behavior and open the main
 /// window.
