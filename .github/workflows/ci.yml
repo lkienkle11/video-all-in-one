@@ -34,6 +34,9 @@ env:
   # Windows only: libmpv for Windows from the LGPL build of zhongfly/mpv-winbuild.
   MPV_WIN_URL: "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-23-35efcf53d5/mpv-dev-lgpl-x86_64-20261123-git-35efcf53d5.7z"
   MPV_WIN_SHA256: "029892b3c3951bbb738d05a338698d330e0682b767ff7c142a4da68da68c175a"
+  # FFmpeg command for the Ubuntu tests only (build-ffmpeg-linux.yml).
+  FFMPEG_LINUX_URL: "https://github.com/${{ github.repository }}/releases/download/ffmpeg-linux-1/ffmpeg-ubuntu-x86_64-static.tar.gz"
+  FFMPEG_LINUX_SHA256: "a3430a7de44dbf5fe2c917c732dcbbed839d6d2275478006c83859c57d938ab7"
   # FFmpeg command for the macOS Intel tests only (build-ffmpeg-intel.yml).
   FFMPEG_INTEL_URL: "https://github.com/${{ github.repository }}/releases/download/ffmpeg-intel-2/ffmpeg-macos-x86_64-static.tar.gz"
   FFMPEG_INTEL_SHA256: "65cd08f5f4a411bd2f3c96062e32e4e6ecfe8db33ac8ac9978efd644523a5e2a"
@@ -176,22 +179,19 @@ jobs:
             libxkbcommon-x11-dev libvulkan1 libzstd-dev
 
       # The ffmpeg command for the tests, as new as on macOS and Windows: the 4.4 of apt plans
-      # and cuts differently from the FFmpeg the package ships. The wrappers drop LD_LIBRARY_PATH
+      # and cuts differently from the FFmpeg the package ships. It is our own build
+      # (build-ffmpeg-linux.yml), because Homebrew took 3 to 5 minutes to install it. The wrappers drop LD_LIBRARY_PATH
       # so that this build never loads our libmpv libraries. Test tool only, never shipped.
       - name: Install the FFmpeg command (Ubuntu)
         if: runner.os == 'Linux'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew=/home/linuxbrew/.linuxbrew/bin/brew
-          # brew takes 3 minutes, so the tests build beside it.
-          "$brew" install ffmpeg > "$RUNNER_TEMP/brew.log" 2>&1 &
-          install=$!
-          cargo test --locked --workspace --no-run
-          wait "$install" || { cat "$RUNNER_TEMP/brew.log"; exit 1; }
+          tools="$RUNNER_TEMP/ffmpeg-tools"
+          mkdir -p "$tools"
+          curl --fail --location --retry 3 -o "$tools/ffmpeg.tar.gz" "$FFMPEG_LINUX_URL"
+          echo "$FFMPEG_LINUX_SHA256  $tools/ffmpeg.tar.gz" | sha256sum -c -
+          tar -C "$tools" -xzf "$tools/ffmpeg.tar.gz"
           for tool in ffmpeg ffprobe; do
-            printf '#!/bin/sh\nexec env -u LD_LIBRARY_PATH %s "$@"\n' "$("$brew" --prefix ffmpeg)/bin/$tool" | sudo tee "/usr/local/bin/$tool" >/dev/null
+            printf '#!/bin/sh\nexec env -u LD_LIBRARY_PATH %s "$@"\n' "$tools/$tool" | sudo tee "/usr/local/bin/$tool" >/dev/null
             sudo chmod +x "/usr/local/bin/$tool"
           done
           ffmpeg -version | head -1
