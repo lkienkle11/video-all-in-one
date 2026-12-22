@@ -1,6 +1,7 @@
 #[path = "details/export_panel_output_fields.rs"]
 mod output_fields;
 
+use super::folder::needs_mp4_container;
 use super::*;
 use crate::ui::icons::AppIcon;
 use gpui_kit::{Div, Focusable, Pixels};
@@ -88,17 +89,33 @@ impl ExportPanel {
         self.ensure_keyframe_probe(window, cx);
         cx.notify();
     }
+}
 
-    pub(super) fn apply_cut(&mut self, cut: CutMode, window: &mut Window, cx: &mut Context<Self>) {
-        self.cut = cut;
-        self.format = format_for_cut(self.format, cut);
-        let format = self.format;
-        self.format_select.update(cx, |select, cx| {
-            select.set_selected_value(&format, window, cx)
-        });
-        self.save_options(cx);
-        self.ensure_keyframe_probe(window, cx);
-        cx.notify();
+impl ExportPanel {
+    /// Whether the chosen source is saved as MP4 under the Source format.
+    pub(super) fn mp4_note(&self) -> bool {
+        self.format == OutputFormat::Source
+            && self.source.as_deref().is_some_and(needs_mp4_container)
+    }
+
+    /// Whether the output file drops some subtitle stream of the selected source.
+    pub(super) fn subtitle_note(&self, cx: &gpui_kit::App) -> bool {
+        if self.format == OutputFormat::Wav {
+            return false;
+        }
+        let Some(source) = self.source.as_deref() else {
+            return false;
+        };
+        let extension = self
+            .format
+            .extension(source, self.cut, needs_mp4_container(source));
+        self.state.read(cx).selected().is_some_and(|selected| {
+            selected
+                .info()
+                .subtitles
+                .iter()
+                .any(|stream| !stream.is_kept_in(&extension))
+        })
     }
 }
 
@@ -119,15 +136,13 @@ impl Render for ExportPanel {
         let compact = super::super::layout::layout_for_window(window).details_tabs;
         let wav = self.format == OutputFormat::Wav;
         let format_label = tr(language, Text::ExportFormat);
-        let hint = match self.cut {
-            CutMode::Fast => Text::ExportCutFastHint,
-            CutMode::Precise => Text::ExportCutPreciseHint,
-        };
         let width_state = window.use_keyed_state("export-folder-width", cx, |_, _| None::<Pixels>);
         let scroll = self.editor.read(cx).reveal_scroll();
         let folder_focus = self.folder.read(cx).focus_handle(cx);
         let stem_focus = self.stem.read(cx).focus_handle(cx);
         let (reencoded, keyframe_error) = self.preview_reencode_state(cx);
+        let mp4_note = self.mp4_note();
+        let subtitle_note = self.subtitle_note(cx);
         let folder_field = self.render_folder_field(&width_state, window, cx);
         let stem_field = self.render_stem_field(reencoded, window, cx);
         div()
@@ -159,6 +174,13 @@ impl Render for ExportPanel {
                     .min_w_0()
                     .gap_2()
                     .items_start()
+                    .child(div().v_flex().min_w_0().gap_1().when(wav, |this| {
+                        this.child(
+                            text_node("export-wav-note", tr(language, Text::ExportWavAudioOnly))
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                    }))
                     .child(
                         div()
                             .v_flex()
@@ -167,69 +189,6 @@ impl Render for ExportPanel {
                             .child(
                                 self.revealed(
                                     0,
-                                    radio(
-                                        "export-cut-fast",
-                                        "export-cut-fast-label",
-                                        tr(language, Text::ExportCutFast),
-                                        wav,
-                                        cx,
-                                    )
-                                    .checked(self.cut == CutMode::Fast)
-                                    .on_change(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.apply_cut(CutMode::Fast, window, cx);
-                                        },
-                                    )),
-                                    window,
-                                    cx,
-                                ),
-                            )
-                            .child(
-                                self.revealed(
-                                    1,
-                                    radio(
-                                        "export-cut-precise",
-                                        "export-cut-precise-label",
-                                        tr(language, Text::ExportCutPrecise),
-                                        wav,
-                                        cx,
-                                    )
-                                    .checked(self.cut == CutMode::Precise)
-                                    .on_change(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.apply_cut(CutMode::Precise, window, cx);
-                                        },
-                                    )),
-                                    window,
-                                    cx,
-                                ),
-                            )
-                            .when(wav, |this| {
-                                this.child(
-                                    text_node(
-                                        "export-wav-note",
-                                        tr(language, Text::ExportWavAudioOnly),
-                                    )
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground),
-                                )
-                            })
-                            .when(!wav && !compact, |this| {
-                                this.child(
-                                    text_node("export-cut-hint", tr(language, hint))
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                self.revealed(
-                                    2,
                                     radio(
                                         "export-mode-separate",
                                         "export-mode-separate-label",
@@ -251,7 +210,7 @@ impl Render for ExportPanel {
                             )
                             .child(
                                 self.revealed(
-                                    3,
+                                    1,
                                     radio(
                                         "export-mode-merged",
                                         "export-mode-merged-label",
@@ -355,11 +314,21 @@ impl Render for ExportPanel {
                                     .text_sm(),
                             )
                             .child(stem_field)
-                            .when(reencoded, |this| {
+                            .when(mp4_note, |this| {
                                 this.child(
                                     text_node(
-                                        "export-reencode-note",
-                                        tr(language, Text::ExportReencodeNote),
+                                        "export-mp4-note",
+                                        tr(language, Text::ExportNoteBecomesMp4),
+                                    )
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground),
+                                )
+                            })
+                            .when(subtitle_note, |this| {
+                                this.child(
+                                    text_node(
+                                        "export-subtitle-note",
+                                        tr(language, Text::ExportNoteImageSubtitlesDropped),
                                     )
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground),

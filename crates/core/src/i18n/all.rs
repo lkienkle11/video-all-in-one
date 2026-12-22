@@ -4,7 +4,7 @@ use super::Text;
 
 impl Text {
     /// Every text key, in the same order as the enum.
-    pub const ALL: [Text; 252] = [
+    pub const ALL: [Text; 248] = [
         Text::AppTitle,
         Text::ChooseLanguageTitle,
         Text::ChooseLanguageBody,
@@ -72,10 +72,6 @@ impl Text {
         Text::SegmentErrorReversed,
         Text::SegmentErrorBeyond,
         Text::ExportTitle,
-        Text::ExportCutFast,
-        Text::ExportCutPrecise,
-        Text::ExportCutFastHint,
-        Text::ExportCutPreciseHint,
         Text::ExportModeSeparate,
         Text::ExportModeMerged,
         Text::ExportOutputFolder,
@@ -140,7 +136,6 @@ impl Text {
         Text::ToastFolderRecreatedTitle,
         Text::ToastFolderRecreatedBody,
         Text::SegmentSetFromPreview,
-        Text::SegmentSetFromPreviewHint,
         Text::ToastNamedJobFailedTitle,
         Text::QuitMenu,
         Text::QuitOneExport,
@@ -205,7 +200,6 @@ impl Text {
         Text::ExportFailureReadMedia,
         Text::ExportFailureContainerMismatch,
         Text::ExportFailureStreamMismatch,
-        Text::ExportReencodeNote,
         Text::PreviewAudioFailed,
         Text::PreviewAudioRetry,
         Text::InputSelectAll,
@@ -223,6 +217,8 @@ impl Text {
         Text::ExportFormatMp4,
         Text::ExportFormatWav,
         Text::ExportWavAudioOnly,
+        Text::ExportNoteBecomesMp4,
+        Text::ExportNoteImageSubtitlesDropped,
         Text::ProcessAllBusy,
         Text::ProcessAllDone,
         Text::DetailsOpen,

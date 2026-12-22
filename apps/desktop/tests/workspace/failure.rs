@@ -526,7 +526,7 @@ async fn failure_toast_offers_precise_folder_and_retry_actions(cx: &mut TestAppC
             .expect("expected a visible error toast")
     };
 
-    // 1. DurationMismatch + Fast -> "Xuất lại bằng Chính xác" submits a new Precise job.
+    // 1. DurationMismatch + Fast -> "Xuất lại" submits a new Precise job.
     *faults.kind.lock().unwrap() = Some(FailureKind::DurationMismatch);
     let fast_id = submit_payload(CutMode::Fast, "/tmp/fast.mp4");
     gate.add_permits(1);
@@ -548,7 +548,7 @@ async fn failure_toast_offers_precise_folder_and_retry_actions(cx: &mut TestAppC
         );
         assert_eq!(
             window.find(format!("toast-{toast_id}-action-1")).label(),
-            Some("Xuất lại bằng Chính xác")
+            Some("Xuất lại")
         );
         window.click(format!("toast-{toast_id}-action-1"), cx);
     })

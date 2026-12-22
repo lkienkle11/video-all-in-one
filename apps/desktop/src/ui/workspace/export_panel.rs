@@ -46,7 +46,7 @@ use std::{
 };
 use vaio_core::{
     domain::{
-        export::{format_for_cut, sync_format, CutMode, ExportMode, OutputFormat},
+        export::{sync_format, CutMode, ExportMode, OutputFormat},
         job::JobId,
     },
     draft::list::Edge,

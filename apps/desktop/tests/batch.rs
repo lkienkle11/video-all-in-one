@@ -801,7 +801,6 @@ async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
             .map(str::to_owned),
         Some("Theo nguồn".to_owned())
     );
-    // Choosing MP4 sets cut Precise.
     choose_next_format(cx);
     assert_eq!(
         find(cx, &ui, "export-format")
@@ -810,30 +809,7 @@ async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
             .map(str::to_owned),
         Some("MP4".to_owned())
     );
-    assert_eq!(
-        find(cx, &ui, "export-cut-precise").unwrap().checked(),
-        Some(true)
-    );
-
-    // Clicking Fast resets format to Source, and Chính xác sets format to MP4.
-    click(cx, &ui, "export-cut-fast".into());
-    assert_eq!(
-        find(cx, &ui, "export-format")
-            .unwrap()
-            .value()
-            .map(str::to_owned),
-        Some("Theo nguồn".to_owned())
-    );
-    click(cx, &ui, "export-cut-precise".into());
-    assert_eq!(
-        find(cx, &ui, "export-format")
-            .unwrap()
-            .value()
-            .map(str::to_owned),
-        Some("MP4".to_owned())
-    );
-
-    // Choosing WAV disables both mode controls and shows "WAV chỉ xuất âm thanh".
+    // Choosing WAV shows "WAV chỉ xuất âm thanh".
     choose_next_format(cx);
     assert_eq!(
         find(cx, &ui, "export-format")
@@ -841,14 +817,6 @@ async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
             .value()
             .map(str::to_owned),
         Some("WAV".to_owned())
-    );
-    assert_eq!(
-        find(cx, &ui, "export-cut-fast").unwrap().disabled(),
-        Some(true)
-    );
-    assert_eq!(
-        find(cx, &ui, "export-cut-precise").unwrap().disabled(),
-        Some(true)
     );
     cx.update_window(ui.handle, |_, window, cx| {
         window.render_frame(cx);
@@ -859,7 +827,7 @@ async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
     // Add source B as MP4, switch A -> B -> A and verify A keeps WAV.
     let b = add_source(cx, &ui, "b.mp4").await;
     click(cx, &ui, "segment-add".into());
-    click(cx, &ui, "export-cut-precise".into());
+    choose_next_format(cx);
     assert_eq!(
         find(cx, &ui, "export-format")
             .unwrap()
@@ -874,10 +842,6 @@ async fn format_dropdown_is_wired(cx: &mut TestAppContext) {
             .value()
             .map(str::to_owned),
         Some("WAV".to_owned())
-    );
-    assert_eq!(
-        find(cx, &ui, "export-cut-fast").unwrap().disabled(),
-        Some(true)
     );
     select(cx, &ui, &b);
     assert_eq!(

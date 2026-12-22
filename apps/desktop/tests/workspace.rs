@@ -2782,7 +2782,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
                         panel.origin.x >= inspector.origin.x && panel.right() <= inspector.right(),
                         "{tag}: export-panel ({panel:?}) overflows inspector horizontally ({inspector:?})"
                     );
-                    for id in ["export-title", "export-cut-fast", "export-mode-separate"] {
+                    for id in ["export-title", "export-format", "export-mode-separate"] {
                         check_in_region(window, window_bounds, &tag, "workspace-inspector", id.into());
                     }
                     for id in ["export-folder", "export-folder-pick", "export-stem"] {

@@ -1,5 +1,6 @@
 use super::super::folder::{
-    fit_folder_path, fitted_folder_text, middle_ellipsis, output_extension, text_fits_width,
+    fit_folder_path, fitted_folder_text, middle_ellipsis, needs_mp4_container, output_extension,
+    text_fits_width,
 };
 use super::*;
 use gpui_kit::{
@@ -177,6 +178,7 @@ impl ExportPanel {
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
         let stem_text = self.stem.read(cx).value();
+        let reencoded = reencoded || self.source.as_deref().is_some_and(needs_mp4_container);
         let extension = output_extension(self.source.as_deref(), self.cut, self.format, reencoded);
         let full_name = match &extension {
             Some(ext) => SharedString::from(format!("{stem_text}{ext}")),
