@@ -339,25 +339,29 @@ impl Render for WorkspaceView {
             v_resizable("workspace-vertical")
                 .child(
                     resizable_panel().size_range(top_range).child(
-                        h_resizable("workspace-horizontal")
-                            .when(!layout.source_strip, |this| {
-                                let panel = resizable_panel()
-                                    .size(rem * source_rem)
-                                    .size_range(rem * 10. ..rem * 28.)
-                                    .child(sources::render(self, layout, window, cx));
-                                this.child(panel)
-                            })
-                            .child(
-                                resizable_panel()
-                                    .size_range(rem * 16. ..rem * 1000.)
-                                    .child(self.preview.clone()),
-                            )
-                            .child(
-                                resizable_panel()
-                                    .size(rem * details_rem)
-                                    .size_range(rem * 14. ..rem * 28.)
-                                    .child(details::render(self, layout, window, cx)),
-                            ),
+                        h_resizable(if layout.source_strip {
+                            "workspace-horizontal-strip"
+                        } else {
+                            "workspace-horizontal"
+                        })
+                        .when(!layout.source_strip, |this| {
+                            let panel = resizable_panel()
+                                .size(rem * source_rem)
+                                .size_range(rem * 10. ..rem * 28.)
+                                .child(sources::render(self, layout, window, cx));
+                            this.child(panel)
+                        })
+                        .child(
+                            resizable_panel()
+                                .size_range(rem * 16. ..rem * 1000.)
+                                .child(self.preview.clone()),
+                        )
+                        .child(
+                            resizable_panel()
+                                .size(rem * details_rem)
+                                .size_range(rem * 14. ..rem * 28.)
+                                .child(details::render(self, layout, window, cx)),
+                        ),
                     ),
                 )
                 .child(timeline::panel(

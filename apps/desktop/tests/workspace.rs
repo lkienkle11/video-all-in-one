@@ -1,5 +1,7 @@
 #[path = "workspace/cards.rs"]
 mod cards;
+#[path = "workspace/column_widths.rs"]
+mod column_widths;
 #[path = "workspace/empty_queue.rs"]
 mod empty_queue;
 #[path = "workspace/export_fit.rs"]
