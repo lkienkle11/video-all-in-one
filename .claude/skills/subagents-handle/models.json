@@ -1,8 +1,16 @@
 {
-  "version": 1,
+  "version": 2,
+  "tools": {},
   "models": [],
-  "last_choice": [],
   "preferences": {},
+  "tools_fields": {
+    "<tool name>": {
+      "version": "output of the tool's version command when checked",
+      "approved_flags": "flags the user allowed (auto-approve etc.), with scope: always | batch",
+      "review": { "tool_or_skill": "built-in review found", "command": "exact command that worked" },
+      "checked_on": "date"
+    }
+  },
   "row_fields": {
     "id": "number shown to the user",
     "agent": "tool that runs the agent",
