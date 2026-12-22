@@ -1,8 +1,9 @@
 # Builds the FFmpeg command that the macOS Intel tests use. Homebrew has no Intel bottles, so
-# `brew install ffmpeg` compiles for up to half an hour. This compiles it once, publishes the
-# Homebrew folders as an asset of the pre-release `ffmpeg-intel-<n>` (never a `v*` tag, never
-# "latest"), and ci.yml restores them to the same paths, pinned by SHA-256. A test tool only:
-# it is never shipped. To rebuild, raise TAG; an existing release is never overwritten.
+# `brew install ffmpeg` compiles about twenty packages for half an hour. This builds only what
+# the tests use (FFmpeg with x264 and LAME) from pinned sources, as two static programs, and
+# publishes them as an asset of the pre-release `ffmpeg-intel-<n>` (never a `v*` tag, never
+# "latest"). ci.yml downloads it, pinned by SHA-256. A test tool only: it is never shipped.
+# To rebuild, raise TAG; an existing release is never overwritten.
 name: Build FFmpeg (macOS Intel)
 
 # The push trigger exists because a workflow that only has workflow_dispatch cannot be started
@@ -19,59 +20,73 @@ permissions:
   contents: write
 
 env:
-  TAG: "ffmpeg-intel-1"
-  FILE_NAME: "ffmpeg-macos-x86_64-homebrew.tar.gz"
+  TAG: "ffmpeg-intel-2"
+  FILE_NAME: "ffmpeg-macos-x86_64-static.tar.gz"
+  NASM_URL: "https://www.nasm.us/pub/nasm/releasebuilds/3.02/nasm-3.02.tar.xz"
+  NASM_SHA256: "87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d"
+  LAME_URL: "https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz"
+  LAME_SHA256: "9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11"
+  X264_URL: "https://code.videolan.org/videolan/x264.git"
+  X264_REVISION: "b35605ace3ddf7c1a5d67a2eb553f034aef41d55"
 
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
-      - name: Build FFmpeg with Homebrew
-        env:
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install ffmpeg
-      - name: Pack FFmpeg and its runtime libraries
+      - name: Download and verify the sources
         run: |
           set -euo pipefail
-          prefix="$(brew --prefix)"
-          paths=()
-          for formula in ffmpeg $(brew deps ffmpeg); do
-            keg="$(cd "$prefix/opt/$formula" && pwd -P)"
-            paths+=("opt/$formula" "${keg#"$prefix"/}")
-          done
-          tar -C "$prefix" -czf "$FILE_NAME" "${paths[@]}"
-          shasum -a 256 "$FILE_NAME"
-      - name: Publish the archive
+          url="$(curl --fail --silent https://formulae.brew.sh/api/formula/ffmpeg.json | jq -r .urls.stable.url)"
+          sum="$(curl --fail --silent https://formulae.brew.sh/api/formula/ffmpeg.json | jq -r .urls.stable.checksum)"
+          curl --fail --location --retry 3 -o ffmpeg.tar.xz "$url"
+          curl --fail --location --retry 3 -o nasm.tar.xz "$NASM_URL"
+          curl --fail --location --retry 3 -o lame.tar.gz "$LAME_URL"
+          printf '%s  %s\n' "$sum" ffmpeg.tar.xz "$NASM_SHA256" nasm.tar.xz "$LAME_SHA256" lame.tar.gz | shasum -a 256 -c -
+          git init -q x264
+          git -C x264 fetch -q --depth 1 "$X264_URL" "$X264_REVISION"
+          git -C x264 checkout -q FETCH_HEAD
+          mkdir nasm lame ffmpeg
+          tar -C nasm --strip-components 1 -xf nasm.tar.xz
+          tar -C lame --strip-components 1 -xf lame.tar.gz
+          tar -C ffmpeg --strip-components 1 -xf ffmpeg.tar.xz
+      - name: Build nasm, LAME and x264
+        run: |
+          set -euo pipefail
+          out="$PWD/out"; jobs="$(sysctl -n hw.ncpu)"
+          (cd nasm && ./configure --prefix="$out" && make -j"$jobs" && make install) > nasm.log
+          export PATH="$out/bin:$PATH"
+          (cd lame && ./configure --prefix="$out" --disable-shared --disable-frontend && make -j"$jobs" && make install) > lame.log
+          (cd x264 && ./configure --prefix="$out" --enable-static --disable-cli && make -j"$jobs" && make install) > x264.log
+      - name: Build FFmpeg
+        run: |
+          set -euo pipefail
+          out="$PWD/out"; export PATH="$out/bin:$PATH"
+          cd ffmpeg
+          PKG_CONFIG_PATH="$out/lib/pkgconfig" ./configure --prefix="$out" --pkg-config-flags=--static \
+            --extra-cflags="-I$out/include" --extra-ldflags="-L$out/lib" \
+            --disable-autodetect --enable-zlib --enable-videotoolbox --enable-audiotoolbox \
+            --enable-gpl --enable-libx264 --enable-libmp3lame \
+            --disable-doc --disable-ffplay --disable-debug
+          make -j"$(sysctl -n hw.ncpu)" > ../ffmpeg.log
+          make install >> ../ffmpeg.log
+      - name: Check, pack and publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          encoders="$(out/bin/ffmpeg -hide_banner -encoders)"
+          grep -q libx264 <<< "$encoders"
+          grep -q libmp3lame <<< "$encoders"
+          # Only system libraries: the programs must run on a clean runner.
+          if otool -L out/bin/ffmpeg out/bin/ffprobe | grep -E '/usr/local|/opt/homebrew'; then exit 1; fi
+          tar -C out/bin -czf "$FILE_NAME" ffmpeg ffprobe
+          sum="$(shasum -a 256 "$FILE_NAME" | cut -d' ' -f1)"
+          echo "SHA-256 $sum"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::the release $TAG already exists; it is never overwritten"; exit 1
           fi
           gh release create "$TAG" "$FILE_NAME" --prerelease --latest=false \
             --title "FFmpeg for the macOS Intel tests" \
-            --notes "Homebrew FFmpeg and its libraries, built on macos-15-intel by build-ffmpeg-intel.yml. Used by CI only, never shipped. SHA-256 $(shasum -a 256 "$FILE_NAME" | cut -d' ' -f1)."
-
-  verify:
-    needs: build
-    runs-on: macos-15-intel
-    timeout-minutes: 12
-    steps:
-      - name: Restore on a clean runner and run it
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          gh release download "$TAG" --pattern "$FILE_NAME"
-          prefix="$(brew --prefix)"
-          tar -C "$prefix" -xzf "$FILE_NAME"
-          for tool in ffmpeg ffprobe; do ln -sf "$prefix/opt/ffmpeg/bin/$tool" "$prefix/bin/$tool"; done
-          ffmpeg -version
-          ffprobe -version
-          encoders="$(ffmpeg -hide_banner -encoders)"
-          grep -q libx264 <<< "$encoders"
-          grep -q libmp3lame <<< "$encoders"
+            --notes "Static FFmpeg with x264 and LAME (GPL), built on macos-15-intel by build-ffmpeg-intel.yml from the official sources named there. Used by CI only, never shipped. SHA-256 $sum."
