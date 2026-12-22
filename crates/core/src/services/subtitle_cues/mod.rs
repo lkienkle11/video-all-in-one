@@ -19,11 +19,16 @@ pub enum CueFormat {
 pub enum CueError {
     /// A cue has a start or end time that cannot be read.
     BadTimestamp,
+    /// A binary subtitle stream is cut short or does not follow its format.
+    Malformed,
 }
 
 impl fmt::Display for CueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a subtitle cue has an unreadable time")
+        f.write_str(match self {
+            Self::BadTimestamp => "a subtitle cue has an unreadable time",
+            Self::Malformed => "a subtitle stream is damaged",
+        })
     }
 }
 
@@ -42,11 +47,18 @@ pub fn clip_cues(text: &str, format: CueFormat, segments: &[Segment]) -> Result<
     }
 }
 
+/// The start, end and output offset in milliseconds of each segment: the output starts
+/// at 0 and each segment follows the previous one.
+pub(super) fn kept_windows(segments: &[Segment]) -> impl Iterator<Item = (u64, u64, u64)> + '_ {
+    segments.iter().scan(0u64, |offset, seg| {
+        let window = (seg.start().0, seg.end().0, *offset);
+        *offset = offset.saturating_add(seg.len_ms());
+        Some(window)
+    })
+}
+
 fn clip_to_segments(start: u64, end: u64, segments: &[Segment], mut emit: impl FnMut(u64, u64)) {
-    let mut out_offset = 0u64;
-    for seg in segments {
-        let seg_start = seg.start().0;
-        let seg_end = seg.end().0;
+    for (seg_start, seg_end, out_offset) in kept_windows(segments) {
         let clip_start = start.max(seg_start);
         let clip_end = end.min(seg_end);
         if clip_start < clip_end {
@@ -54,7 +66,6 @@ fn clip_to_segments(start: u64, end: u64, segments: &[Segment], mut emit: impl F
             let out_end = out_offset.saturating_add(clip_end - seg_start);
             emit(out_start, out_end);
         }
-        out_offset = out_offset.saturating_add(seg.len_ms());
     }
 }
 
