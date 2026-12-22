@@ -60,6 +60,7 @@ crates/core/src/feedback | Holds the toast queue rules, auto-dismiss durations, 
 crates/core/src/i18n | Holds the languages, UI text keys and English and Vietnamese string tables.
 crates/core/src/ports | Declares adapter contracts for updates, artifact verification, job storage, export execution, scheduler events and video playback.
 crates/core/src/services | Plans media exports and schedules durable jobs with separate capacity limits, cancellation, retry and restart recovery.
+crates/core/src/services/subtitle_cues | Clips subtitle cues to the kept segments and shifts them onto the output timeline.
 crates/core/src/update | Parses and validates the update manifest and decides whether a newer version is offered, without I/O.
 crates/media | Implements media processing and playback integrations.
 crates/media/src/ffmpeg | Derives planned durations and owns exclusive output publication and rollback for export execution.

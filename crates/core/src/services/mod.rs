@@ -2,6 +2,7 @@
 
 pub mod job_scheduler;
 pub mod media_planner;
+pub mod subtitle_cues;
 
 #[cfg(test)]
 mod job_scheduler_fixtures;
