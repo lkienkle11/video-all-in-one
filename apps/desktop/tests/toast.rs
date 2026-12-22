@@ -734,12 +734,23 @@ fn the_activity_log_button_sits_in_the_export_list_row_collapsed_and_expanded(
     }
 }
 
+/// Deletes a source. Windows refuses while a frame extraction is still reading it.
+fn delete_source(path: &std::path::Path) {
+    for _ in 0..100 {
+        if std::fs::remove_file(path).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui_kit::test]
 async fn export_failure_shows_a_toast_and_no_inline_error(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English);
     let source = add_source_with_row(cx, &harness, "clip.mp4").await;
-    std::fs::remove_file(&source).unwrap();
+    delete_source(&source);
     click(cx, &harness, "export-button");
     let title = wait_label(cx, &harness, "toast-title").await;
     assert_eq!(title, "Cannot export “clip.mp4”");

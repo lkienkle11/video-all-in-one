@@ -2966,6 +2966,19 @@ async fn paused_preview_ticks_do_not_notify_workspace_while_tab_switch_rerenders
     })
     .unwrap();
 
+    // A card frame that arrives late is a real change: let every extraction finish first.
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if cx.update(|cx| view.read(cx).thumbnails().read(cx).pending()) == 0 {
+            break;
+        }
+        runtime()
+            .spawn(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await })
+            .await
+            .unwrap();
+    }
+    cx.run_until_parked();
+
     let notifications = Arc::new(AtomicUsize::new(0));
     let counter = notifications.clone();
     let _sub = cx.update(|cx| {

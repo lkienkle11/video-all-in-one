@@ -1339,13 +1339,24 @@ async fn a_folder_typed_meanwhile_is_not_overwritten_by_the_default_folder(
     assert_eq!(field_value(cx, &harness, "export-folder"), chosen);
 }
 
+/// Deletes a source. Windows refuses while a frame extraction is still reading it.
+fn delete_source(path: &std::path::Path) {
+    for _ in 0..100 {
+        if std::fs::remove_file(path).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
 #[gpui_kit::test]
 async fn export_fails_with_a_source_error_when_the_file_was_deleted(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let harness = open(cx, Language::English, no_run());
     let source = add_source(cx, &harness, "clip.mp4").await;
     add_row(cx, &harness, 1, "0", "1");
-    std::fs::remove_file(&source).unwrap();
+    delete_source(&source);
     click(cx, &harness, "export-button");
     let message = wait_label(cx, &harness, "toast-message").await;
     assert_eq!(label_of(cx, &harness, "export-error".into()), None);

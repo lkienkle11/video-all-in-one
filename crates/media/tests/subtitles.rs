@@ -191,6 +191,8 @@ fn source(dir: &Path, ext: &str) -> PathBuf {
     if mkv {
         args.extend(["-map", "5", "-attach", "{}"]);
         args.extend(["-metadata:s:t", "mimetype=application/x-truetype-font"]);
+        // Windows FFmpeg would otherwise store the whole path as the name.
+        args.extend(["-metadata:s:t", "filename=font.ttf"]);
         args.extend(["-c:s:0", "srt", "-c:s:1", "ass", "-c:s:2", "copy"]);
         paths.push(&font);
     } else {
