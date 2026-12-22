@@ -40,6 +40,7 @@ replace `TODO` with one sentence, commit the map with the code.
 <!-- structure-map:start -->
 apps/desktop | Presents the desktop interface and connects it to application services.
 apps/desktop/src/commands | Holds application commands, such as queuing an export job, that the UI runs on a blocking worker.
+apps/desktop/src/thumbnails | Requests, caches and cancels background preview frame extractions under the app data cache directory.
 apps/desktop/src/ui | Presents the workspace, language selection, Settings and error or update dialogs through the shared modal policy.
 apps/desktop/src/ui/theme | Defines the Lagoon light and dark themes, applies the theme preference and holds the colour roles the component theme lacks.
 apps/desktop/src/ui/toast | Draws the app-owned toasts with a countdown and close button above every dialog, runs their one timer, and shows the activity log.
@@ -61,6 +62,7 @@ crates/core/src/services | Plans media exports and schedules durable jobs with s
 crates/core/src/update | Parses and validates the update manifest and decides whether a newer version is offered, without I/O.
 crates/media | Implements media processing and playback integrations.
 crates/media/src/ffmpeg | Derives planned durations and owns exclusive output publication and rollback for export execution.
+crates/media/src/frames | Extracts single PNG preview frames with FFmpeg via the shared process runner, with atomic replacement and cancellation.
 crates/media/src/player | Implements the VideoPlayer port with libmpv: a software render bridge, its render thread, stream metadata and the player type.
 crates/media/src/process_runner | Owns native process-tree cleanup and bounded, secret-redacted subprocess output decoding.
 crates/platform | Provides operating system integration and external tool resolution.
