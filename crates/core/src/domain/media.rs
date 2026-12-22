@@ -24,6 +24,10 @@ pub struct AudioStream {
     pub channels: u32,
     /// Sample rate in Hz when reported.
     pub sample_rate: Option<u32>,
+    /// The title of the track, when the file has one.
+    pub title: Option<String>,
+    /// The language tag, when the file has one.
+    pub language: Option<String>,
 }
 
 /// One subtitle stream of a media file.

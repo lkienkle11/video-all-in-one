@@ -110,6 +110,8 @@ pub(crate) fn parse_media_info(
             codec: text_field(s, "codec_name").to_string(),
             channels: u32_field(s, "channels"),
             sample_rate: u32_opt_field(s, "sample_rate"),
+            title: title_tag(s),
+            language: tag(s, "language"),
         })
         .collect();
 
@@ -139,17 +141,23 @@ pub(crate) fn parse_media_info(
     })
 }
 
+/// A tag of a stream that has a value.
+fn tag(stream: &Value, key: &str) -> Option<String> {
+    let value = stream.get("tags")?.get(key)?.as_str()?;
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// The track title; mp4 and mov report it as `name`.
+fn title_tag(stream: &Value) -> Option<String> {
+    tag(stream, "title").or_else(|| tag(stream, "name"))
+}
+
 fn subtitle_stream(stream: &Value) -> SubtitleStream {
-    let tag = |key: &str| {
-        let value = stream.get("tags")?.get(key)?.as_str()?;
-        (!value.is_empty()).then(|| value.to_string())
-    };
     let disposition = stream.get("disposition").and_then(Value::as_object);
     SubtitleStream {
         codec: text_field(stream, "codec_name").to_string(),
-        language: tag("language"),
-        // mp4 and mov report the track title as `name`.
-        title: tag("title").or_else(|| tag("name")),
+        language: tag(stream, "language"),
+        title: title_tag(stream),
         disposition: disposition
             .into_iter()
             .flatten()

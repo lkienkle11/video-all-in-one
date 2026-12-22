@@ -18,6 +18,7 @@ use vaio_core::{
         segment::Segment,
     },
     services::{
+        media_planner::audio_tags,
         subtitle_cues::{clip_cues_measured, CueError, CueFormat},
         subtitle_pgs::clip_pgs_measured,
     },
@@ -255,6 +256,8 @@ pub async fn add_subtitles(
         args.extend(["-map".into(), format!("{}:t?", clipped.len() + 1).into()]);
     }
     args.extend(["-map_chapters", "0", "-c", "copy"].map(OsString::from));
+    // mp4 and mov read the audio titles as `name` and would drop them here.
+    args.extend(audio_tags(info));
     if !mkv {
         args.extend(["-c:s", "mov_text", "-movflags", "+faststart"].map(OsString::from));
     }

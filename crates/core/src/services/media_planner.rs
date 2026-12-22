@@ -14,6 +14,7 @@ use crate::domain::tool::Tool;
 
 mod exact_cut;
 mod names;
+pub use exact_cut::audio_tags;
 use names::{free_name, same_path};
 
 /// Everything the planner needs for one export.

@@ -44,6 +44,8 @@ pub(super) fn read(mpv: &Mpv) -> Result<MediaInfo, PlayerError> {
                     .map_err(backend)?,
                 channels: dimension(mpv, &format!("{prefix}/demux-channel-count"))?,
                 sample_rate: None,
+                title: None,
+                language: None,
             }),
             _ => (),
         }

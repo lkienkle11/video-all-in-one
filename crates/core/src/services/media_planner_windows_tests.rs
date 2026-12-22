@@ -26,6 +26,8 @@ fn info() -> MediaInfo {
             codec: "aac".to_string(),
             channels: 2,
             sample_rate: None,
+            title: None,
+            language: None,
         }],
         subtitles: Vec::new(),
     }

@@ -123,6 +123,21 @@ pub(super) fn video_filter(video: &VideoStream, piece: Option<&Piece>) -> Vec<Os
     ["-vf".into(), filters.join(",").into()].to_vec()
 }
 
+/// The title and language of each audio track of the source, as output options. A piece in
+/// MOV holds the title as `name`, which FFmpeg does not write again, so both are stated.
+pub fn audio_tags(info: &MediaInfo) -> Vec<OsString> {
+    let mut args = Vec::new();
+    for (i, stream) in info.audio.iter().enumerate() {
+        for (key, value) in [("title", &stream.title), ("language", &stream.language)] {
+            if let Some(value) = value {
+                args.push(format!("-metadata:s:a:{i}").into());
+                args.push(format!("{key}={value}").into());
+            }
+        }
+    }
+    args
+}
+
 /// How the joined pieces are written: the picture is copied and the audio encoded once.
 pub(super) fn join_args(info: &MediaInfo, ext: &str) -> Vec<OsString> {
     if info.audio.is_empty() {
@@ -134,5 +149,7 @@ pub(super) fn join_args(info: &MediaInfo, ext: &str) -> Vec<OsString> {
         args.extend(["-c:a", "aac"]);
     }
     args.extend(["-b:a", "192k"]);
-    args.into_iter().map(OsString::from).collect()
+    let mut args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+    args.extend(audio_tags(info));
+    args
 }

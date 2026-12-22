@@ -45,6 +45,8 @@ fn video_and_audio_fixture_is_parsed() {
             codec: "aac".to_string(),
             channels: 1,
             sample_rate: Some(48_000),
+            title: None,
+            language: Some("und".to_string())
         }]
     );
 }
@@ -79,6 +81,8 @@ fn audio_only_fixture_has_no_video() {
             codec: "pcm_s16le".to_string(),
             channels: 2,
             sample_rate: Some(44_100),
+            title: None,
+            language: None
         }]
     );
 }
@@ -95,6 +99,8 @@ fn cover_art_is_not_a_video_stream() {
             codec: "mp3".to_string(),
             channels: 1,
             sample_rate: Some(44_100),
+            title: None,
+            language: None
         }]
     );
 }
@@ -242,6 +248,8 @@ fn audio_channels_missing_is_zero() {
             codec: "aac".to_string(),
             channels: 0,
             sample_rate: None,
+            title: None,
+            language: None
         }]
     );
 }

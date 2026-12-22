@@ -1,6 +1,6 @@
 //! Real exports: merges keep the requested length, and odd picture sizes encode.
 
-use super::{execute, tests::Fixture};
+use super::{execute_with_failed_step, tests::Fixture, SubtitleSource};
 use crate::ffprobe::parse_ffprobe_json;
 use std::{
     path::{Path, PathBuf},
@@ -50,7 +50,14 @@ async fn merge(f: &Fixture, source: &Path, segments: &[Segment], reencode: bool)
         &Path::exists,
     )
     .unwrap();
-    let outputs = execute(&plan, &f.tools, |_| {}, CancellationToken::new()).await;
+    // As the runner does: the source's subtitles are added to the joined file.
+    let subtitles = SubtitleSource {
+        source,
+        info: &info,
+        segments,
+    };
+    let cancel = CancellationToken::new();
+    let outputs = execute_with_failed_step(&plan, Some(subtitles), &f.tools, |_| {}, cancel).await;
     outputs.unwrap().remove(0)
 }
 
@@ -135,4 +142,66 @@ async fn odd_sized_sources_are_encoded_at_the_next_even_size_down() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&size.stdout).trim(), "320,240");
+}
+
+#[tokio::test]
+async fn merged_audio_tracks_keep_their_titles_and_languages() {
+    for (ext, with_subtitles) in [("mp4", false), ("mp4", true), ("mov", true), ("mkv", true)] {
+        let f = Fixture::new();
+        let source = f.dir.join(format!("titled.{ext}"));
+        let cues = f.dir.join("cues.srt");
+        std::fs::write(&cues, "1\n00:00:00,500 --> 00:00:01,500\nhi\n").unwrap();
+        let video = "testsrc2=size=64x64:rate=25:duration=4";
+        let mut args = vec![
+            "-f",
+            "lavfi",
+            "-i",
+            video,
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=4",
+        ];
+        if with_subtitles {
+            args.extend(["-i", cues.to_str().unwrap()]);
+        }
+        args.extend(["-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:a", "aac"]);
+        if with_subtitles {
+            let codec = if ext == "mkv" { "srt" } else { "mov_text" };
+            args.extend(["-map", "2:s", "-c:s", codec]);
+        }
+        args.extend([
+            "-metadata:s:a:0",
+            "title=Main",
+            "-metadata:s:a:0",
+            "language=eng",
+        ]);
+        args.extend(["-metadata:s:a:1", "title=Commentary = 2"]);
+        args.extend(["-metadata:s:a:1", "language=jpn", "-c:v", "libx264"]);
+        ffmpeg(&f, &args, &source);
+        let segments = [
+            Segment::new(TimeMs(0), TimeMs(1_000)),
+            Segment::new(TimeMs(2_000), TimeMs(3_000)),
+        ];
+        let output = merge(&f, &source, &segments, true).await;
+        let out = Command::new(&f.tools.ffprobe)
+            .args(crate::ffprobe::ffprobe_args(&output).unwrap())
+            .output()
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let tracks: Vec<_> = json["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|stream| stream["codec_type"] == "audio")
+            .map(|stream| {
+                let tags = &stream["tags"];
+                // mp4 and mov report the title as `name`.
+                let title = tags["title"].as_str().or(tags["name"].as_str());
+                (title.unwrap_or(""), tags["language"].as_str().unwrap_or(""))
+            })
+            .collect();
+        let expected = [("Main", "eng"), ("Commentary = 2", "jpn")];
+        assert_eq!(tracks, expected, "{ext}, subtitles {with_subtitles}");
+    }
 }
