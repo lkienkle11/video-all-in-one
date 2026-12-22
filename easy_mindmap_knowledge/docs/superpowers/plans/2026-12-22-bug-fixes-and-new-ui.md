@@ -218,6 +218,16 @@ One commit per screen, each `style(ui): …`, content and behaviour unchanged.
 - [ ] **Step 2–4:** FAIL, restyle per mockup, keeping tabs, queue collapse/retry/copy/log and drag splitters; PASS after each screen, with all existing dialog tests.
 - [ ] **Step 5:** Compare each screen with the mockup in a real window, light and dark, 960×600 and 1440×900, long Vietnamese names; run `.claude/skills/vaio-ui-design/references/review-checklist.md`.
 
+### Task 14: Faster mp4 and mov cuts (run after Task 11, before Task 12)
+
+A stream copy of a B-frame source runs past the requested end by the B-frame delay, fails the one-frame check and is re-encoded. Shorten the end of copy steps so the fast path succeeds.
+
+**Files:** Modify `crates/core/src/services/media_planner.rs` (`segment_args`), `crates/media/src/ffmpeg/` (probe of the delay, runner). Tests beside the planner tests and in `crates/media/tests/export_runner.rs`.
+
+- [ ] **Step 1: Failing test** a separate mp4 cut 10→30 on a keyframe of a B-frame source is delivered by stream copy (no re-encode), 20 s within one frame.
+- [ ] **Step 2–4:** FAIL; probe the delay, shorten only copy steps of mp4/mov; PASS. Length verification and the re-encode fallback stay unchanged; sources without B-frames, mkv and merged exports are unaffected; the last frame before the requested end is still in the output.
+- [ ] **Step 5:** Commit `perf(export): keep stream copy for B-frame sources`.
+
 ### Task 13: Finish
 
 - [ ] **Step 1:** All gates (verification-before-completion). **Step 2:** `CHANGELOG.md` entry under an unreleased heading, English then Vietnamese. **Step 3:** Whole-branch review (requesting-code-review); fix Critical and Important with a failing test first. **Step 4:** With permission, push and watch CI on all three systems. **Step 5:** Owner spam-launches a Windows build before any release. **Step 6:** finishing-a-development-branch.
