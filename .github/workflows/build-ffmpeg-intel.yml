@@ -56,7 +56,7 @@ jobs:
           out="$PWD/out"; jobs="$(sysctl -n hw.ncpu)"
           (cd nasm && ./configure --prefix="$out" && make -j"$jobs" && make install) > nasm.log
           export PATH="$out/bin:$PATH"
-          (cd lame && ./configure --prefix="$out" --disable-shared --disable-frontend && make -j"$jobs" && make install) > lame.log
+          (cd lame && ./configure --prefix="$out" --disable-shared --disable-frontend --disable-decoder && make -j"$jobs" && make install) > lame.log
           (cd x264 && ./configure --prefix="$out" --enable-static --disable-cli && make -j"$jobs" && make install) > x264.log
       - name: Build FFmpeg
         run: |
