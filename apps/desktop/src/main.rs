@@ -23,6 +23,7 @@ use vaio_desktop::startup_error::{self, StartupFailure};
 use vaio_desktop::state::{AppState, ToolSearch};
 use vaio_desktop::update_wiring::UpdateSetup;
 use vaio_desktop::window_options::{main_window_options, remember_window_state, restore_window};
+use vaio_desktop::window_raise;
 use vaio_media::{
     export_runner::{FfmpegExportRunner, ToolPathsCell},
     ffmpeg::FfmpegPaths,
@@ -53,7 +54,9 @@ fn main() {
     }
     // One copy per channel. A later one has asked the running copy to show itself and ends here,
     // before any window, splash or database. The guard lives until `main` returns.
-    let _instance = match claim_instance(channel) {
+    // Requests of later copies wait here until the UI thread serves them.
+    let (show_sender, show_requests) = mpsc::unbounded_channel();
+    let _instance = match claim_instance(channel, show_sender) {
         Ok(Some(guard)) => Some(guard),
         Ok(None) => return,
         Err(error) => {
@@ -81,6 +84,7 @@ fn main() {
     let handle = runtime.handle().clone();
     app.run(move |cx| {
         gpui_kit::init(cx);
+        window_raise::serve(show_requests, open_main_window, cx);
         // Both variables do nothing in a release build; the window checks use them.
         splash::enable_window_markers(cx, std::env::var("VAIO_WINDOW_MARKERS").ok().as_deref());
         let delay = splash::debug_delay(std::env::var("VAIO_SPLASH_DELAY_MS").ok().as_deref());
@@ -116,19 +120,22 @@ fn main() {
 }
 
 /// The guard of the only running copy, or `None` when another copy already runs.
-fn claim_instance(channel: Channel) -> std::io::Result<Option<Guard>> {
+fn claim_instance(
+    channel: Channel,
+    show: mpsc::UnboundedSender<Option<String>>,
+) -> std::io::Result<Option<Guard>> {
     let base = vaio_desktop::app::data_base()
         .ok_or_else(|| std::io::Error::other("no absolute application data directory"))?;
     match single_instance::claim(&data_dir(channel, &base))? {
-        Claim::Primary(instance) => instance.listen(on_show_requested).map(Some),
+        // The listener runs on its own thread, so it only passes the request on.
+        Claim::Primary(instance) => instance
+            .listen(move |activation_token| {
+                let _ = show.send(activation_token);
+            })
+            .map(Some),
         Claim::Secondary => Ok(None),
     }
 }
-
-/// A later copy asked this one to show itself. Runs on the listener thread, not on the UI
-/// thread. Raising the window is not wired yet: it goes here, and it must use the Linux
-/// activation token.
-fn on_show_requested(_activation_token: Option<String>) {}
 
 /// The app data is open: register the global state and the quit behavior and open the main
 /// window.

@@ -11,3 +11,4 @@ pub mod thumbnails;
 pub mod ui;
 pub mod update_wiring;
 pub mod window_options;
+pub mod window_raise;
