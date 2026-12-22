@@ -12,6 +12,7 @@ use crate::domain::segment::Segment;
 use crate::domain::time::TimeMs;
 use crate::domain::tool::Tool;
 
+mod exact_cut;
 mod names;
 use names::{free_name, same_path};
 
@@ -108,7 +109,7 @@ pub fn plan_export(
                 let temp_output = out_dir.join(format!("{name}{tag}partial.{ext}"));
                 steps.push(PlanStep {
                     program: Tool::Ffmpeg,
-                    args: segment_args(request, segment, reencode, &temp_output),
+                    args: segment_args(request, segment, reencode, None, &temp_output),
                     temp_output,
                     final_output: final_output.clone(),
                 });
@@ -131,12 +132,25 @@ pub fn plan_export(
                 request.source,
                 exists,
             )?;
+            // Pieces that are encoded, and audio alone, are cut to exact shares of the total.
+            let exact = request.format != OutputFormat::Wav
+                && (request.format == OutputFormat::Mp4
+                    || request.cut == CutMode::Precise
+                    || any_reencode
+                    || request.info.video.is_none());
+            let lengths = exact.then(|| exact_cut::pieces(request.info, request.segments));
             let mut pieces: Vec<PathBuf> = Vec::new();
             for (i, segment) in request.segments.iter().enumerate() {
                 let piece = out_dir.join(format!("{name}{tag}piece-{:02}.partial.{ext}", i + 1));
                 steps.push(PlanStep {
                     program: Tool::Ffmpeg,
-                    args: segment_args(request, segment, any_reencode, &piece),
+                    args: segment_args(
+                        request,
+                        segment,
+                        any_reencode,
+                        lengths.as_ref().map(|all| &all[i]),
+                        &piece,
+                    ),
                     temp_output: piece.clone(),
                     final_output: piece.clone(),
                 });
@@ -151,9 +165,8 @@ pub fn plan_export(
             args.push(list_path.clone().into_os_string());
             // Without a map FFmpeg keeps only one audio track.
             args.extend(["-map", "0:v?", "-map", "0:a?"].map(OsString::from));
-            if any_reencode && ext == "mkv" && !request.info.audio.is_empty() {
-                // The pieces hold PCM: encoding the joined audio once adds no padding per piece.
-                args.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"].map(OsString::from));
+            if exact {
+                args.extend(exact_cut::join_args(request.info, &ext));
             } else {
                 args.extend(["-c", "copy"].map(OsString::from));
             }
@@ -267,6 +280,7 @@ fn segment_args(
     request: &ExportRequest<'_>,
     segment: &Segment,
     reencode: bool,
+    piece: Option<&exact_cut::Piece>,
     output: &Path,
 ) -> Vec<OsString> {
     let info = request.info;
@@ -289,7 +303,8 @@ fn segment_args(
         args.extend(["-t".into(), seconds(TimeMs(segment.len_ms()))]);
     } else {
         args.extend(["-ss".into(), seconds(segment.start())]);
-        args.extend(["-to".into(), seconds(segment.end())]);
+        let ahead = piece.map_or(0, |_| exact_cut::READ_AHEAD_MS);
+        args.extend(["-to".into(), seconds(TimeMs(segment.end().0 + ahead))]);
         args.extend(input);
     }
     if request.format == OutputFormat::Wav {
@@ -302,7 +317,11 @@ fn segment_args(
         args.push(rate.to_string().into());
         args.extend(["-ac".into(), channels.to_string().into()]);
         args.extend(["-rf64", "auto"].map(OsString::from));
-    } else if request.format == OutputFormat::Mp4 || request.cut == CutMode::Precise || reencode {
+    } else if request.format == OutputFormat::Mp4
+        || request.cut == CutMode::Precise
+        || reencode
+        || piece.is_some()
+    {
         if let Some(video) = &info.video {
             args.extend(["-map", "0:v:0", "-map", "0:a?"].map(OsString::from));
             args.extend(["-c:v"].map(OsString::from));
@@ -322,15 +341,10 @@ fn segment_args(
         } else {
             args.extend(["-map", "0:a"].map(OsString::from));
         }
-        if !info.audio.is_empty() {
-            // AAC pads every file, so mkv pieces of a merge would add up to more than asked.
-            let mkv_piece = request.export == ExportMode::Merged
-                && output.extension().is_some_and(|ext| ext == "mkv");
-            if mkv_piece {
-                args.extend(["-c:a", "pcm_s16le"].map(OsString::from));
-            } else {
-                args.extend(["-c:a", "aac", "-b:a", "192k"].map(OsString::from));
-            }
+        if let Some(piece) = piece {
+            args.extend(piece.args(info));
+        } else if !info.audio.is_empty() {
+            args.extend(["-c:a", "aac", "-b:a", "192k"].map(OsString::from));
         }
         if output
             .extension()

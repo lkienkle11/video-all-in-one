@@ -61,10 +61,16 @@ pub(super) async fn expectations(
                 .ok_or(ExecError::InvalidPlan)?;
             (duration, Duration::from_millis(100))
         } else {
-            let duration = time(&step.args, "-to")?
-                .checked_sub(time(&step.args, "-ss")?)
-                .filter(|d| !d.is_zero())
-                .ok_or(ExecError::InvalidPlan)?;
+            // A piece of a merge states its share of the total; its input range reads further.
+            let duration = match value(&step.args, "-t") {
+                Some(_) => time(&step.args, "-t")?,
+                None => time(&step.args, "-to")?
+                    .checked_sub(time(&step.args, "-ss")?)
+                    .ok_or(ExecError::InvalidPlan)?,
+            };
+            if duration.is_zero() {
+                return Err(ExecError::InvalidPlan);
+            }
             let source = Path::new(value(&step.args, "-i").ok_or(ExecError::InvalidPlan)?);
             let media = probe(source, tools, cancel.clone(), false).await?;
             let copy = step.args.windows(2).any(|a| a[0] == "-c" && a[1] == "copy");

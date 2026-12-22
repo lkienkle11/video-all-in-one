@@ -41,7 +41,7 @@ fn output_named_like_the_source_takes_a_number() {
 }
 
 #[test]
-fn faststart_is_set_only_for_mp4_and_mov_and_mkv_merges_encode_audio_once() {
+fn faststart_is_set_only_for_mp4_and_mov_and_merges_encode_audio_once() {
     let info = full_info();
     for (ext, faststart) in [("mp4", true), ("mov", true), ("mkv", false)] {
         let source = format!("/videos/in.{ext}");
@@ -72,9 +72,9 @@ fn faststart_is_set_only_for_mp4_and_mov_and_mkv_merges_encode_audio_once() {
         }
         let has =
             |step: usize, pair: [&str; 2]| planned.steps[step].args.windows(2).any(|w| w == pair);
-        assert_eq!(has(0, ["-c:a", "pcm_s16le"]), ext == "mkv");
-        assert_eq!(has(2, ["-c:a", "aac"]), ext == "mkv");
-        assert_eq!(has(2, ["-c", "copy"]), ext != "mkv");
+        assert!(has(0, ["-c:a", "pcm_s16le"]), "{ext}");
+        assert!(has(2, ["-c:a", "aac"]), "{ext}");
+        assert!(has(2, ["-c:v", "copy"]), "{ext}");
     }
 }
 

@@ -334,3 +334,7 @@ mod tests;
 #[cfg(test)]
 #[path = "ffmpeg_more_tests.rs"]
 mod more_tests;
+
+#[cfg(test)]
+#[path = "ffmpeg/merge_tests.rs"]
+mod merge_tests;
