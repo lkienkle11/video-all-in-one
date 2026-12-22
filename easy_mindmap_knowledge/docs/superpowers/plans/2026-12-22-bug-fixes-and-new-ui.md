@@ -220,6 +220,8 @@ One commit per screen, each `style(ui): …`, content and behaviour unchanged.
 
 ### Task 14: Faster mp4 and mov cuts (run after Task 11, before Task 12)
 
+**Dropped by the owner:** shortening the end of a copy loses a frame in some cases while the output still passes the length check, so copies stay as they are.
+
 A stream copy of a B-frame source runs past the requested end by the B-frame delay, fails the one-frame check and is re-encoded. Shorten the end of copy steps so the fast path succeeds.
 
 **Files:** Modify `crates/core/src/services/media_planner.rs` (`segment_args`), `crates/media/src/ffmpeg/` (probe of the delay, runner). Tests beside the planner tests and in `crates/media/tests/export_runner.rs`.
