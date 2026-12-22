@@ -423,3 +423,33 @@ async fn unreadable_subtitle_fails_the_job() {
         assert_eq!(dir.files(), ["source.mkv"], "{stem}");
     }
 }
+
+#[tokio::test]
+async fn subtitles_that_are_not_utf8_fail_the_job() {
+    // FFmpeg copies the mkv stream byte for byte and converts the mp4 one.
+    for ext in ["mkv", "mp4"] {
+        let dir = Dir::new();
+        let source = source(&dir.0, ext);
+        let mut bytes = fs::read(&source).unwrap();
+        let mut patched = 0;
+        for at in 0..bytes.len() - 5 {
+            if &bytes[at..at + 5] == b"cue 1" {
+                bytes[at + 2] = 0xe9; // "é" in Latin-1
+                patched += 1;
+            }
+        }
+        assert!(patched > 0);
+        fs::write(&source, bytes).unwrap();
+        for (stem, mode) in [("a", ExportMode::Separate), ("b", ExportMode::Merged)] {
+            let job = payload(&dir.0, &source, mode, stem);
+            let failure = export(&job, "ffmpeg".into())
+                .await
+                .expect_err("damaged subtitles were exported");
+            assert!(
+                failure.detail().contains("not valid UTF-8 text"),
+                "{ext} {stem}: {failure}"
+            );
+            assert_eq!(dir.files(), [format!("source.{ext}")], "{ext} {stem}");
+        }
+    }
+}

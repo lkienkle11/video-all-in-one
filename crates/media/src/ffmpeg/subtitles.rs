@@ -18,7 +18,7 @@ use vaio_core::{
         segment::Segment,
     },
     services::{
-        subtitle_cues::{clip_cues_measured, CueFormat},
+        subtitle_cues::{clip_cues_measured, CueError, CueFormat},
         subtitle_pgs::clip_pgs_measured,
     },
 };
@@ -194,16 +194,29 @@ pub async fn add_subtitles(
         let file = beside(video, &format!(".subs-{index}.{kind}"));
         created.reserve(&file)?;
         let mut args = base_args();
+        // By default FFmpeg drops a cue it cannot decode and still reports success.
+        args.extend(["-max_error_rate", "0"].map(OsString::from));
         args.extend(["-i".into(), source.into(), "-map".into()]);
         args.push(format!("0:s:{index}").into());
         args.extend(["-c:s".into(), codec.into(), file.clone().into()]);
-        output_of(&tools.ffmpeg, args, &cancel).await?;
+        output_of(&tools.ffmpeg, args, &cancel)
+            .await
+            .map_err(|error| match error {
+                ExecError::StepFailed { stderr_tail, .. }
+                    if stderr_tail.contains("Invalid UTF-8") =>
+                {
+                    ExecError::Subtitles(CueError::NotUtf8)
+                }
+                other => other,
+            })?;
 
         let data = fs::read(&file).map_err(|e| file_error(&file, e))?;
         let data = if stream.is_pgs() {
             clip_pgs_measured(&data, segments, measured).map_err(ExecError::Subtitles)?
         } else {
-            let text = String::from_utf8_lossy(&data);
+            // A copied stream holds the source's bytes, whatever their charset.
+            let text =
+                String::from_utf8(data).map_err(|_| ExecError::Subtitles(CueError::NotUtf8))?;
             let format = if kind == "ass" {
                 CueFormat::Ass
             } else {

@@ -21,6 +21,8 @@ pub enum CueError {
     BadTimestamp,
     /// A binary subtitle stream is cut short or does not follow its format.
     Malformed,
+    /// Subtitle text is not UTF-8, so it cannot be rewritten without damaging it.
+    NotUtf8,
 }
 
 impl fmt::Display for CueError {
@@ -28,6 +30,7 @@ impl fmt::Display for CueError {
         f.write_str(match self {
             Self::BadTimestamp => "a subtitle cue has an unreadable time",
             Self::Malformed => "a subtitle stream is damaged",
+            Self::NotUtf8 => "a subtitle track is not valid UTF-8 text",
         })
     }
 }
