@@ -1,4 +1,4 @@
-//! Merged exports keep the requested length however many segments are joined.
+//! Real exports: merges keep the requested length, and odd picture sizes encode.
 
 use super::{execute, tests::Fixture};
 use crate::ffprobe::parse_ffprobe_json;
@@ -115,4 +115,24 @@ async fn twenty_merged_audio_only_segments_keep_the_requested_length() {
         let sound = audio_seconds(&f, &output);
         assert!((sound - 40.0).abs() <= 0.06, "{ext}: {sound}");
     }
+}
+
+#[tokio::test]
+async fn odd_sized_sources_are_encoded_at_the_next_even_size_down() {
+    let f = Fixture::new();
+    let source = f.dir.join("odd.mp4");
+    // `testsrc2` rounds odd sizes down itself, so the older `testsrc` draws this one.
+    let video = "testsrc=size=321x241:rate=25:duration=4";
+    let codecs = ["-vf", "format=rgb24,format=yuv444p", "-c:v", "libx264"];
+    let args = ["-f", "lavfi", "-i", video];
+    ffmpeg(&f, &[args.as_slice(), codecs.as_slice()].concat(), &source);
+    let segments = [Segment::new(TimeMs(500), TimeMs(2_500))];
+    let output = merge(&f, &source, &segments, true).await;
+    let size = Command::new(&f.tools.ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=width,height", "-of", "csv=p=0"])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&size.stdout).trim(), "320,240");
 }

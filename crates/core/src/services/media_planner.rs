@@ -337,6 +337,7 @@ fn segment_args(
                     args.extend(["-b:v".into(), bitrate.to_string().into()]);
                 }
             }
+            args.extend(exact_cut::video_filter(video, piece));
             args.extend(["-pix_fmt", "yuv420p"].map(OsString::from));
         } else {
             args.extend(["-map", "0:a"].map(OsString::from));

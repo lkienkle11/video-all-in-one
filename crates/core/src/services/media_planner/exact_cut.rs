@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 
-use crate::domain::media::{AudioStream, MediaInfo};
+use crate::domain::media::{AudioStream, MediaInfo, VideoStream};
 use crate::domain::segment::Segment;
 
 /// Source read past the end of a piece, so that the filters never run out of picture or sound.
@@ -84,16 +84,9 @@ pub(super) fn pieces(info: &MediaInfo, segments: &[Segment]) -> Vec<Piece> {
 }
 
 impl Piece {
-    /// The filters, the audio codec, the length and the muxer of this piece.
+    /// The audio filters and codec, the length and the muxer of this piece.
     pub(super) fn args(&self, info: &MediaInfo) -> Vec<OsString> {
         let mut args: Vec<String> = Vec::new();
-        if let Some((count, num, den)) = self.frames {
-            args.push("-vf".into());
-            args.push(format!(
-                "fps=fps={num}/{den}:start_time=0,tpad=stop_mode=clone:stop_duration=1,\
-                 trim=end_frame={count}"
-            ));
-        }
         for (i, (stream, count)) in info.audio.iter().zip(&self.samples).enumerate() {
             let rate = sample_rate(stream);
             args.push(format!("-filter:a:{i}"));
@@ -109,6 +102,25 @@ impl Piece {
         args.extend(["-t".into(), length, "-f".into(), "mov".into()]);
         args.into_iter().map(OsString::from).collect()
     }
+}
+
+/// The picture filters of an encoded cut: odd sizes lose their last column or row, because
+/// `yuv420p` needs even ones, and a piece of a merge gets its exact count of frames.
+pub(super) fn video_filter(video: &VideoStream, piece: Option<&Piece>) -> Vec<OsString> {
+    let mut filters = Vec::new();
+    if !video.width.is_multiple_of(2) || !video.height.is_multiple_of(2) {
+        filters.push("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".to_string());
+    }
+    if let Some((count, num, den)) = piece.and_then(|piece| piece.frames) {
+        filters.push(format!(
+            "fps=fps={num}/{den}:start_time=0,tpad=stop_mode=clone:stop_duration=1,\
+             trim=end_frame={count}"
+        ));
+    }
+    if filters.is_empty() {
+        return Vec::new();
+    }
+    ["-vf".into(), filters.join(",").into()].to_vec()
 }
 
 /// How the joined pieces are written: the picture is copied and the audio encoded once.

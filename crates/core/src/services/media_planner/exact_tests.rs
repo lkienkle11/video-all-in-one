@@ -157,3 +157,41 @@ fn concat_list_escapes_single_quotes() {
         }]
     );
 }
+
+#[test]
+fn every_encoder_gets_an_even_picture_from_an_odd_source() {
+    let mut info = full_info();
+    if let Some(video) = &mut info.video {
+        video.height = 1_081;
+    }
+    for encoder in [
+        H264Encoder::X264,
+        H264Encoder::OpenH264,
+        H264Encoder::MediaFoundation,
+        H264Encoder::VideoToolbox,
+    ] {
+        let planned = plan_export(
+            &ExportRequest {
+                info: &info,
+                source: Path::new("/videos/in.mkv"),
+                segments: &[seg(0, 1_000)],
+                cut: CutMode::Precise,
+                export: ExportMode::Separate,
+                format: OutputFormat::Mp4,
+                out_dir: Path::new("/out"),
+                stem: "clip",
+                precise_encoder: encoder,
+                reencode: &[],
+                job_id: None,
+            },
+            &never,
+        )
+        .unwrap();
+        let args = &planned.steps[0].args;
+        let crop = "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0";
+        assert!(
+            args.windows(2).any(|w| w[0] == "-vf" && w[1] == crop),
+            "{args:?}"
+        );
+    }
+}
