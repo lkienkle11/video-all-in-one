@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use gpui_kit::base::{Radio, TestSupportExt};
-use gpui_kit::component::{button::Button, ActiveTheme, StyledExt};
+use gpui_kit::component::{button::Button, ActiveTheme};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     div, AnyElement, App, ClipboardItem, Context, FocusHandle, IntoElement, Orientation, Role,
@@ -254,16 +254,9 @@ pub(crate) fn preference_rows(
             false,
             cx,
         ));
-    let mut rows: Vec<(Option<FocusHandle>, AnyElement)> = vec![
-        (
-            None,
-            label("settings-title", tr(language, Text::SettingsTitle))
-                .text_xl()
-                .font_semibold()
-                .into_any_element(),
-        ),
-        focus_row("settings-pref-group-row", grouped, window, cx),
-    ];
+    // The dialog already carries the "Settings" title.
+    let mut rows: Vec<(Option<FocusHandle>, AnyElement)> =
+        vec![focus_row("settings-pref-group-row", grouped, window, cx)];
     if save_failed == Some(FailedSetting::Other) {
         rows.insert(
             1,

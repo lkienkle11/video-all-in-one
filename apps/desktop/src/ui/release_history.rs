@@ -41,19 +41,22 @@ fn language_body(section: &str, heading: &str) -> String {
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::accordion::Accordion;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{div, App, Context, IntoElement, Render, Window};
+use gpui_kit::{div, App, Context, IntoElement, Render, ScrollHandle, Window};
 use vaio_core::i18n::{tr, Text};
 
 struct ReleaseHistory {
     releases: Vec<Release>,
     open: Vec<usize>,
+    scroll: ScrollHandle,
 }
 
 pub(crate) fn open(language: Language, window: &mut Window, cx: &mut App) {
     let history = cx.new(|_| ReleaseHistory {
         releases: releases(CHANGELOG, language),
         open: vec![0],
+        scroll: ScrollHandle::new(),
     });
     super::modal::open_modal(
         window,
@@ -82,11 +85,26 @@ impl Render for ReleaseHistory {
                     .child(div().id(("release-body", index)).test_support().child(body))
             });
         }
+        // The accordion asks for the full height of its parent and clips its items, so it sits
+        // in a box of its own height; otherwise it is squeezed to the list and nothing scrolls.
+        let max_h = window.viewport_size().height * 0.6;
         div()
-            .id("release-history-scroll")
-            .max_h(window.viewport_size().height * 0.6)
-            .overflow_y_scroll()
-            .child(accordion)
+            .relative()
+            .w_full()
+            .max_h(max_h)
+            .child(
+                div()
+                    .id("release-history-scroll")
+                    .test_support()
+                    .w_full()
+                    .max_h(max_h)
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().flex_none().w_full().child(accordion)),
+            )
+            .vertical_scrollbar(&self.scroll)
     }
 }
 
@@ -150,11 +168,54 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find(("release-body", 0_usize)).is_none());
-            assert!(window.find("settings-title").visible());
+            assert!(window.find("settings-release-history").visible());
             assert_eq!(
                 window.find("settings-release-history").focused(),
                 Some(true)
             );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_long_release_history_scrolls_in_a_small_window(cx: &mut TestAppContext) {
+        use gpui_kit::{point, ScrollDelta};
+
+        cx.update(gpui_kit::init);
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Default::default(),
+                        size(px(960.), px(600.)),
+                    ))),
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|_| Empty),
+            )
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            open(Language::Vietnamese, window, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let before = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(("release-body", 0_usize)).bounds()
+            })
+            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.scroll(
+                "release-history-scroll",
+                ScrollDelta::Pixels(point(px(0.), px(-300.))),
+                cx,
+            );
+            window.render_frame(cx);
+            let after = window.find(("release-body", 0_usize)).bounds();
+            assert!(after.top() < before.top(), "{before:?} {after:?}");
         })
         .unwrap();
     }

@@ -202,9 +202,10 @@ pub(crate) fn style_segmented_radio(
     } else {
         cx.theme().muted_foreground
     };
+    // Each option starts from the width of its own text and shares what is left, so a long
+    // name ("Theo hệ thống") is not cut into an equal third.
     radio
-        .flex_1()
-        .min_w_0()
+        .flex_auto()
         .min_h(px(32.))
         .px_2()
         .py_1()

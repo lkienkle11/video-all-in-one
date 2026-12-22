@@ -106,7 +106,7 @@ fn choosing_vietnamese_switches_all_visible_text(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("language-modal-body").is_none());
         window.click("workspace-settings", cx);
-        assert_eq!(window.find("settings-title").label(), Some("Cài đặt"));
+        assert_eq!(window.find("modal-title").label(), Some("Cài đặt"));
         assert_eq!(window.find("language-label").label(), Some("Ngôn ngữ"));
         let version = format!("Phiên bản {}", env!("CARGO_PKG_VERSION"));
         assert_eq!(window.find("version").label(), Some(version.as_str()));
@@ -168,7 +168,7 @@ fn choice_is_saved_and_modal_not_shown_again(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("language-modal-body").is_none());
         window.click("workspace-settings", cx);
-        assert_eq!(window.find("settings-title").label(), Some("Cài đặt"));
+        assert_eq!(window.find("modal-title").label(), Some("Cài đặt"));
     })
     .unwrap();
 }

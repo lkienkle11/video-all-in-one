@@ -85,7 +85,7 @@ fn language_can_be_changed_in_settings(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("settings-vi", cx);
-        assert_eq!(window.find("settings-title").label(), Some("Cài đặt"));
+        assert_eq!(window.find("modal-title").label(), Some("Cài đặt"));
         assert_eq!(window.find("language-label").label(), Some("Ngôn ngữ"));
         assert_eq!(
             window.find("update-action").label(),
@@ -111,7 +111,7 @@ fn failed_settings_save_shows_error_without_changing_language(cx: &mut TestAppCo
         window.render_frame(cx);
         window.click("settings-vi", cx);
         assert!(window.find("settings-error").visible());
-        assert_eq!(window.find("settings-title").label(), Some("Settings"));
+        assert_eq!(window.find("modal-title").label(), Some("Settings"));
         assert_eq!(window.find("settings-en").checked(), Some(true));
         assert_ne!(window.find("settings-vi").checked(), Some(true));
     })
@@ -514,7 +514,7 @@ fn failed_save_keeps_previous_time_unit_and_theme(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn tab_scrolls_uninstall_button_into_view_at_minimum_window_and_125_zoom(cx: &mut TestAppContext) {
+fn tab_scrolls_uninstall_button_into_view_at_minimum_window_and_150_zoom(cx: &mut TestAppContext) {
     static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
     let runtime = RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
     cx.update(gpui_kit::init);
@@ -526,7 +526,7 @@ fn tab_scrolls_uninstall_button_into_view_at_minimum_window_and_125_zoom(cx: &mu
         })
         .unwrap();
     let handle = cx.update(|cx| {
-        let zoomed = gpui_kit::component::Theme::global(cx).font_size * 1.25;
+        let zoomed = gpui_kit::component::Theme::global(cx).font_size * 1.5;
         gpui_kit::component::Theme::global_mut(cx).font_size = zoomed;
         gpui_kit::open_window(
             WindowOptions {
@@ -564,7 +564,7 @@ fn tab_scrolls_uninstall_button_into_view_at_minimum_window_and_125_zoom(cx: &mu
         window.render_frame(cx);
         assert!(
             !window.find("settings-uninstall").visible(),
-            "uninstall button should start out of view at 960x600 and 125% zoom"
+            "uninstall button should start out of view at 960x600 and 150% zoom"
         );
         for _ in 0..20 {
             if window.find("settings-uninstall").focused() == Some(true) {
@@ -758,7 +758,7 @@ fn settings_scroll_draws_one_vertical_scrollbar_without_a_second_dialog_scrollba
             window.render_frame(cx);
             let scroll_bounds = window.find("settings-scroll").bounds();
             let surface_bounds = window.find("surface").bounds();
-            let initial_top = window.find("settings-title").bounds().top();
+            let initial_top = window.find("language-label").bounds().top();
 
             // Clicking the trailing edge of the outer Dialog surface must not scroll a second scrollbar.
             let outer_edge = gpui_kit::point(
@@ -768,7 +768,7 @@ fn settings_scroll_draws_one_vertical_scrollbar_without_a_second_dialog_scrollba
             window.pointer_down(outer_edge, gpui_kit::MouseButton::Left, cx);
             window.pointer_up(outer_edge, gpui_kit::MouseButton::Left, cx);
             assert_eq!(
-                window.find("settings-title").bounds().top(),
+                window.find("language-label").bounds().top(),
                 initial_top,
                 "enclosing Dialog must not draw a second scrollbar at {zoom}x zoom"
             );
@@ -783,7 +783,7 @@ fn settings_scroll_draws_one_vertical_scrollbar_without_a_second_dialog_scrollba
                 cx,
             );
             assert!(
-                window.find("settings-title").bounds().top() < initial_top,
+                window.find("language-label").bounds().top() < initial_top,
                 "clicking settings-scroll trailing edge should scroll via its vertical scrollbar at {zoom}x zoom"
             );
         })
@@ -998,4 +998,27 @@ fn copy_diagnostics_includes_state_latest_failure(cx: &mut TestAppContext) {
             "{copied}"
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_long_option_name_gets_its_own_width_and_settings_is_titled_once(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (handle, _dir) = open(cx, Channel::Production);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-vi", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let system = window.find("settings-theme-system").bounds();
+        let light = window.find("settings-theme-light").bounds();
+        assert!(system.size.width > light.size.width, "{system:?} {light:?}");
+        assert!(system.right() <= light.left(), "{system:?} {light:?}");
+        assert_eq!(window.find("modal-title").label(), Some("Cài đặt"));
+        assert!(window.try_find("settings-title").is_none());
+    })
+    .unwrap();
 }

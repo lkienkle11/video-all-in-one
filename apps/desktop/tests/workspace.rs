@@ -472,7 +472,7 @@ fn all_workspace_text_changes_with_language(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("settings-title").label(),
+            window.find("modal-title").label(),
             Some(tr(Language::English, Text::SettingsTitle))
         );
         window.click("settings-vi", cx);
