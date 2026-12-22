@@ -53,6 +53,7 @@ impl JobStore for Stored {
         unreachable!()
     }
 }
+#[cfg(unix)]
 /// Shell lines for an FFmpeg wrapper: the stream copy of the 4-7 s cut runs to 8 s, so it fails
 /// verification whatever this FFmpeg's own rounding is.
 const OVERSHOOT_SECOND_COPY: &str = r#"case "$*" in *"-ss 4.000 -to 7.000"*"-c copy"*)
@@ -221,6 +222,7 @@ impl Fixture {
         }
     }
 }
+#[cfg(unix)]
 impl Fixture {
     fn remuxed_to_mp4(mut self) -> Self {
         let mp4 = self.dir.join("remuxed.mp4");
