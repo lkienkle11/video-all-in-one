@@ -75,7 +75,23 @@ jobs:
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --no-self-update
 
       - name: Cache cargo downloads and build output
+        if: matrix.task != 'test' || matrix.target != 'windows'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-ci-${{ matrix.task }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-ci-${{ matrix.task }}-${{ matrix.target }}-${{ env.RUSTUP_TOOLCHAIN }}-
+
+      # The Windows test job only reads the cache: saving its 3 GB takes over 2 minutes and
+      # pushed the job past the 12 minute release limit.
+      - name: Restore the cargo cache (Windows tests)
+        if: matrix.task == 'test' && matrix.target == 'windows'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -169,7 +185,11 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           brew=/home/linuxbrew/.linuxbrew/bin/brew
-          "$brew" install ffmpeg
+          # brew takes 3 minutes, so the tests build beside it.
+          "$brew" install ffmpeg > "$RUNNER_TEMP/brew.log" 2>&1 &
+          install=$!
+          cargo test --locked --workspace --no-run
+          wait "$install" || { cat "$RUNNER_TEMP/brew.log"; exit 1; }
           for tool in ffmpeg ffprobe; do
             printf '#!/bin/sh\nexec env -u LD_LIBRARY_PATH %s "$@"\n' "$("$brew" --prefix ffmpeg)/bin/$tool" | sudo tee "/usr/local/bin/$tool" >/dev/null
             sudo chmod +x "/usr/local/bin/$tool"
