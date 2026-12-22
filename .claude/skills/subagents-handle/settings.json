@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "big_job": { "min_tasks": 2, "min_minutes_single_task": 21 },
   "sizes": {
     "small":      { "minutes": 10, "effort": "low" },
@@ -11,6 +11,72 @@
   "time": { "min_minutes": 5, "max_minutes": 65, "continue_factor": 0.75, "max_continues": 2, "handoff_before_end_minutes": 1 },
   "workers": { "max_parallel": 3, "max_per_model": 2, "max_research_helpers": 2 },
   "retry": { "max_failed_starts": 3, "server_wait_seconds": 120, "server_retries": 1, "max_fix_rounds": 3 },
+
+  "questions": {
+    "_rule": "Print the question and EVERY option, in order, same count. Never drop, merge, reorder, add or pre-pick. Unavailable option: keep it, mark it 'unavailable: <reason>'. 'recommended' is only a mark on one option.",
+    "vendors": { "ask": "Which tools/providers may work on this?", "options": "numbered list from the scan, plus: all", "multi": true },
+    "models": { "ask": "Which of these models may be used?", "options": "numbered rows from step 3, plus: all", "multi": true },
+    "check": {
+      "ask": "Checking read, write and web uses a little quota (1-2 short calls per row). May I check these rows?",
+      "options": ["Yes, check them", "Only some rows (say which)", "No, leave them unknown"]
+    },
+    "autoflag": {
+      "ask": "To write or run unattended, this tool needs a flag that approves everything without asking. Allow it?",
+      "options": ["Yes, always for this tool", "Yes, for this batch only", "No"]
+    },
+    "who": {
+      "ask": "N tasks. Who does them?",
+      "options": [
+        "1. Delegate: a subagent per task, another agent reviews",
+        "2. Delegate, no review",
+        "3. Self: you do them, another agent reviews",
+        "4. Self, no review"
+      ],
+      "note": "One number = whole batch. Per task: '1, task 3: 4'. No reason lines."
+    },
+    "run": {
+      "ask": "Which way do the delegated tasks run?",
+      "options": [
+        "A. One by one, same folder (sync)",
+        "B. In parallel, same folder (async; tasks must not touch the same paths)",
+        "C. One by one, each in its own worktree (sync)",
+        "D. In parallel, each in its own worktree (async)"
+      ]
+    },
+    "run_self": { "ask": "Where do the self tasks work?", "options": ["In place", "In a worktree"] },
+    "style": {
+      "ask": "How should I work with you?",
+      "options": [
+        "1. Stop after every task: show result and next step, wait for you (you may add tasks)",
+        "2. Stop at checkpoints: I propose where, you may change them",
+        "3. Quiet: run all tasks; ask only for permissions (install, download, dangerous commands, auto-approve flags) and rule violations",
+        "4. Quiet to release: as 3, then merge, CI, release and cleanup by the release plan you approve now; still ask for permissions and anything outside the plan"
+      ]
+    },
+    "review": { "ask": "Use a tool's built-in review as well, after the whole-change review?", "options": ["0. No", "1. Yes (give vendor, and review tool/skill if you know it)"] },
+    "approve": { "ask": "Approve this table and start?", "options": ["ok", "change (say what)"] },
+    "merge": { "ask": "Merge this batch's branches into <target>? (no push)", "options": ["Yes", "No"] },
+    "cleanup_local": { "ask": "Delete these merged local worktrees and branches now, before any push or CI? <list>", "options": ["Yes, delete all listed", "Only some (say which)", "Keep them"] },
+    "release_plan": {
+      "ask_each_in_order": [
+        { "id": "stages", "ask": "What should run?", "options": ["Push only", "Push, then CI", "Push, CI, then tag and release", "Other (say what)"], "note": "Show all four. An option that needs a pipeline the repo does not have is marked: unavailable: no pipeline found." },
+        { "id": "stage_minutes", "ask": "Estimate in minutes for each stage. That number is its time limit.", "options": "a number per stage" },
+        { "id": "queue_wait", "ask": "Does time waiting for a runner or queue count toward the limit?", "options": ["Yes, the limit starts when I trigger it", "No, it starts when it begins running"] },
+        { "id": "on_timeout", "ask": "At the limit: cancel, find the reason, fix and rerun. How many rounds, at most?", "options": ["1", "2", "3", "Other number"] },
+        { "id": "version", "ask": "Version/tag name, and where to publish?", "options": "free text" },
+        { "id": "publish", "ask": "Publish when it passes, or keep as draft?", "options": ["Publish", "Keep as draft"] }
+      ]
+    },
+    "cleanup_final": { "ask": "Delete these now that it is done? <remote branches this batch created, local build outputs, leftover worktrees/branches, temp files, named one by one>", "options": ["Yes, delete all listed", "Only some (say which)", "Keep them"] }
+  },
+
+  "assignment_table": {
+    "main_columns": ["#", "Task", "Kind", "Batch", "Sync/Async", "Who", "Tool / Provider / Model", "Effort", "Fallback (chain rows)", "Research helpers", "Minutes (hard limit)", "Review"],
+    "scope_columns": ["#", "May change", "May read", "Done when"],
+    "chain_columns": ["#", "Tool", "Provider", "Model", "Effort", "Can read/write/web", "Note (weaker, dearer, untested, excluded: reason)"],
+    "sync_async": "async = background, at the same time as others (run B or D). sync = wait until it ends before the next starts (run A or C, and every self task)."
+  },
+
   "work_kinds": {
     "code":     { "writes": "project", "review_focus": "behaviour against done-when; bugs with a failing input; tests that fail without the change; broken callers and types; security and data loss" },
     "docs":     { "writes": "project", "review_focus": "every command, name, path and claim matches the code or source; nothing missing; a reader can follow without guessing" },
