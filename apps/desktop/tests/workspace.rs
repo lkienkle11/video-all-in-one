@@ -1,3 +1,5 @@
+#[path = "workspace/cards.rs"]
+mod cards;
 #[path = "workspace/export_fit.rs"]
 mod export_fit;
 #[path = "workspace/failure.rs"]
@@ -1390,7 +1392,7 @@ fn layout_for_thresholds_match_breakpoints() {
         Layout {
             toolbar_labels: true,
             details_tabs: true,
-            source_rail: false,
+            source_strip: true,
             queue_collapsed: true,
         }
     );
@@ -1399,7 +1401,7 @@ fn layout_for_thresholds_match_breakpoints() {
         Layout {
             toolbar_labels: true,
             details_tabs: false,
-            source_rail: false,
+            source_strip: false,
             queue_collapsed: false,
         }
     );
@@ -1408,7 +1410,7 @@ fn layout_for_thresholds_match_breakpoints() {
         Layout {
             toolbar_labels: false,
             details_tabs: true,
-            source_rail: true,
+            source_strip: true,
             queue_collapsed: true,
         }
     );
@@ -2705,7 +2707,7 @@ async fn responsive_layout_keeps_controls_inside_regions_without_overlap(cx: &mu
 
                 let source_id = format!("source:{}", clip.display());
                 check_in_region(window, window_bounds, &tag, "workspace-sources", source_id);
-                if !layout.source_rail {
+                if !layout.source_strip {
                     check_in_region(window, window_bounds, &tag, "workspace-sources", "sources-title".into());
                 }
 

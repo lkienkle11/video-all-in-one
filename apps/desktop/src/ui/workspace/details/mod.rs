@@ -237,6 +237,7 @@ fn details_button(
     let info = source.info().clone();
     div().w_full().flex_shrink_0().px_3().py_1().child(
         Button::new("details-open")
+            .small()
             .label(tr(language, Text::DetailsOpen))
             .w_full()
             .min_w_0()

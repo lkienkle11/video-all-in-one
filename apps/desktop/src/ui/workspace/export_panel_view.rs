@@ -172,7 +172,8 @@ impl Render for ExportPanel {
                 div()
                     .v_flex()
                     .min_w_0()
-                    .gap_2()
+                    .when(compact, |this| this.gap_1())
+                    .when(!compact, |this| this.gap_2())
                     .items_start()
                     .child(div().v_flex().min_w_0().gap_1().when(wav, |this| {
                         this.child(

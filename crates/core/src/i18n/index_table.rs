@@ -255,5 +255,8 @@ pub(super) fn index(t: Text) -> usize {
         Text::PreviewSkipForward => 248,
         Text::TimelineKept => 249,
         Text::RemoveToast => 250,
+        Text::SourceCutsNone => 251,
+        Text::SourceCutsOne => 252,
+        Text::SourceCutsMany => 253,
     }
 }

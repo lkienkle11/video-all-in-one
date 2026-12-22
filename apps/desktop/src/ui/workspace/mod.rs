@@ -45,6 +45,7 @@ pub mod layout;
 mod preview;
 mod segments;
 mod sources;
+pub(crate) use sources::file_name;
 mod timeline;
 mod toolbar;
 
@@ -55,6 +56,7 @@ pub struct WorkspaceView {
     timeline: Entity<timeline::TimelineView>,
     editor: Entity<segments::SegmentEditor>,
     export: Entity<export_panel::ExportPanel>,
+    thumbnails: Entity<crate::thumbnails::Thumbnails>,
     queue_collapsed_override: Option<bool>,
     queue_scroll: ScrollHandle,
     reveal_job: Option<(JobId, Option<Bounds<Pixels>>)>,
@@ -103,7 +105,9 @@ impl WorkspaceView {
             settings.diagnostics_state = Some(state.downgrade());
         });
         ToastCenter::set_language(window, settings.read(cx).language(), cx);
+        let (thumbnails, observe_thumbs) = sources::thumbnails(&state, &settings, window, cx);
         let subscriptions = vec![
+            observe_thumbs,
             cx.observe_in(&state, window, |view, _, window, cx| {
                 view.report_job_results(window, cx);
                 cx.notify();
@@ -128,6 +132,7 @@ impl WorkspaceView {
             timeline,
             editor,
             export,
+            thumbnails,
             queue_collapsed_override: None,
             queue_scroll: ScrollHandle::new(),
             reveal_job: None,
@@ -325,11 +330,7 @@ impl Render for WorkspaceView {
         let rem = window.rem_size();
         let (layout, width_rem, _) = layout::window_metrics(window);
         let (source_rem, details_rem) = layout::column_defaults_rem(width_rem, layout);
-        let source_range = if layout.source_rail {
-            rem * 4. ..rem * 4.
-        } else {
-            rem * 10. ..rem * 28.
-        };
+        let top_range = layout::top_range(layout, rem);
         let queue_collapsed = self
             .queue_collapsed_override
             .unwrap_or(layout.queue_collapsed);
@@ -340,18 +341,23 @@ impl Render for WorkspaceView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(toolbar::render(self, layout, window, cx))
+            .when(layout.source_strip, |this| {
+                this.child(sources::render(self, layout, window, cx))
+            })
             .child(
-                div().flex_1().min_h_0().min_w_0().child(
+                div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
                     v_resizable("workspace-vertical")
                         .child(
-                            resizable_panel().size_range(rem * 12. ..rem * 1000.).child(
+                            resizable_panel().size_range(top_range).child(
                                 h_resizable("workspace-horizontal")
-                                    .child(
-                                        resizable_panel()
-                                            .size(rem * source_rem)
-                                            .size_range(source_range)
-                                            .child(sources::render(self, layout, cx)),
-                                    )
+                                    .when(!layout.source_strip, |this| {
+                                        this.child(
+                                            resizable_panel()
+                                                .size(rem * source_rem)
+                                                .size_range(rem * 10. ..rem * 28.)
+                                                .child(sources::render(self, layout, window, cx)),
+                                        )
+                                    })
                                     .child(
                                         resizable_panel()
                                             .size_range(rem * 16. ..rem * 1000.)
@@ -380,7 +386,7 @@ impl Render for WorkspaceView {
                 ),
             )
             .when(queue_collapsed, |this| {
-                this.child(div().h(rem * 3.).child(job_queue_panel::render(
+                this.child(div().h(gpui_kit::px(48.)).child(job_queue_panel::render(
                     self,
                     queue_collapsed,
                     cx,
@@ -390,10 +396,4 @@ impl Render for WorkspaceView {
             // Last, so that nothing in the workspace covers it.
             .children(window_marker(cx, Marker::Main))
     }
-}
-
-/// The file name of `path`, or the whole path when it has none.
-pub(crate) fn file_name(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    name.to_string_lossy().into_owned()
 }

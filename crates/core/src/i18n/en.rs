@@ -143,6 +143,9 @@ pub fn text(text: Text) -> &'static str {
         Text::PreviewSkipBack => "Back 5 seconds",
         Text::PreviewSkipForward => "Forward 5 seconds",
         Text::TimelineKept => "Kept {0}",
+        Text::SourceCutsNone => "No cuts yet",
+        Text::SourceCutsOne => "1 cut",
+        Text::SourceCutsMany => "{0} cuts",
         Text::ProcessAllFailed => "Nothing was started. “{0}” can’t be exported: {1}",
         Text::MissingToolTitle => "{0} is missing",
         Text::MissingToolBody => {

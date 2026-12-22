@@ -278,7 +278,7 @@ impl AppState {
             cx.notify();
         }
     }
-    pub(crate) fn add_source(&mut self, path: PathBuf, info: MediaInfo, cx: &mut Context<Self>) {
+    pub fn add_source(&mut self, path: PathBuf, info: MediaInfo, cx: &mut Context<Self>) {
         self.import_revision += 1;
         let revision = self.import_revision;
         if let Some(source) = self.sources.iter_mut().find(|source| source.path == path) {

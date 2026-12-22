@@ -1,25 +1,37 @@
 //! The dialog that confirms removing a video from the list, and the removal it confirms.
 use super::super::{file_name, WorkspaceView};
-use crate::ui::{
-    modal::{open_with_policy, ModalAction},
-    settings::label,
-    toast::{notify, ToastLevel},
+use super::thumb_time;
+use crate::{
+    thumbnails::Thumbnails,
+    ui::{
+        icons::AppIcon,
+        modal::{open_with_policy, ModalAction},
+        settings::label,
+        toast::{notify, ToastLevel},
+    },
 };
 use gpui_kit::{
     component::{ActiveTheme, StyledExt},
-    div,
+    div, img,
     prelude::*,
-    App, Context, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
+    px, App, Context, Entity, FocusHandle, IntoElement, ObjectFit, RenderOnce, SharedString,
+    TestSupportExt, Window,
 };
 use std::path::{Path, PathBuf};
 use vaio_core::{
-    domain::job::JobState,
+    domain::{job::JobState, time::TimeMs},
     i18n::{tr, tr_fmt, Text},
 };
 
-/// The facts shown beside the frame. Built once when the dialog opens.
+const REMOVE_THUMB_WIDTH: u32 = 320;
+
+/// The facts shown beside the frame. The frame itself updates as soon as extraction finishes.
 #[derive(Clone, IntoElement)]
 struct RemoveBody {
+    thumbnails: Entity<Thumbnails>,
+    path: PathBuf,
+    has_video: bool,
+    duration: TimeMs,
     title: SharedString,
     name: SharedString,
     length: SharedString,
@@ -30,35 +42,56 @@ struct RemoveBody {
 
 impl RenderOnce for RemoveBody {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        div()
-            .h_flex()
-            .gap_4()
-            .child(
-                // Placeholder for the frame image until the thumbnails are wired in.
-                div()
-                    .w(gpui_kit::px(160.))
-                    .h(gpui_kit::px(96.))
-                    .rounded_md()
-                    .bg(cx.theme().muted)
-                    .flex_shrink_0(),
-            )
-            .child(
-                div()
-                    .v_flex()
-                    .gap_2()
-                    .min_w_0()
-                    .flex_1()
-                    .child(label("remove-title", self.title).font_semibold())
-                    .child(label("remove-name", self.name))
-                    .child(label("remove-duration", self.length))
-                    .when_some(self.cuts, |this, cuts| {
-                        this.child(label("remove-cuts", cuts))
-                    })
-                    .child(label("remove-file-kept", self.file_kept))
-                    .when_some(self.export_running, |this, running| {
-                        this.child(label("remove-export-running", running))
-                    }),
-            )
+        let frame = if self.has_video {
+            let at = thumb_time(self.duration);
+            self.thumbnails.update(cx, |thumbs, cx| {
+                thumbs.request(&self.path, at, REMOVE_THUMB_WIDTH, cx)
+            })
+        } else {
+            None
+        };
+        let preview = match frame {
+            Some(frame_path) => div()
+                .id("remove-frame")
+                .test_support()
+                .w(px(160.))
+                .h(px(96.))
+                .rounded_md()
+                .overflow_hidden()
+                .flex_shrink_0()
+                .bg(cx.theme().muted)
+                .child(img(frame_path).size_full().object_fit(ObjectFit::Cover)),
+            None => div()
+                .id("remove-placeholder")
+                .test_support()
+                .w(px(160.))
+                .h(px(96.))
+                .rounded_md()
+                .bg(cx.theme().muted)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(cx.theme().muted_foreground)
+                .flex_shrink_0()
+                .child(AppIcon::Play.icon().size(px(28.))),
+        };
+        div().h_flex().gap_4().child(preview).child(
+            div()
+                .v_flex()
+                .gap_2()
+                .min_w_0()
+                .flex_1()
+                .child(label("remove-title", self.title).font_semibold())
+                .child(label("remove-name", self.name))
+                .child(label("remove-duration", self.length))
+                .when_some(self.cuts, |this, cuts| {
+                    this.child(label("remove-cuts", cuts))
+                })
+                .child(label("remove-file-kept", self.file_kept))
+                .when_some(self.export_running, |this, running| {
+                    this.child(label("remove-export-running", running))
+                }),
+        )
     }
 }
 
@@ -73,7 +106,7 @@ impl WorkspaceView {
     ) {
         let language = self.language(cx);
         let unit = self.settings.read(cx).time_unit();
-        let (name, length, cuts, running) = {
+        let (name, duration, has_video, length, cuts, running) = {
             let state = self.state.read(cx);
             let Some(source) = state.sources().iter().find(|source| source.path() == path) else {
                 return;
@@ -104,12 +137,18 @@ impl WorkspaceView {
             });
             (
                 file_name(&path),
+                source.info().duration,
+                source.info().video.is_some(),
                 source.info().duration.format(unit),
                 cuts,
                 running,
             )
         };
         let body = RemoveBody {
+            thumbnails: self.thumbnails.clone(),
+            path: path.clone(),
+            has_video,
+            duration,
             title: tr(language, Text::RemoveTitle).into(),
             name: name.clone().into(),
             length: tr_fmt(language, Text::RemoveLength, &[&length]).into(),
@@ -166,10 +205,13 @@ impl WorkspaceView {
         let next = self
             .state
             .update(cx, |state, cx| state.remove_source(path, cx));
-        // A probe still in flight for this path must not list it again.
+        // A probe or thumbnail extraction still in flight for this path must not reappear.
         for token in self.probes.remove(path).unwrap_or_default() {
             token.cancel();
         }
+        self.thumbnails.update(cx, |thumbnails, _| {
+            thumbnails.forget(path);
+        });
         self.source_focus.remove(path);
         if was_selected {
             match next.clone() {

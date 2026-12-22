@@ -341,7 +341,7 @@ impl Render for ToastCenter {
         deferred(
             div()
                 .absolute()
-                .top(rem)
+                .top(px(52.) + rem * 0.5)
                 .right(rem)
                 .w(rem * 24.)
                 .max_w_full()

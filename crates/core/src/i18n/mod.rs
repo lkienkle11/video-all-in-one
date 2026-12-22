@@ -286,6 +286,9 @@ pub enum Text {
     PreviewSkipForward,
     TimelineKept,
     RemoveToast,
+    SourceCutsNone,
+    SourceCutsOne,
+    SourceCutsMany,
 }
 
 /// Returns the plain-language reason to show for a failed export.

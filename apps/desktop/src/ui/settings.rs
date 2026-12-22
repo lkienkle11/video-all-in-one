@@ -96,6 +96,9 @@ impl SettingsView {
     pub(crate) fn language(&self) -> Language {
         self.settings.language.unwrap_or(Language::English)
     }
+    pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
+        self.store.dir()
+    }
     /// The folder the user chose for FFmpeg and FFprobe.
     pub(crate) fn tool_dir(&self) -> Option<&std::path::Path> {
         self.settings.tool_dir.as_deref()
